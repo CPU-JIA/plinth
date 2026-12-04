@@ -25,6 +25,8 @@ pub struct Colors {
     pub(super) code_block: Color,
     /// 表格表头的底色。
     pub(super) table_head: Color,
+    /// 表格斑马纹交替行底色。
+    pub(super) table_stripe: Color,
     /// 表格外框的颜色：比分隔线（`border`）淡，表格不显得沉重。
     pub(super) table_frame: Color,
     /// 表格行之间横线的颜色：比外框更淡。
@@ -44,6 +46,7 @@ impl Colors {
             code_inline: text.alpha(if dark { 0.12 } else { 0.06 }),
             code_block: text.alpha(if dark { 0.05 } else { 0.03 }),
             table_head: text.alpha(if dark { 0.06 } else { 0.03 }),
+            table_stripe: text.alpha(if dark { 0.04 } else { 0.025 }),
             table_frame: text.alpha(if dark { 0.14 } else { 0.10 }),
             table_line: text.alpha(if dark { 0.09 } else { 0.06 }),
         }
@@ -58,6 +61,11 @@ impl Colors {
         colors.code_block = variant.colors.code_bg.unwrap_or(colors.code_block);
         colors.code_inline = variant.colors.inline_code_bg.unwrap_or(colors.code_inline);
         colors.table_head = variant.colors.table_head.unwrap_or(colors.table_head);
+        colors.table_stripe = variant
+            .colors
+            .table_stripe
+            .or(variant.colors.table_head)
+            .unwrap_or(colors.table_stripe);
         colors.table_frame = variant.colors.table_border.unwrap_or(colors.table_frame);
         colors.table_line = variant.colors.table_line.unwrap_or(colors.table_line);
         colors

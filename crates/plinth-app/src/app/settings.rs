@@ -83,8 +83,8 @@ pub struct SettingsState {
     pub motion: Option<(bool, super::animation::Clock)>,
     /// 「外观」分段换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
     pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
-    /// 「跟随系统」外观下当前正在画廊里预览与选配的槽位（`false` = 浅色，`true` = 深色）。
-    pub theme_slot_dark: bool,
+    /// 「随机主题」临时预览状态。
+    pub(crate) theme_mixer: themes::ThemeMixerState,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
@@ -180,7 +180,6 @@ impl App {
         self.settings.error = self.broken_font(SettingsPage::default());
         self.settings.keyboard = false;
         self.settings.hover = None;
-        self.settings.theme_slot_dark = self.palette.dark;
         #[cfg(all(target_os = "macos", not(test)))]
         {
             self.settings.default_markdown_status = crate::macos::default_markdown_status();
@@ -207,6 +206,7 @@ impl App {
 
         self.settings_cancel_field();
         self.cancel_key_edit();
+        self.clear_theme_preview();
         if self.settings_dragging() {
             self.pointer.drag = Drag::None;
         }
@@ -352,8 +352,7 @@ impl App {
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
-            theme_auto: self.theme_choice == ThemeChoice::Auto,
-            theme_card_count: self.theme_gallery_items().len(),
+            theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
@@ -588,8 +587,12 @@ impl App {
 
     /// 滚动设置页，使选中的设置项进入可见范围。
     fn settings_scroll_into_view(&mut self) {
+        self.settings_scroll_setting_into_view(self.settings.selected);
+    }
+
+    /// 滚动设置页，使指定设置项进入可见范围。
+    fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
         let layout = self.settings_layout();
-        let setting = self.settings.selected;
         let (rect, max_scroll) = if layout.page == SettingsPage::Agent && !layout.searching {
             let agent = self.agent_layout(layout.body);
             let Some(&(rect, _)) = agent.parts.iter().find(|(_, part)| {
@@ -807,6 +810,9 @@ impl App {
                 self.config.markdown_custom_font_size = Some(on);
                 if on && self.config.markdown_font_size.is_none() {
                     self.config.markdown_font_size = Some(Config::MARKDOWN_FONT_SIZE);
+                }
+                if on {
+                    self.settings_scroll_setting_into_view(Setting::MarkdownFontSize);
                 }
                 if !on && matches!(&self.settings.editing, Some((Setting::MarkdownFontSize, _))) {
                     self.settings_cancel_field();
@@ -1331,6 +1337,7 @@ impl App {
 
     /// 切换主题并记住选择。
     pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
+        self.clear_theme_preview();
         if choice != self.theme_choice {
             self.settings.mode_slide = self
                 .clock(super::animation::VIEW_SLIDE)
@@ -1338,11 +1345,6 @@ impl App {
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);
-        self.settings.theme_slot_dark = match choice {
-            ThemeChoice::Light => false,
-            ThemeChoice::Dark => true,
-            ThemeChoice::Auto => self.palette.dark,
-        };
         self.save_config();
         self.request_redraw();
     }

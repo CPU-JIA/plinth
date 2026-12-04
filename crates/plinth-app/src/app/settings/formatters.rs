@@ -144,6 +144,18 @@ impl App {
             return;
         };
         let target = match setting {
+            Setting::LightTheme => {
+                if self.theme_choice == ThemeChoice::Dark {
+                    return;
+                }
+                MenuTarget::LightTheme
+            }
+            Setting::DarkTheme => {
+                if self.theme_choice == ThemeChoice::Light {
+                    return;
+                }
+                MenuTarget::DarkTheme
+            }
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::BodyFont => MenuTarget::BodyFont,

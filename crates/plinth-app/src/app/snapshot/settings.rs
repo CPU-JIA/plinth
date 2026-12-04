@@ -310,8 +310,10 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     app.settings_step(true);
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
 
-    // 导入与打开目录按钮：顺次经过后到达「正文字体」。
+    // 浅/深主题、导入与打开目录按钮：顺次经过后到达「正文字体」。
     for expected in [
+        Setting::LightTheme,
+        Setting::DarkTheme,
         Setting::InstallTheme,
         Setting::ThemesDirectory,
         Setting::BodyFont,
@@ -433,8 +435,7 @@ fn settings_pages_are_listed_on_the_left() {
             editing: None,
             scroll: 0.0,
             offset: (0.0, 0.0),
-            theme_auto: false,
-            theme_card_count: 3,
+            theme_mixer_active: false,
         };
         let layout = SettingsLayout::compute(app.layout.window, &view, &mut |_| 0.0);
         for row in &layout.rows {

@@ -57,7 +57,6 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 use lifecycle::window::frame_interval;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
-pub(crate) use settings::themes::ThemeCardItem;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion};
@@ -699,6 +698,10 @@ pub struct App {
     pub palette: Palette,
     /// 当前已解析主题。
     pub(crate) active_theme: std::sync::Arc<plinth_theme::Theme>,
+    /// 随机主题混合器生成的临时实时预览主题（未保存前生效，关闭或改选主题后清空）。
+    pub(crate) theme_preview: Option<std::sync::Arc<plinth_theme::Theme>>,
+    /// 实时预览主题的修订号：用于同步到其他主窗口。
+    pub(crate) theme_preview_rev: u64,
     /// 排版主题的修订号。
     pub(crate) theme_rev: u64,
     /// 当前可选择的主题。

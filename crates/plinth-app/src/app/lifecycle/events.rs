@@ -144,7 +144,17 @@ impl ApplicationHandler<UserEvent> for App {
         };
         self.select_theme(dark);
 
-        let [mono, ui, body, terminal, heading, emphasis] = self.font_specs();
+        let [
+            mono,
+            ui,
+            body,
+            terminal,
+            heading,
+            emphasis,
+            body_cjk,
+            heading_cjk,
+            mono_cjk,
+        ] = self.font_specs();
 
         // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
         // 字体名，用户只能看到设置未生效而不知道原因。仅在配置了字体时才解析字体。
@@ -186,6 +196,9 @@ impl ApplicationHandler<UserEvent> for App {
                     terminal: &terminal,
                     heading: &heading,
                     emphasis: &emphasis,
+                    body_cjk: &body_cjk,
+                    heading_cjk: &heading_cjk,
+                    mono_cjk: &mono_cjk,
                 },
                 self.font_weight(),
             ),

@@ -707,7 +707,11 @@ fn themed_quotes_tables_and_code_use_variant_geometry() {
             .any(|item| matches!(item, Item::Fill { radius, .. } if *radius == 3.0))
     );
 
-    for table in [TableStyle::Horizontal, TableStyle::Striped] {
+    for table in [
+        TableStyle::Horizontal,
+        TableStyle::Striped,
+        TableStyle::GridStriped,
+    ] {
         let style = TypesetStyle {
             table,
             ..TypesetStyle::BUILTIN
@@ -718,10 +722,11 @@ fn themed_quotes_tables_and_code_use_variant_geometry() {
             0.0,
             &style,
         );
-        assert!(
-            !laid[0].0.items.iter().any(
+        assert_eq!(
+            laid[0].0.items.iter().any(
                 |item| matches!(item, Item::Fill { rect, .. } if rect.w == 1.0 && rect.h > 1.0)
-            )
+            ),
+            table == TableStyle::GridStriped
         );
         assert_eq!(
             laid[0]
@@ -729,9 +734,92 @@ fn themed_quotes_tables_and_code_use_variant_geometry() {
                 .items
                 .iter()
                 .any(|item| matches!(item, Item::Fill { rect, .. } if rect.h > 10.0)),
-            table == TableStyle::Striped
+            matches!(table, TableStyle::Striped | TableStyle::GridStriped)
         );
     }
+}
+
+#[test]
+fn extended_headings_lists_tables_and_inline_code_apply_styles() {
+    use plinth_theme::{
+        DocColors, HeadingAlign, HeadingRule, ListBullet, Rgba, TableStyle, TypesetStyle,
+    };
+
+    let mut style = TypesetStyle {
+        quote_radius: 9.0,
+        inline_code_scale: 0.92,
+        table: TableStyle::GridStriped,
+        list_bullet: ListBullet::Dash,
+        list_indent: Some(2.5),
+        list_gap: Some(0.5),
+        ..TypesetStyle::BUILTIN
+    };
+    style.headings[0].align = HeadingAlign::Center;
+    style.headings[0].rule = HeadingRule::LeftBar;
+    style.headings[1].rule = HeadingRule::LeftBar;
+
+    let accent = Rgba::hex(0x285e50);
+    let stripe = Rgba::hex(0xf4f0e8);
+    let head_text = Rgba::hex(0x1e4a3d);
+    let mut colors = Colors::new(Color::hex(0x222222), Color::hex(0x666666), accent, false);
+    colors.elements = DocColors {
+        table_stripe: Some(stripe),
+        table_head_text: Some(head_text),
+        list_marker: Some(accent),
+        ..DocColors::default()
+    };
+    let images = HashMap::new();
+    let parsed = plinth_preview::markdown::parse(
+        "# Centered\n\n## Ribbon\n\n- one\n- two\n\n`code`\n\n| H | V |\n|---|---|\n| 1 | 2 |\n",
+    );
+    let mut laid = Vec::new();
+    draw_typeset(&images, 0.0, &style, |cx, env| {
+        cx.colors = colors;
+        for block in &parsed.blocks {
+            let mut out = Out::default();
+            cx.block(block, 0.0, 0.0, 400.0, env, &mut out);
+            laid.push(out);
+        }
+    });
+    // H1 centered short accent bar has narrow width < full 400px.
+    assert!(laid[0].items.iter().any(
+        |i| matches!(i, Item::Fill { rect, radius, .. } if rect.w < 100.0 && *radius == 1.25)
+    ));
+    // H2 left bar sits at x=0 with narrow width <= 5px and text shifted right.
+    assert!(
+        laid[1]
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Fill { rect, .. } if rect.x == 0.0 && rect.w <= 5.0))
+    );
+    // List dash bullet uses accent color and custom indent (16 * 2.5 = 40).
+    assert!(
+        laid[2]
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Fill { color, .. } if *color == accent))
+    );
+    assert!(
+        laid[2]
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Text { x, .. } if (*x - 40.0).abs() < 0.01))
+    );
+    // Inline code uses 16 * 0.92 = 14.72px.
+    assert!(
+        laid[3]
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Text { size, .. } if (*size - 16.0 * 0.92).abs() < 0.05))
+    );
+    // Table has header text override and GridStriped outer Path frame.
+    assert!(
+        laid[4]
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::Text { color, .. } if *color == head_text))
+    );
+    assert!(laid[4].items.iter().any(|i| matches!(i, Item::Path { .. })));
 }
 
 fn ready_image(width: u32, height: u32) -> ImageSlot {

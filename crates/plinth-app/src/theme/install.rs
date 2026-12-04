@@ -29,6 +29,17 @@ pub(crate) fn local(path: &Path, root: &Path) -> Result<String, String> {
     Ok(id)
 }
 
+/// 将内存生成的主题清单 TOML 安装到本地主题目录 `themes/<id>/theme.toml`。
+pub(crate) fn from_toml(id: &str, source: &str, root: &Path) -> Result<String, String> {
+    if !plinth_theme::valid_id(id) || !plinth_theme::installable_id(id) {
+        return Err(format!("Invalid custom theme id {id}."));
+    }
+    install(root, id, |staged| {
+        fs::write(staged.join("theme.toml"), source)
+    })?;
+    Ok(id.to_owned())
+}
+
 pub(crate) fn remove(id: &str, root: &Path) -> Result<(), String> {
     if !plinth_theme::valid_id(id) || !plinth_theme::installable_id(id) {
         return Err(format!("Cannot remove built-in or invalid theme {id}."));
@@ -140,5 +151,17 @@ fn local_install_and_remove_validate_and_refuse_existing_ids() {
     remove(&id, &target).unwrap();
     assert!(!target.join(&id).exists());
     assert!(remove("plinth.day", &target).is_err());
+
+    let generated = plinth_theme::generator::randomize(7, false, &Default::default(), None, &[])
+        .to_toml("custom.mix-0007", "Day Pine");
+    let installed_id = from_toml("custom.mix-0007", &generated, &target).unwrap();
+    assert_eq!(installed_id, "custom.mix-0007");
+    assert!(
+        plinth_theme::load_dir(&target.join(&installed_id))
+            .1
+            .passed()
+    );
+    assert!(from_toml("plinth.reserved", &generated, &target).is_err());
+
     fs::remove_dir_all(root).unwrap();
 }

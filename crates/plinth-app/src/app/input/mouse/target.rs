@@ -833,8 +833,9 @@ impl App {
                 Some(
                     SettingsPart::Link(_)
                     | SettingsPart::Result(_)
-                    | SettingsPart::ThemeSlot(_)
-                    | SettingsPart::ThemeCard(_),
+                    | SettingsPart::ThemeMixShuffle
+                    | SettingsPart::ThemeMixSave
+                    | SettingsPart::ThemeMixReset,
                 ) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };

@@ -61,31 +61,34 @@ impl App {
     /// 返回配置中的代码字体、界面字体（固定系统默认）、正文字体和终端字体的列表；未配置时为空。
     ///
     /// 未配置时渲染层使用内置的系统字体路径表。终端字体与代码字体相同时同样为空，不重复加载。
-    pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 6] {
+    pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 9] {
         self.font_specs_for_theme(&self.active_theme)
     }
 
-    /// 由候选主题和用户显式设置取预览或应用所需的字体。
-    pub(crate) fn font_specs_for_theme(&self, theme: &plinth_theme::Theme) -> [Vec<FontSpec>; 6] {
+    /// 由候选主题和用户显式设置取预览或应用所需的字体（含 CJK 优先列表）。
+    pub(crate) fn font_specs_for_theme(&self, theme: &plinth_theme::Theme) -> [Vec<FontSpec>; 9] {
         let fonts = &theme.fonts;
         let themed = |names: &[String], emphasis: bool| {
             plinth_render::theme_font_specs(fonts, names, emphasis)
         };
         let terminal = configured_fonts(&self.config.terminal_font);
-        let editor = if self.config.editor_font.is_some() {
-            configured_fonts(&self.config.editor_font)
+        let (editor, mono_cjk) = if self.config.editor_font.is_some() {
+            (configured_fonts(&self.config.editor_font), Vec::new())
         } else {
-            themed(&fonts.mono, false)
+            (themed(&fonts.mono, false), themed(&fonts.mono_cjk, false))
         };
         let terminal = if terminal == editor {
             Vec::new()
         } else {
             terminal
         };
-        let body = if self.config.markdown_body_font.is_some() {
-            configured_fonts(&self.config.markdown_body_font)
+        let (body, body_cjk) = if self.config.markdown_body_font.is_some() {
+            (
+                configured_fonts(&self.config.markdown_body_font),
+                Vec::new(),
+            )
         } else {
-            themed(&fonts.body, false)
+            (themed(&fonts.body, false), themed(&fonts.body_cjk, false))
         };
         [
             editor,
@@ -94,6 +97,9 @@ impl App {
             terminal,
             themed(&fonts.heading, false),
             themed(&fonts.emphasis, true),
+            body_cjk,
+            themed(&fonts.heading_cjk, false),
+            mono_cjk,
         ]
     }
 
@@ -152,6 +158,13 @@ impl App {
             plinth_config::TextWidth::Wide => crate::app::preview::markdown::laid::WIDE_WIDTH,
             plinth_config::TextWidth::Full => f32::MAX,
         }
+    }
+
+    /// 返回 Markdown 正文字间距（em）；未设置时使用主题默认。
+    pub(crate) fn markdown_letter_spacing(&self) -> f32 {
+        self.config
+            .markdown_letter_spacing
+            .unwrap_or(self.theme_variant().style.letter_spacing)
     }
 
     /// 返回 Markdown 段落间距（em）；未设置时使用主题默认。
@@ -222,9 +235,14 @@ impl App {
         id.filter(|id| *id != "same-as-light")
     }
 
-    /// 选择对应外观的配色和排版数据。
+    /// 选择对应外观的配色和排版数据；若存在匹配的临时随机预览主题则优先应用。
     pub(in crate::app) fn select_theme(&mut self, dark: bool) {
-        let chosen = self.themes.select(self.configured_theme(dark), dark);
+        let chosen = self
+            .theme_preview
+            .as_ref()
+            .filter(|preview| preview.variant(dark).is_some())
+            .cloned()
+            .unwrap_or_else(|| self.themes.select(self.configured_theme(dark), dark));
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
@@ -234,6 +252,19 @@ impl App {
             self.theme_rev = self.theme_rev.wrapping_add(1);
             self.preview.markdown.memo = plinth_typeset::Memo::default();
         }
+    }
+
+    /// 采用另一窗口传来的随机预览主题并刷新当前外观。
+    pub(crate) fn adopt_theme_preview(
+        &mut self,
+        preview: Option<std::sync::Arc<plinth_theme::Theme>>,
+    ) {
+        self.theme_preview = preview;
+        self.set_theme(if self.palette.dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -300,7 +331,17 @@ impl App {
     ///
     /// 渲染层无法使用配置的字体时，返回面向用户的错误说明。
     pub(in crate::app) fn apply_fonts(&mut self) -> Result<(), String> {
-        let [mono, ui, body, terminal, heading, emphasis] = self.font_specs();
+        let [
+            mono,
+            ui,
+            body,
+            terminal,
+            heading,
+            emphasis,
+            body_cjk,
+            heading_cjk,
+            mono_cjk,
+        ] = self.font_specs();
         let set = plinth_render::FontSet {
             mono: &mono,
             ui: &ui,
@@ -308,6 +349,9 @@ impl App {
             terminal: &terminal,
             heading: &heading,
             emphasis: &emphasis,
+            body_cjk: &body_cjk,
+            heading_cjk: &heading_cjk,
+            mono_cjk: &mono_cjk,
         };
         let weight = self.font_weight();
 

@@ -308,8 +308,9 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 .unwrap();
             crate::layout::theme_segment(control, i)
         }
-        SettingsPart::ThemeSlot(dark) => layout.theme_gallery.slot_tabs.unwrap()[usize::from(dark)],
-        SettingsPart::ThemeCard(index) => layout.theme_gallery.cards[index],
+        SettingsPart::ThemeMixShuffle => layout.theme_bar.shuffle,
+        SettingsPart::ThemeMixSave => layout.theme_bar.save.unwrap(),
+        SettingsPart::ThemeMixReset => layout.theme_bar.reset.unwrap(),
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,

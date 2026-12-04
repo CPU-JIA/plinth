@@ -6,9 +6,9 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use crate::{
-    CodeStyle, DocColors, HeadingRule, LinkUnderline, Palette, QuoteStyle, Rgba, Scheme,
-    TableStyle, Theme, ThemeFonts, ThemeMeta, ThemeVariant, Tokens, TypesetStyle, contrast, mix,
-    readable,
+    CodeStyle, DocColors, HeadingAlign, HeadingRule, LinkUnderline, ListBullet, Palette,
+    QuoteStyle, Rgba, Scheme, TableStyle, Theme, ThemeFonts, ThemeMeta, ThemeVariant, Tokens,
+    TypesetStyle, contrast, mix, readable,
 };
 
 /// 主题清单错误。
@@ -84,11 +84,18 @@ struct RawPalette {
 #[serde(deny_unknown_fields)]
 struct Typography {
     body_font: Option<Families>,
+    body_latin_font: Option<Families>,
+    body_cjk_font: Option<Families>,
     heading_font: Option<Families>,
+    heading_latin_font: Option<Families>,
+    heading_cjk_font: Option<Families>,
     mono_font: Option<Families>,
+    mono_latin_font: Option<Families>,
+    mono_cjk_font: Option<Families>,
     emphasis_font: Option<Families>,
     font_size: Option<f32>,
     line_height: Option<f32>,
+    letter_spacing: Option<f32>,
     paragraph_gap: Option<f32>,
     content_width: Option<u16>,
 }
@@ -189,16 +196,41 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         font_size: bounded(t.font_size, "typography.font_size", 12.0..=28.0)?.or(Some(16.0)),
         line_height: bounded(t.line_height, "typography.line_height", 1.1..=2.4)?
             .unwrap_or(defaults.line_height),
+        letter_spacing: bounded(t.letter_spacing, "typography.letter_spacing", -0.05..=0.25)?
+            .unwrap_or(defaults.letter_spacing),
         paragraph_gap: bounded(t.paragraph_gap, "typography.paragraph_gap", 0.3..=2.5)?
             .unwrap_or(defaults.paragraph_gap),
         content_width: bounded(t.content_width, "typography.content_width", 480..=1600)?
             .or(Some(720)),
         ..defaults
     };
+    let merge_latin = |latin, generic, field_latin, field_generic| -> Result<Vec<String>> {
+        let mut names = Families::names(latin, field_latin)?;
+        names.extend(Families::names(generic, field_generic)?);
+        Ok(names)
+    };
     let fonts = ThemeFonts {
-        body: Families::names(t.body_font, "typography.body_font")?,
-        heading: Families::names(t.heading_font, "typography.heading_font")?,
-        mono: Families::names(t.mono_font, "typography.mono_font")?,
+        body: merge_latin(
+            t.body_latin_font,
+            t.body_font,
+            "typography.body_latin_font",
+            "typography.body_font",
+        )?,
+        body_cjk: Families::names(t.body_cjk_font, "typography.body_cjk_font")?,
+        heading: merge_latin(
+            t.heading_latin_font,
+            t.heading_font,
+            "typography.heading_latin_font",
+            "typography.heading_font",
+        )?,
+        heading_cjk: Families::names(t.heading_cjk_font, "typography.heading_cjk_font")?,
+        mono: merge_latin(
+            t.mono_latin_font,
+            t.mono_font,
+            "typography.mono_latin_font",
+            "typography.mono_font",
+        )?,
+        mono_cjk: Families::names(t.mono_cjk_font, "typography.mono_cjk_font")?,
         emphasis: Families::names(t.emphasis_font, "typography.emphasis_font")?,
         assets: Vec::new(),
     };
@@ -209,9 +241,17 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         bounded(font.weight, "fonts.weight", 100..=900)?;
         crate::validate::font_relative(&font.src)
             .map_err(|reason| invalid("fonts.src", &reason))?;
-        if ![&fonts.body, &fonts.heading, &fonts.mono, &fonts.emphasis]
-            .iter()
-            .any(|names| names.contains(&font.family))
+        if ![
+            &fonts.body,
+            &fonts.body_cjk,
+            &fonts.heading,
+            &fonts.heading_cjk,
+            &fonts.mono,
+            &fonts.mono_cjk,
+            &fonts.emphasis,
+        ]
+        .iter()
+        .any(|names| names.contains(&font.family))
         {
             return Err(invalid(
                 "fonts.family",
@@ -519,6 +559,7 @@ fn apply_elements(
                     | "inline_code"
                     | "code_block"
                     | "table"
+                    | "list"
                     | "hr"
                     | "link"
                     | "strong"
@@ -576,6 +617,16 @@ fn apply_elements(
                         h.weight = n;
                     }
                 }
+                ("headings", "align") => {
+                    let align = match mode()? {
+                        "left" => HeadingAlign::Left,
+                        "center" => HeadingAlign::Center,
+                        _ => return Err(bad()),
+                    };
+                    for h in &mut style.headings {
+                        h.align = align;
+                    }
+                }
                 ("headings", "margin_top" | "margin_bottom") => {
                     let n = margin()?;
                     for h in &mut style.headings {
@@ -596,12 +647,14 @@ fn apply_elements(
                 }
                 ("blockquote", "bar_width") => style.quote_bar_width = Some(dim()?),
                 ("blockquote", "indent") => style.quote_indent = Some(dim()?),
+                ("blockquote", "radius") => style.quote_radius = dim()?,
                 ("blockquote", "color") => colors.quote_text = color()?,
                 ("blockquote", "bar_color") => colors.quote_bar = color()?,
                 ("blockquote", "bg") => colors.quote_bg = color()?,
                 ("inline_code", "color") => colors.inline_code_text = color()?,
                 ("inline_code", "bg") => colors.inline_code_bg = color()?,
                 ("inline_code", "border") => colors.inline_code_border = color()?,
+                ("inline_code", "scale") => style.inline_code_scale = number(0.6..=1.2)?,
                 ("inline_code", "radius") => style.inline_code_radius = dim()?,
                 ("code_block", "style") => {
                     style.code = match mode()? {
@@ -620,14 +673,28 @@ fn apply_elements(
                         "grid" => TableStyle::Grid,
                         "horizontal" => TableStyle::Horizontal,
                         "striped" => TableStyle::Striped,
+                        "grid_striped" => TableStyle::GridStriped,
                         _ => return Err(bad()),
                     }
                 }
                 ("table", "scale") => style.table_scale = number(0.6..=1.2)?,
                 ("table", "radius") => style.table_radius = dim()?,
                 ("table", "header_bg") => colors.table_head = color()?,
+                ("table", "header_color") => colors.table_head_text = color()?,
+                ("table", "stripe_bg") => colors.table_stripe = color()?,
                 ("table", "border") => colors.table_border = color()?,
                 ("table", "line") => colors.table_line = color()?,
+                ("list", "bullet") => {
+                    style.list_bullet = match mode()? {
+                        "disc" => ListBullet::Disc,
+                        "dash" => ListBullet::Dash,
+                        "square" => ListBullet::Square,
+                        _ => return Err(bad()),
+                    }
+                }
+                ("list", "color") => colors.list_marker = color()?,
+                ("list", "indent") => style.list_indent = Some(number(1.0..=4.0)?),
+                ("list", "gap") => style.list_gap = Some(number(0.0..=1.5)?),
                 ("hr", "height") => style.hr_height = dim()?,
                 ("hr", "margin") => style.hr_margin = margin()?,
                 ("hr", "color") => colors.hr = color()?,
@@ -662,15 +729,24 @@ fn apply_elements(
                 (_, name) if let Some(i) = heading => match name {
                     "scale" => style.headings[i].scale = number(0.7..=4.0)?,
                     "weight" => style.headings[i].weight = weight()?,
+                    "line_height" => style.headings[i].line_height = number(1.0..=2.0)?,
                     "color" => colors.headings[i] = color()?,
                     "rule_color" => colors.heading_rules[i] = color()?,
                     "margin_top" => style.headings[i].margin_top = margin()?,
                     "margin_bottom" => style.headings[i].margin_bottom = margin()?,
+                    "align" => {
+                        style.headings[i].align = match mode()? {
+                            "left" => HeadingAlign::Left,
+                            "center" => HeadingAlign::Center,
+                            _ => return Err(bad()),
+                        }
+                    }
                     "rule" => {
                         style.headings[i].rule = match mode()? {
                             "none" => HeadingRule::None,
                             "below" => HeadingRule::Below,
                             "double" => HeadingRule::Double,
+                            "left_bar" => HeadingRule::LeftBar,
                             _ => return Err(bad()),
                         }
                     }

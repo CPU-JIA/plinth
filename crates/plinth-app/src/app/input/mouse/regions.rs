@@ -75,13 +75,17 @@ impl App {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.set_theme_choice(choice);
             }
-            Some(SettingsPart::ThemeSlot(dark)) => {
+            Some(SettingsPart::ThemeMixShuffle) => {
                 self.settings.selected = crate::layout::Setting::Theme;
-                self.set_theme_gallery_slot(dark);
+                self.shuffle_theme_mix();
             }
-            Some(SettingsPart::ThemeCard(index)) => {
+            Some(SettingsPart::ThemeMixSave) => {
                 self.settings.selected = crate::layout::Setting::Theme;
-                self.select_theme_card(index);
+                self.save_theme_mix();
+            }
+            Some(SettingsPart::ThemeMixReset) => {
+                self.settings.selected = crate::layout::Setting::Theme;
+                self.reset_theme_mix();
             }
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;

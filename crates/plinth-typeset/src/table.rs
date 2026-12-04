@@ -32,12 +32,13 @@ impl Cx<'_, '_> {
                 first_baseline: None,
             };
         }
+        let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             font: FontKind::Body,
             weight: None,
             size: base,
             bold: header,
-            color: env.color,
+            color: if header { head_text_color } else { env.color },
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
@@ -122,7 +123,10 @@ impl Cx<'_, '_> {
                 radius: 0.0,
             });
         }
-        if self.style.table == plinth_theme::TableStyle::Grid {
+        if matches!(
+            self.style.table,
+            plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
+        ) {
             let mut col_x = x;
             for w in &widths[..widths.len().saturating_sub(1)] {
                 col_x += w;
@@ -220,12 +224,13 @@ impl Cx<'_, '_> {
         live_delta: isize,
         out: &mut Vec<Item>,
     ) -> (f32, Option<f32>) {
+        let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             font: FontKind::Body,
             weight: None,
             size: base,
             bold: header,
-            color: env.color,
+            color: if header { head_text_color } else { env.color },
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
@@ -312,12 +317,16 @@ impl Cx<'_, '_> {
                     radii: [self.style.table_radius, self.style.table_radius, 0.0, 0.0],
                 },
             );
-        } else if self.style.table == plinth_theme::TableStyle::Striped && r % 2 == 1 {
+        } else if matches!(
+            self.style.table,
+            plinth_theme::TableStyle::Striped | plinth_theme::TableStyle::GridStriped
+        ) && r % 2 == 1
+        {
             out.insert(
                 start,
                 Item::Fill {
                     rect: Rect::new(x, top, total, row_h),
-                    color: self.colors.table_head,
+                    color: self.colors.table_stripe,
                     radius: 0.0,
                 },
             );

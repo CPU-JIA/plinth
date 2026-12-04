@@ -133,6 +133,8 @@ impl SettingsPage {
                         title: Some(t!("settings-section-theme")),
                         items: vec![
                             Setting::Theme,
+                            Setting::LightTheme,
+                            Setting::DarkTheme,
                             #[cfg(not(target_arch = "wasm32"))]
                             Setting::InstallTheme,
                             #[cfg(not(target_arch = "wasm32"))]
@@ -372,6 +374,10 @@ pub enum Setting {
     WorkspaceConfig,
     /// 外观（自动、浅色、深色）。
     Theme,
+    /// 浅色外观使用的主题。
+    LightTheme,
+    /// 深色外观使用的主题。
+    DarkTheme,
     /// 打开用户主题目录。
     #[cfg(not(target_arch = "wasm32"))]
     ThemesDirectory,
@@ -570,6 +576,8 @@ impl Setting {
             Setting::ImageName => t!("settings-image-name"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::Theme => t!("settings-theme"),
+            Setting::LightTheme => t!("settings-light-theme"),
+            Setting::DarkTheme => t!("settings-dark-theme"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -717,6 +725,7 @@ impl Setting {
             Setting::MarkdownFontSize => SettingControl::Number,
             Setting::ImageFolder | Setting::ImageName => SettingControl::Text,
             Setting::Theme => SettingControl::Themes,
+            Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::CustomFontSize
             | Setting::RestoreWindow
             | Setting::RemoteImages
@@ -946,10 +955,12 @@ pub enum SettingsPart {
     Increase(Setting),
     /// 外观分段控件中的一段（自动、浅色、深色）。
     Theme(ThemeChoice),
-    /// 「跟随系统」模式下的主题槽位切换（`false` = 浅色，`true` = 深色）。
-    ThemeSlot(bool),
-    /// 外观页主题画廊中的第 `usize` 张主题卡片。
-    ThemeCard(usize),
+    /// 顶部主题操作条：一键随机主题。
+    ThemeMixShuffle,
+    /// 顶部主题操作条：保存当前随机主题为本地主题。
+    ThemeMixSave,
+    /// 顶部主题操作条：还原到已选主题。
+    ThemeMixReset,
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -974,10 +985,8 @@ pub struct SettingsView<'a> {
     pub scroll: f32,
     /// 卡片相对窗口中央的偏移（逻辑像素），见 [`settings_card`]。
     pub offset: (f32, f32),
-    /// 是否处于「跟随系统」模式（决定主题区是否显示浅/深槽位切换）。
-    pub theme_auto: bool,
-    /// 当前槽位主题画廊中的卡片数量。
-    pub theme_card_count: usize,
+    /// 随机主题当前是否处于未保存的实时预览状态。
+    pub theme_mixer_active: bool,
 }
 
 /// Search page names, section names, labels and descriptions in display order.
@@ -1050,8 +1059,8 @@ pub struct SettingsLayout {
     pub separators: Vec<Rect>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
-    /// 外观页主题卡片画廊的布局。
-    pub theme_gallery: themes::ThemeGalleryLayout,
+    /// 外观页「主题」顶栏操作按钮的布局。
+    pub theme_bar: themes::ThemeBarLayout,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -1107,8 +1116,7 @@ impl SettingsLayout {
             modules,
             editing,
             scroll,
-            theme_auto,
-            theme_card_count,
+            theme_mixer_active,
             ..
         } = view;
         let searching = !query.trim().is_empty();
@@ -1175,7 +1183,7 @@ impl SettingsLayout {
         let mut headings = Vec::new();
         let mut separators = Vec::new();
         let mut rows = Vec::new();
-        let mut theme_gallery = themes::ThemeGalleryLayout::default();
+        let mut theme_bar = themes::ThemeBarLayout::default();
 
         let sections = if searching {
             search_sections(query, custom_font_size, modules)
@@ -1208,10 +1216,21 @@ impl SettingsLayout {
                 .items
                 .into_iter()
                 .partition(|setting| !searching && setting.is_theme_action());
-            let has_theme_gallery = !searching && items.contains(&Setting::Theme);
+            let has_theme_bar = !searching && items.contains(&Setting::Theme);
             let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
                 .into_iter()
                 .partition(|s| s.control() != SettingControl::Action);
+
+            if has_theme_bar {
+                theme_bar = themes::compute(
+                    x,
+                    &mut y,
+                    group_w,
+                    theme_mixer_active,
+                    !cfg!(target_arch = "wasm32"),
+                    measure,
+                );
+            }
 
             let top = y;
             for (n, setting) in in_group.into_iter().enumerate() {
@@ -1233,22 +1252,21 @@ impl SettingsLayout {
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
             }
-            if has_theme_gallery {
-                theme_gallery = themes::compute(x, &mut y, group_w, theme_auto, theme_card_count);
-            }
-            if !theme_actions.is_empty() {
-                y += themes::FOOTER_GAP;
-                let gap = 8.0;
-                let w = ((group_w - gap) / 2.0).clamp(0.0, 136.0);
-                for (index, setting) in theme_actions.into_iter().enumerate() {
-                    let button = Rect::new(x + index as f32 * (w + gap), y, w, SETTINGS_CONTROL_H);
+            for setting in theme_actions {
+                let button = match setting {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Setting::InstallTheme => theme_bar.install,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Setting::ThemesDirectory => theme_bar.open_dir,
+                    _ => None,
+                };
+                if let Some(button) = button {
                     rows.push(SettingRow {
                         setting,
                         row: button,
                         control: button,
                     });
                 }
-                y += SETTINGS_CONTROL_H;
             }
 
             // 组下方的文字按钮：左边与组对齐，悬停底色只覆盖按钮自身的大小。
@@ -1279,7 +1297,7 @@ impl SettingsLayout {
             headings,
             separators,
             rows,
-            theme_gallery,
+            theme_bar,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,
         }
     }
@@ -1316,18 +1334,15 @@ impl SettingsLayout {
             return None;
         }
 
-        if let Some(tabs) = self.theme_gallery.slot_tabs
-            && let Some(index) = tabs.iter().position(|r| r.contains(x, y))
-        {
-            return Some(SettingsPart::ThemeSlot(index == 1));
+        let bar = &self.theme_bar;
+        if bar.shuffle.contains(x, y) {
+            return Some(SettingsPart::ThemeMixShuffle);
         }
-        if let Some(index) = self
-            .theme_gallery
-            .cards
-            .iter()
-            .position(|r| r.contains(x, y))
-        {
-            return Some(SettingsPart::ThemeCard(index));
+        if bar.save.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::ThemeMixSave);
+        }
+        if bar.reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::ThemeMixReset);
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;

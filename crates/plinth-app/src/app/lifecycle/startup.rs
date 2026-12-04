@@ -64,6 +64,8 @@ impl App {
             active_theme: std::sync::Arc::new(plinth_theme::Theme::builtin(
                 &plinth_theme::DARK_THEMES[0],
             )),
+            theme_preview: None,
+            theme_preview_rev: 0,
             theme_rev: 0,
             themes: crate::theme::registry::ThemeRegistry::new(proxy.as_ref()),
             fonts,

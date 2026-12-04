@@ -238,6 +238,14 @@ impl App {
                 MenuCommand::RemoveTheme => self.remove_custom_theme(index),
                 _ => {}
             },
+            MenuTarget::LightTheme | MenuTarget::DarkTheme => {
+                let dark = matches!(menu.target, MenuTarget::DarkTheme);
+                match command {
+                    MenuCommand::ThemeBuiltin(i) => self.select_builtin_theme(dark, i),
+                    MenuCommand::ThemeCustom(index) => self.select_custom_theme(dark, index),
+                    _ => {}
+                }
+            }
             MenuTarget::BodyFont => match command {
                 MenuCommand::BodyFontDefault => self.settings_choose_font(Setting::BodyFont, None),
                 MenuCommand::BodyFont(i) => {

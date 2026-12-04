@@ -798,6 +798,47 @@ impl App {
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
                 plinth_config::OptionAsMeta::ALL.get(i) == Some(&current)
             }
+            MenuCommand::ThemeBuiltin(i) => {
+                let dark = matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::DarkTheme)
+                );
+                let previewing = self
+                    .theme_preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.variant(dark).is_some());
+                let active_id = self
+                    .themes
+                    .select(self.configured_theme(dark), dark)
+                    .meta
+                    .id
+                    .clone();
+                !previewing
+                    && crate::theme::registry::ThemeRegistry::builtins(dark)
+                        .get(i)
+                        .is_some_and(|theme| theme.meta.id == active_id)
+            }
+            MenuCommand::ThemeCustom(index) => {
+                let dark = matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::DarkTheme)
+                );
+                let previewing = self
+                    .theme_preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.variant(dark).is_some());
+                let active_id = self
+                    .themes
+                    .select(self.configured_theme(dark), dark)
+                    .meta
+                    .id
+                    .clone();
+                !previewing
+                    && self
+                        .themes
+                        .custom_by_index(index)
+                        .is_some_and(|theme| theme.meta.id == active_id)
+            }
             MenuCommand::BodyFontDefault => self.config.markdown_body_font.is_none(),
             MenuCommand::BodyFont(i) => {
                 let current = plinth_config::font_list(self.config.markdown_body_font.as_deref())
