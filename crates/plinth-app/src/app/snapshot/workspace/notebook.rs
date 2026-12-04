@@ -159,8 +159,12 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
     let nav = &app.panels.sidebar.navigation;
     let lights = crate::layout::traffic_lights_end();
     if lights > 0.0 {
+        assert_eq!(toggle.x, lights + 8.0);
         let icon_left = toggle.x + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0;
-        assert_eq!(icon_left, lights + 8.0);
+        assert_eq!(
+            icon_left,
+            lights + 8.0 + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0
+        );
     }
     assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 8.0);
     assert_eq!(nav.outline.right() + BUTTON_GAP, nav.tree_menu.x);
