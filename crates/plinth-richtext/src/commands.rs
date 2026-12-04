@@ -8,7 +8,7 @@ use std::{borrow::Cow, ops::Range};
 
 use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
 use plinth_preview::markdown::{
-    Align, Block, Markdown,
+    Align, Markdown,
     cells::{self, Change as TableChange, Step as TableStep},
     enter::{self, NextLine},
 };
@@ -1085,16 +1085,7 @@ pub fn plan_backspace(
             if prev_is_content && next_is_content {
                 let delete_from = line_end(rope, line - 1);
                 let delete_to = rope.line_to_char(line);
-                let sep_is_collapsed = parsed.is_none_or(|md| {
-                    let prev_end = rope.char_to_byte(line_end(rope, line - 2));
-                    let block = md
-                        .ranges
-                        .partition_point(|r| r.start <= prev_end)
-                        .checked_sub(1);
-                    block
-                        .is_none_or(|b| !matches!(md.blocks.get(b), Some(Block::Heading(1 | 2, _))))
-                });
-                if sep_is_collapsed && delete_from < delete_to {
+                if delete_from < delete_to {
                     return Some(BackspaceAction::Replace {
                         range: delete_from..delete_to,
                         insert: String::new(),

@@ -23,6 +23,8 @@ STATE = HOME / "Library/Application Support/plinth/state.json"
 BUNDLE = DEV / "Plinth Dev.app"
 EXECUTABLE = BUNDLE / "Contents/MacOS/plinth-dev"
 INFO_PLIST = BUNDLE / "Contents/Info.plist"
+ICON_SVG = ROOT / "crates/plinth-app/assets/icon.svg"
+ICON_ICNS = BUNDLE / "Contents/Resources/AppIcon.icns"
 BUNDLE_ID = "local.plinth.dev"
 LSREGISTER = Path(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
@@ -35,6 +37,7 @@ def bundle_manifest():
         "CFBundleName": "Plinth Dev",
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleExecutable": EXECUTABLE.name,
+        "CFBundleIconFile": "AppIcon",
         "CFBundlePackageType": "APPL",
         "CFBundleDocumentTypes": [
             {
@@ -80,14 +83,22 @@ def stop_preview():
     ]).returncode == 0
 
 
+def icon_stale():
+    try:
+        return ICON_SVG.stat().st_mtime_ns > ICON_ICNS.stat().st_mtime_ns
+    except FileNotFoundError:
+        return True
+
+
 def deploy(activate_existing):
     manifest = bundle_manifest()
     try:
         manifest_changed = INFO_PLIST.read_bytes() != manifest
     except FileNotFoundError:
         manifest_changed = True
+    icon_changed = icon_stale()
     binary_changed = not EXECUTABLE.is_file() or not filecmp.cmp(BUILD, EXECUTABLE, shallow=False)
-    changed = binary_changed or manifest_changed
+    changed = binary_changed or manifest_changed or icon_changed
     if changed and EXECUTABLE.is_file() and not stop_preview():
         message("暂不更新：请在 Plinth Dev 处理退出提示，下次保存代码或重跑脚本即可重试。")
         return False
@@ -98,12 +109,20 @@ def deploy(activate_existing):
         EXECUTABLE.parent.mkdir(parents=True, exist_ok=True)
         if manifest_changed:
             INFO_PLIST.write_bytes(manifest)
+        if icon_changed:
+            ICON_ICNS.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run([
+                "cargo", "run", "--quiet", "-p", "xtask", "--target-dir", str(TARGET),
+                "--", "macos-icon", str(ICON_ICNS),
+            ], cwd=ROOT, check=True)
         if binary_changed:
             staging = EXECUTABLE.with_suffix(".new")
             shutil.copy2(BUILD, staging)
             staging.replace(EXECUTABLE)
-        if manifest_changed and LSREGISTER.is_file():
-            subprocess.run([str(LSREGISTER), "-f", str(BUNDLE)], check=False)
+        if manifest_changed or icon_changed:
+            os.utime(BUNDLE, None)
+            if LSREGISTER.is_file():
+                subprocess.run([str(LSREGISTER), "-f", str(BUNDLE)], check=False)
 
     try:
         restore = bool(json.loads(STATE.read_text()).get("last"))

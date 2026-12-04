@@ -67,12 +67,8 @@ pub struct Markdown {
 
 impl Markdown {
     /// A single separator that only occupies block spacing in the editable view.
-    /// Level-one and level-two headings retain the following source line for editing.
     pub fn collapsed_separator_before(&self, block: usize) -> Option<Range<usize>> {
-        let previous = self.blocks.get(block.checked_sub(1)?)?;
-        if matches!(previous, Block::Heading(1 | 2, _)) {
-            return None;
-        }
+        self.blocks.get(block.checked_sub(1)?)?;
         self.blank_rows.separator_before(block)
     }
 

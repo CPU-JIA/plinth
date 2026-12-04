@@ -219,13 +219,19 @@ fn block_separators_are_spacing_in_the_editable_preview() {
 }
 
 #[test]
-fn heading_separators_are_clickable_empty_lines() {
+fn heading_separators_are_spacing_not_focusable_lines() {
     use winit::keyboard::{Key, NamedKey};
 
-    for marker in ["#", "##"] {
-        let source = format!("{marker} 技巧类\n\n- 第一条\n");
+    for (name, source, heading_text, next_text) in [
+        ("h1-list", "# 技巧类\n\n- 第一条\n", "技巧类", "第一条"),
+        ("h2-list", "## 技巧类\n\n- 第一条\n", "技巧类", "第一条"),
+        ("h3-list", "### 技巧类\n\n- 第一条\n", "技巧类", "第一条"),
+        ("h2-paragraph", "## 标题\n\n正文\n", "标题", "正文"),
+    ] {
+        let heading_end = source.find(heading_text).unwrap() + heading_text.len();
         let blank = source.find("\n\n").unwrap() + 1;
-        let (mut app, dir) = live_doc("md-heading-separator", &source);
+        let next_start = source.find(next_text).unwrap();
+        let (mut app, dir) = live_doc(&format!("md-heading-separator-{name}"), source);
         let (x, y) = {
             let laid = app.preview.markdown.layout.as_ref().unwrap();
             let top = laid.tops()[0] + laid.block_at(0).unwrap().height;
@@ -236,11 +242,37 @@ fn heading_separators_are_clickable_empty_lines() {
             )
         };
         super::click(&mut app, (x, y));
-        assert_eq!(app.live_caret_source(), Some(blank), "{marker}");
-        put_caret(&mut app, "技巧类", false);
+        settle(&mut app);
+        let clicked = app.live_caret_source().unwrap();
+        assert!(
+            clicked < blank || clicked >= next_start,
+            "{name}: clicked landed on {clicked} (blank={blank}, next={next_start})"
+        );
+        assert!(!app.slash_hint_visible(), "{name}: slash hint shown");
+
+        put_caret(&mut app, heading_text, false);
         assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
-        assert_eq!(app.live_caret_source(), Some(blank), "{marker}");
-        assert_eq!(doc_text(&app), source);
+        assert!(
+            app.live_caret_source().unwrap() >= next_start,
+            "{name}: ArrowDown landed on {:?}",
+            app.live_caret_source()
+        );
+        settle(&mut app);
+        assert!(app.markdown_key(&Key::Named(NamedKey::ArrowUp), false));
+        assert!(
+            app.live_caret_source().unwrap() <= heading_end,
+            "{name}: ArrowUp landed on {:?}",
+            app.live_caret_source()
+        );
+
+        put_caret(&mut app, heading_text, true);
+        assert!(app.markdown_key(&Key::Named(NamedKey::ArrowRight), false));
+        assert_eq!(app.live_caret_source(), Some(next_start), "{name}");
+        settle(&mut app);
+        assert!(app.markdown_key(&Key::Named(NamedKey::ArrowLeft), false));
+        assert_eq!(app.live_caret_source(), Some(heading_end), "{name}");
+
+        assert_eq!(doc_text(&app), source, "{name}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

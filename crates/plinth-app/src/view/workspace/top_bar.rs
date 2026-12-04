@@ -92,14 +92,33 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             Rect::default()
         };
-    let name = doc
+    let raw_name = doc
         .path
         .as_deref()
         .map_or_else(|| doc.name(), plinth_editor::display_name);
-    let icon_x = x + 2.0;
-    let text_x = icon_x + icons::FILE_WIDTH + 7.0;
+    let is_md = plinth_preview::markdown::is_markdown(Path::new(raw_name.as_ref()));
+
+    // 在导航按钮与文件名胶囊之间放一条细腻的竖线，区分导航与当前文档身份。
+    let div_x = x + 3.0;
+    frame.rect_clipped(
+        Rect::new(div_x, bar.y + (bar.h - 12.0) / 2.0, 1.0, 12.0),
+        p.separator,
+        0.0,
+        bar,
+    );
+
+    let pill_x = div_x + 9.0;
+    let pill_h = 24.0;
+    let pill_y = (bar.y + (bar.h - pill_h) / 2.0).round();
+    let pad_left = if is_md { 9.0 } else { 8.0 };
+    let leading_w = if is_md {
+        pad_left
+    } else {
+        pad_left + icons::FILE_WIDTH + 6.0
+    };
     let dirty = doc.is_dirty();
-    let dot_space = if dirty { 10.0 } else { 0.0 };
+    let dirty_space = if dirty { 10.0 } else { 0.0 };
+    let pad_right = 9.0;
     let right_limit = if focus_button.w > 0.0 {
         focus_button.x - 10.0
     } else if new_tab.w > 0.0 {
@@ -107,23 +126,81 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         bar.right() - 8.0
     };
-    let room = right_limit - text_x - dot_space;
+    let text_x = pill_x + leading_w;
+    let room = right_limit - text_x - dirty_space - pad_right;
     if room <= 0.0 {
         return;
     }
-    let cy = icon_center_y(app, bar, app.fonts.ui);
-    if plinth_preview::markdown::is_markdown(Path::new(name.as_ref())) {
-        icons::markdown_badge(frame, (icon_x, cy), p.text_dim, p.editor_bg, bar);
+
+    let folder_prefix = doc
+        .path
+        .as_deref()
+        .and_then(|path| path.parent())
+        .filter(|parent| app.library_root().is_some_and(|root| *parent != root))
+        .map(plinth_editor::display_name)
+        .filter(|folder| !folder.is_empty())
+        .and_then(|folder| {
+            let prefix = format!("{folder} / ");
+            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &prefix);
+            (room - w >= 90.0).then_some((prefix, w))
+        });
+    let prefix_w = folder_prefix.as_ref().map_or(0.0, |(_, w)| *w);
+    let name_room = (room - prefix_w).max(0.0);
+
+    let (stem, ext) = if is_md
+        && let Some(dot) = raw_name.rfind('.')
+        && dot > 0
+    {
+        let (s, e) = raw_name.split_at(dot);
+        let ext_w = frame.measure(FontKind::Ui, app.fonts.ui, e);
+        if name_room > ext_w + 24.0 {
+            let stem = truncate_end(frame, s, app.fonts.ui, name_room - ext_w).into_owned();
+            (stem, Some(e))
+        } else {
+            (
+                truncate_end(frame, &raw_name, app.fonts.ui, name_room).into_owned(),
+                None,
+            )
+        }
     } else {
-        draw_file_icon(frame, p, (icon_x, cy), &name, bar);
+        (
+            truncate_end(frame, &raw_name, app.fonts.ui, name_room).into_owned(),
+            None,
+        )
+    };
+    let name_w = frame.measure(FontKind::Ui, app.fonts.ui, &stem)
+        + ext.map_or(0.0, |e| frame.measure(FontKind::Ui, app.fonts.ui, e));
+    let pill_w = (leading_w + prefix_w + name_w + dirty_space + pad_right)
+        .min((right_limit - pill_x).max(0.0));
+    let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
+
+    frame.rect_clipped(pill, p.group_bg, 6.0, bar);
+    let outline = icons::rounded_outline(pill.x, pill.y, pill.w, pill.h, 6.0);
+    frame.stroke(&outline, 1.0, p.border.alpha(0.75), bar);
+
+    let cy = pill.y + pill.h / 2.0;
+    if !is_md {
+        draw_file_icon(frame, p, (pill.x + pad_left, cy), &raw_name, bar);
     }
-    let name = truncate_end(frame, &name, app.fonts.ui, room);
-    let end = ui_text(frame, app, text_x, bar, &name, p.text_muted, bar);
+
+    let mut cursor_x = text_x;
+    if let Some((prefix, _)) = &folder_prefix {
+        cursor_x = ui_text_small(frame, app, cursor_x, pill, prefix, p.text_dim, bar);
+    }
+    let mut end = ui_text(frame, app, cursor_x, pill, &stem, p.text, bar);
+    if let Some(ext) = ext {
+        end = ui_text(frame, app, end, pill, ext, p.text_dim, bar);
+    }
     if dirty {
-        let dot = Rect::new(end + 5.0, cy - 2.5, 5.0, 5.0);
-        frame.rect_clipped(dot, p.modified_dot, 2.5, bar);
+        let dot_color = if p.dark {
+            Color::hex(0x60A5FA)
+        } else {
+            Color::hex(0x3B82F6)
+        };
+        let dot = Rect::new(end + 5.0, cy - 2.75, 5.5, 5.5);
+        frame.rect_clipped(dot, dot_color, 2.75, bar);
     }
-    app.hits.document_title = Rect::new(x, bar.y, end + dot_space + 4.0 - x, bar.h).intersect(bar);
+    app.hits.document_title = pill.intersect(bar);
 }
 
 /// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。

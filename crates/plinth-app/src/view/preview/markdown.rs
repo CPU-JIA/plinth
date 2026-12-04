@@ -1254,7 +1254,9 @@ fn draw_heading_badges(
         };
         let active = match (live_selection, live_caret) {
             (Some((sel_a, sel_b)), _) => sel_a < range.end && sel_b > range.start,
-            (None, Some(caret)) => range.start <= caret && caret <= range.end,
+            (None, Some(caret)) => {
+                range.start <= caret && caret <= range.end && laid.blank_point(caret).is_none()
+            }
             (None, None) => false,
         };
         if !active {

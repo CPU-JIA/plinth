@@ -175,43 +175,72 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let (cx, _) = center(open);
     let tile = Rect::new(cx - 18.0, open.y - 46.0, 36.0, 36.0);
-    frame.rect_clipped(tile, p.hover, RADIUS_ROW, clip);
-    icons::folder_small(frame, center(tile), p.folder, clip);
+    frame.rect_clipped(tile, p.editor_bg, 8.0, clip);
+    let tile_outline = icons::rounded_outline(tile.x, tile.y, tile.w, tile.h, 8.0);
+    frame.stroke(&tile_outline, 1.0, p.border, clip);
+    icons::folder_small(frame, center(tile), p.accent, clip);
+
     let text = t!("workspace-notebook-open-folder");
     let button = open;
-    frame.rect_clipped(button, p.hover, RADIUS_ROW, clip);
-    draw_button(
-        frame,
-        p,
+    let open_hovered = hot(SidebarTarget::OpenFolder);
+    frame.rect_clipped(
         button,
+        if open_hovered { p.hover } else { p.editor_bg },
+        RADIUS_ROW,
         clip,
-        hot(SidebarTarget::OpenFolder),
-        false,
+    );
+    let btn_outline = icons::rounded_outline(button.x, button.y, button.w, button.h, RADIUS_ROW);
+    frame.stroke(
+        &btn_outline,
+        1.0,
+        if open_hovered {
+            p.accent.alpha(0.55)
+        } else {
+            p.border
+        },
+        clip,
     );
     let label = ellipsize(frame, text, app.fonts.ui, (button.w - 12.0).max(0.0));
     let left = cx - frame.measure(FontKind::Ui, app.fonts.ui, &label) / 2.0;
     ui_text(frame, app, left, button, &label, p.text, button);
 
+    if !nav.recent.is_empty() {
+        let sep_y = open.bottom() + 7.0;
+        frame.rect_clipped(
+            Rect::new(clip.x + 18.0, sep_y, (clip.w - 36.0).max(0.0), 1.0),
+            p.separator,
+            0.0,
+            clip,
+        );
+    }
+
     for &(row, i) in &nav.recent {
         let Some(path) = app.state.recent.get(i) else {
             continue;
         };
-        draw_button(frame, p, row, clip, hot(SidebarTarget::Recent(i)), false);
-        icons::folder_small(frame, (row.x + 13.0, center(row).1), p.folder, row);
+        let hovered = hot(SidebarTarget::Recent(i));
+        draw_button(frame, p, row, clip, hovered, false);
         let name = app.recent_title(path);
+        let dot_color = p
+            .project_badge(&name, app.state.badge_color(path))
+            .background;
+        let dot = Rect::new(row.x + 10.0, (center(row).1 - 3.5).round(), 7.0, 7.0);
+        frame.rect_clipped(dot, dot_color, 3.5, row);
         let name = ellipsize(frame, &name, app.fonts.ui, (row.w - 30.0).max(0.0));
-        ui_text(frame, app, row.x + 26.0, row, &name, p.text_muted, row);
+        let color = if hovered { p.text } else { p.text_muted };
+        ui_text(frame, app, row.x + 25.0, row, &name, color, row);
     }
     let more = nav.more;
-    draw_button(frame, p, more, clip, hot(SidebarTarget::MoreFolders), false);
+    let more_hovered = hot(SidebarTarget::MoreFolders);
+    draw_button(frame, p, more, clip, more_hovered, false);
     icons::more(frame, (more.x + 13.0, center(more).1), p.text_muted, more);
     ui_text(
         frame,
         app,
-        more.x + 26.0,
+        more.x + 25.0,
         more,
         t!("workspace-notebook-more-folders"),
-        p.text_muted,
+        if more_hovered { p.text } else { p.text_muted },
         more,
     );
 }

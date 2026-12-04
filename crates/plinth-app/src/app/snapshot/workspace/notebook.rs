@@ -1193,15 +1193,29 @@ fn single_file_open_and_drop_keep_empty_sidebar_closed() {
     launched_with_file.open_path(&note);
     launched_with_file.restore_sidebar_for_window();
     assert!(!launched_with_file.sidebar_open());
+    assert!(launched_with_file.sidebar_button_shown());
 
     let mut empty = blank_app(false);
     empty.panels.sidebar.legacy_chrome = false;
     empty.restore_sidebar_for_window();
-    assert!(empty.sidebar_open());
-    empty.drop_plain(&note, None);
+    assert!(!empty.sidebar_open());
+    assert!(!empty.sidebar_button_shown());
+    empty.toggle_sidebar();
     assert!(!empty.sidebar_open());
 
+    empty.drop_plain(&note, None);
+    assert!(!empty.sidebar_open());
+    assert!(empty.sidebar_button_shown());
+
+    let (mut workspace, root) = note_app("close-folder-start-home");
+    assert!(workspace.sidebar_open());
+    assert!(workspace.sidebar_button_shown());
+    workspace.close_folder_now();
+    assert!(!workspace.sidebar_open());
+    assert!(!workspace.sidebar_button_shown());
+
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 #[test]

@@ -534,6 +534,12 @@ impl App {
             {
                 self.focus = Focus::Editor;
             }
+            if self.is_start_home() {
+                self.set_sidebar(false);
+                if self.focus_in_sidebar() || self.focus == Focus::Outline {
+                    self.focus = Focus::Editor;
+                }
+            }
         }
     }
 

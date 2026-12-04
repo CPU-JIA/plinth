@@ -197,6 +197,18 @@ impl App {
         self.update_state(|state| state.panel_width = Some(width));
     }
 
+    /// 是否处于未打开目录也未打开文档的起始主页。
+    pub(crate) fn is_start_home(&self) -> bool {
+        self.writing_workspace()
+            && self.editor.workspace.is_none()
+            && self.editor.documents.is_empty()
+    }
+
+    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页无侧栏，隐藏该按钮）。
+    pub(crate) fn sidebar_button_shown(&self) -> bool {
+        !self.is_start_home()
+    }
+
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
         self.panels.sidebar.visible
@@ -261,11 +273,9 @@ impl App {
             .editor
             .root()
             .and_then(|root| self.state.session_for(root));
-        if self.editor.workspace.is_none()
-            && self.editor.documents.is_empty()
-            && self.writing_workspace()
-        {
-            self.panels.sidebar.visible = true;
+        if self.is_start_home() {
+            self.panels.sidebar.visible = false;
+            self.panels.sidebar.motion = None;
         }
         if session.is_some_and(|session| session.sidebar_hidden) {
             self.panels.sidebar.visible = false;
@@ -432,6 +442,9 @@ impl App {
     ///
     /// 显示时焦点交给文件树或搜索输入框，隐藏时还给编辑区；焦点在终端里时保持不变。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
+        if self.is_start_home() {
+            return;
+        }
         self.set_sidebar(!self.panels.sidebar.visible);
         self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
             (true, SidebarView::Files) if self.editor.workspace.is_some() => Focus::Tree,

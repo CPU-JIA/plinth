@@ -171,16 +171,20 @@ fn m1_x_backspace_joins_two_paragraphs_across_one_line_only_when_mid_doc_not_blo
 }
 
 #[test]
-fn m1_x_backspace_protects_h1_h2_separator_collapse() {
-    // 紧跟 H1/H2 下方的空行属于特殊分隔规则，保留保护不被当作普通折叠空行吞掉
+fn m1_x_backspace_collapses_extra_blank_line_after_h1_h2() {
+    // 紧跟 H1/H2 下方的单空行同样作为块间折叠分隔；删去最后一个额外空行时直接回到标题行末
     let doc = "# 一级标题\n\n\n正文\n";
     let rope = Rope::from_str(doc);
     let parsed = markdown::parse(doc);
     let line2 = rope.line_to_char(2);
     let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(rope.char_to_byte(line2));
-    assert!(
-        commands::plan_backspace(&rope, Some(&parsed), leaf.as_ref(), line2, 1, Some(1)).is_none()
-    );
+    let act = commands::plan_backspace(&rope, Some(&parsed), leaf.as_ref(), line2, 1, Some(1))
+        .expect("should collapse extra blank line after H1");
+    assert!(matches!(
+        act,
+        BackspaceAction::Replace { caret: Some(c), .. } if c == line_end(&rope, 0)
+    ));
+    assert_eq!(apply_bs(doc, act), "# 一级标题\n\n正文\n");
 }
 
 #[test]

@@ -60,6 +60,17 @@ fn main() -> ExitCode {
             .and_then(|(app, output)| dmg::dmg(app, output))
             .map(|_| true),
         Some("icons") if args.len() == 2 => icons::write(Path::new(&args[1])).map(|_| true),
+        Some("macos-icon") if args.len() == 2 => {
+            let output = Path::new(&args[1]);
+            let work = output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            std::fs::create_dir_all(work)
+                .map_err(|e| e.to_string())
+                .and_then(|()| dmg::app_icon(work, output))
+                .map(|()| true)
+        }
         #[cfg(unix)]
         Some("test") => dev::test(&args[1..]),
         #[cfg(unix)]

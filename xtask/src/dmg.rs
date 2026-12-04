@@ -552,7 +552,7 @@ const ICON_SIZES: [(u32, u32); 10] = [
 /// # Errors
 ///
 /// 读不到或解析不了 SVG、写文件失败、`iconutil` 失败时返回原因。
-fn app_icon(work: &Path, output: &Path) -> Result<(), String> {
+pub(crate) fn app_icon(work: &Path, output: &Path) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     let source = root().join(ICON_SOURCE);
     let text = std::fs::read_to_string(&source)

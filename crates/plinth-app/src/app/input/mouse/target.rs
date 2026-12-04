@@ -66,7 +66,6 @@ impl App {
         let l = &self.layout;
         let nav = &self.panels.sidebar.navigation;
         let mut client = vec![
-            l.sidebar_button,
             nav.search,
             nav.outline,
             nav.tree_menu,
@@ -78,6 +77,9 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
+        if self.sidebar_button_shown() {
+            client.push(l.sidebar_button);
+        }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_rects().map(|(r, _)| r));
@@ -388,7 +390,7 @@ impl App {
         if self.hits.project.contains(x, y) {
             return Target::ProjectName;
         }
-        if l.sidebar_button.contains(x, y) {
+        if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
         if let Some(index) = self

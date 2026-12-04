@@ -277,28 +277,6 @@ pub fn document(
     frame.stroke(&outline, STROKE, color, clip);
 }
 
-/// 绘制笔记标题栏中的 Markdown 徽标。
-pub(crate) fn markdown_badge(
-    frame: &mut Frame<'_>,
-    (x, y): (f32, f32),
-    fill: Color,
-    ink: Color,
-    clip: Rect,
-) {
-    frame.rect_clipped(Rect::new(x, y - 4.5, FILE_WIDTH, 9.0), fill, 2.0, clip);
-    let line = |x0, y0, x1, y1| Stroke::Line(x + x0, y + y0, x + x1, y + y1);
-    let marks = [
-        line(2.2, 2.0, 2.2, -2.0),
-        line(2.2, -2.0, 4.1, 0.3),
-        line(4.1, 0.3, 6.0, -2.0),
-        line(6.0, -2.0, 6.0, 2.0),
-        line(8.9, -2.0, 8.9, 2.0),
-        line(7.6, 0.7, 8.9, 2.0),
-        line(8.9, 2.0, 10.2, 0.7),
-    ];
-    frame.stroke(&marks, 1.0, ink, clip);
-}
-
 /// 绘制文件图标，占 12×15 的位置：线条风格，只画表示类型的记号，约 11 像素见方，与目录图标
 /// 一样大，笔宽 `STROKE`；文档类（`Text`、`Binary`、`Plain`）在记号外加一张折角的纸。
 ///

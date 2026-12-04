@@ -1287,6 +1287,9 @@ fn chain_folded(
 
 /// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。
 pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
+    if !app.sidebar_button_shown() {
+        return;
+    }
     let p = &app.palette;
     let button = app.layout.sidebar_button;
     let open = app.sidebar_open();

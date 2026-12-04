@@ -238,7 +238,7 @@ impl App {
         self.reset_folder_views();
         self.watch_folder();
         self.set_sidebar_view(SidebarView::Files);
-        self.set_sidebar(self.writing_workspace());
+        self.set_sidebar(false);
         self.focus = Focus::Editor;
         self.set_window_title(crate::layout::PRODUCT_NAME);
         self.relayout();

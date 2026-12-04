@@ -800,8 +800,22 @@ pub fn copy(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rec
     frame.stroke(&back, STROKE, color, clip);
 }
 
-/// 绘制「专注模式」图标：外圈圆环与中心圆点。
+/// 绘制「专注模式」图标：上下淡化的短行与居中的主专注横线。
 pub fn focus_mode(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    frame.stroke(&[Stroke::Circle(cx, cy, 5.25)], STROKE, color, clip);
-    frame.stroke(&[Stroke::Line(cx, cy, cx, cy)], DOT, color, clip);
+    let dim = color.alpha(0.32);
+    frame.stroke(
+        &[
+            Stroke::Line(cx - 3.5, cy - 3.5, cx + 3.5, cy - 3.5),
+            Stroke::Line(cx - 3.5, cy + 3.5, cx + 3.5, cy + 3.5),
+        ],
+        STROKE,
+        dim,
+        clip,
+    );
+    frame.stroke(
+        &[Stroke::Line(cx - 5.5, cy, cx + 5.5, cy)],
+        1.6,
+        color,
+        clip,
+    );
 }
