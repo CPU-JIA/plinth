@@ -13,9 +13,11 @@ request needs before it can be merged.
 
 ## Branches
 
-- `main` is the shared branch and the source for releases. Start each change from the latest
-  `main` and open a pull request back to `main`. If you lack write access, push the branch to
-  your fork.
+- `dev` is the default branch for development. Start each change from the latest `dev` and open
+  a pull request targeting `dev`. If you lack write access, push the branch to your fork.
+- `main` is the release baseline. When the changes on `dev` are ready to ship, open a release
+  pull request from `dev` to `main`. Use a merge commit so the next release starts from shared
+  history.
 - Name short-lived branches `<type>/<topic>`. Use a short topic in lowercase English, with digits
   as needed and hyphens between words. Choose the prefix by the purpose of the change.
 
@@ -29,11 +31,10 @@ request needs before it can be merged.
 | `release/` | Version preparation or temporary maintenance line | `release/v0.2.0` |
 | `hotfix/` | Urgent production fixes | `hotfix/update-check` |
 
-Keep the pull request focused on the branch topic. Squash-merge after the required checks pass
-and remove the task branch once it is no longer needed. Long-lived maintenance branches are not kept
-by default; if an urgent fix is needed for an older stable line while `main` has moved ahead (such
-as during a beta cycle), cut a temporary `release/vX.Y.x` branch from that stable tag, release from
-it, and cherry-pick the fix back to `main`.
+Keep each development pull request focused. Squash-merge it into `dev` after the required
+checks pass, then remove the task branch once it is no longer needed. Use task branches for
+experiments that need to stay out of the next release. Review the full release diff before
+promoting `dev` to `main`.
 
 ## Versioning and Releases
 
@@ -112,12 +113,13 @@ Examples:
 - `perf: reuse glyph caches across frames, halving redraw time`
 - `docs: explain the release workflow`
 
-Pull requests are squash-merged into `main`, so the pull request title becomes the commit message.
+Development pull requests are squash-merged into `dev`, so the pull request title becomes the
+commit message.
 CI checks the title and the subject of every commit in the pull request, and the check fails until
 they match. Some subjects that Git and GitHub write themselves are exempt:
 
-- merge commits, for example after merging `main` into your branch to resolve conflicts;
-- reverts written by `git revert` or the GitHub Revert button (`Revert "feat: ..."`);
+- merge commits, for example after merging `dev` into your task branch to resolve conflicts
+- reverts written by `git revert` or the GitHub Revert button (`Revert "feat: ..."`)
 - autosquash commits (`fixup! ...`, `squash! ...`, `amend! ...`);
 
 To fix a commit subject, reword it with `git commit --amend` or `git rebase -i`, then force-push

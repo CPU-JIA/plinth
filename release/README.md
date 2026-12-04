@@ -24,11 +24,12 @@ repository root:
   `0.1.0`). The trailing integer is required because Windows MSI maps it to the 4th numeric field
   (`major.minor.patch.N`).
 - **Branching & hotfixes**:
-  - Normal stable and beta releases are cut directly from `main` after `CI` passes.
-  - Long-lived `dev` or maintenance branches are not kept. If an urgent patch is required for an
-    older stable line while `main` has moved on (for example during a beta cycle), branch
-    `release/vX.Y.x` from the target stable tag, apply the fix, update `VERSION` and changelogs,
-    run **Release Tag** on `release/vX.Y.x`, and cherry-pick the fix back to `main`.
+  - Prepare normal releases on `dev`. Review a pull request from `dev` to `main` and use a merge
+    commit to bring the release into `main`. Run **Release Tag** after CI passes on that exact
+    `main` commit.
+  - For an urgent patch to an older stable line, branch `release/vX.Y.x` from the target stable
+    tag. Apply the fix, update `VERSION` and the changelogs, then run **Release Tag** on that
+    branch. Bring the fix back to `main` and `dev` as needed.
 - **Update channels**:
   - **Stable builds** (`X.Y.Z`) read signed appcasts from
     `https://github.com/Loosand/plinth/releases/latest/download/appcast-*.xml`. Publishing a newer
@@ -45,7 +46,8 @@ repository root:
      [CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md).
   3. Run `node release/common/check-release.mjs` locally to validate version format, MSI mapping,
      channel resolution, and changelog headings.
-  4. Merge to `main` (or `release/*`), wait for `CI` to pass, and run **Release Tag**.
+  4. For a normal release, merge the release PR from `dev` into `main`. After **CI** passes on
+     the exact release commit, run **Release Tag** on `main` or the relevant `release/*` branch.
 
 ## Layout
 
@@ -64,9 +66,9 @@ repository root:
 
 ## Version and source
 
-The release version is the single line of the `VERSION` file at the repository root. To prepare a
-version, edit that file, commit it, then merge into `main`. The program reads the same file at
-compile time through the `plinth-version` crate.
+The release version is the single line of the `VERSION` file at the repository root. Update it
+on `dev` when preparing a version, then promote that change to `main` with the release PR.
+The program reads the same file at compile time through the `plinth-version` crate.
 
 The crates themselves carry no version: Cargo hashes a package's version into its build
 artifacts, so a version in `Cargo.toml` would rebuild every crate from scratch on each release and
