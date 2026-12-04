@@ -124,6 +124,16 @@ impl App {
                 _ => {}
             },
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
+            MenuTarget::TableHandle { range, kind, .. } => {
+                if let MenuCommand::Table(op) = command {
+                    let (row, col) = match kind {
+                        TableMenuKind::Table => (0, 0),
+                        TableMenuKind::Row { row, .. } => (row, 0),
+                        TableMenuKind::Column { col, .. } => (0, col),
+                    };
+                    self.run_table_handle_op(range, row, col, op);
+                }
+            }
             MenuTarget::Terminal(block) => self.run_terminal_command(command, block),
             MenuTarget::TerminalTab(id) => {
                 let Some(index) = self.terminal.tabs.iter().position(|t| t.id == id) else {
@@ -174,6 +184,18 @@ impl App {
                     self.set_drop_folder(choice);
                 }
             }
+            MenuTarget::SettingsLanguage => {
+                if let MenuCommand::SettingsLanguage(choice) = command {
+                    self.set_settings_language(choice);
+                }
+            }
+            MenuTarget::OpenFolderMode => {
+                if let MenuCommand::OpenFolderMode(choice) = command {
+                    self.config.open_folder_in_new_window = choice;
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::AutoSave => {
                 if let MenuCommand::AutoSave(i) = command
                     && let Some(&choice) = plinth_config::AutoSave::ALL.get(i)
@@ -210,16 +232,12 @@ impl App {
                     self.set_option_as_meta(choice);
                 }
             }
-            MenuTarget::LightTheme => {
-                if command == MenuCommand::ThemeDefault {
-                    self.set_named_theme(false, 0);
-                }
-            }
-            MenuTarget::DarkTheme => {
-                if command == MenuCommand::ThemeDefault {
-                    self.set_named_theme(true, 0);
-                }
-            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::CustomTheme(index) => match command {
+                MenuCommand::RevealTheme => self.reveal_custom_theme(index),
+                MenuCommand::RemoveTheme => self.remove_custom_theme(index),
+                _ => {}
+            },
             MenuTarget::BodyFont => match command {
                 MenuCommand::BodyFontDefault => self.settings_choose_font(Setting::BodyFont, None),
                 MenuCommand::BodyFont(i) => {
@@ -247,6 +265,21 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::LetterSpacing => {
+                if let MenuCommand::LetterSpacing(index) = command {
+                    self.config.markdown_letter_spacing = match index {
+                        None => None,
+                        Some(i) => {
+                            let Some(&value) = crate::layout::LETTER_SPACING_OPTIONS.get(i) else {
+                                return;
+                            };
+                            Some(value)
+                        }
+                    };
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::ContentWidth => match command {
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {

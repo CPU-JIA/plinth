@@ -21,13 +21,13 @@ mod decorations;
 mod line_numbers;
 mod resize;
 mod selection;
-mod table;
+pub(crate) mod table;
 mod toolbar;
 mod viewer;
 
 use caret::draw_live_caret;
 use line_numbers::{draw_source_numbers, number_room};
-use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
+use table::{draw_table_controls, draw_table_fades, draw_table_scrollbar};
 
 const TOC_FLASH_RADIUS: f32 = 3.0;
 
@@ -46,7 +46,7 @@ use decorations::{
 ///
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
-    let p = app.palette;
+    let p = &{ app.palette };
     frame.rect(area, p.editor_bg);
     app.preview.markdown.area = area;
     if app
@@ -71,11 +71,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let _ = number_room(app, frame);
     let base = app.markdown_base_size();
     let (images_version, loaded) = app.preview.markdown.images.begin_layout();
+    let style = app.theme_variant().style;
+    let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
     let key = Key {
+        theme_rev: app.theme_rev,
         width,
         base,
         line_height: app.markdown_line_height(),
         paragraph_gap: app.markdown_paragraph_gap(),
+        letter_spacing: app.config.markdown_letter_spacing.unwrap_or_default(),
         fonts: app.font_rev,
         text: p.text,
         background: p.editor_bg,
@@ -158,7 +162,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 preedit: &preedit,
                 surface: p.editor_bg,
                 accent: p.accent,
-                colors: plinth_typeset::Colors::new(p.text, p.text_muted, p.accent, p.dark),
+                colors,
+                style: &style,
                 dark: p.dark,
                 token: &token,
                 images: app.preview.markdown.images.as_typeset_map(),
@@ -264,7 +269,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     preedit: &preedit,
                     surface: p.editor_bg,
                     accent: p.accent,
-                    colors: plinth_typeset::Colors::new(p.text, p.text_muted, p.accent, p.dark),
+                    colors,
+                    style: &style,
                     dark: p.dark,
                     token: &token,
                     images: app.preview.markdown.images.as_typeset_map(),
@@ -349,7 +355,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         preedit: &preedit,
                         surface: p.editor_bg,
                         accent: p.accent,
-                        colors: plinth_typeset::Colors::new(p.text, p.text_muted, p.accent, p.dark),
+                        colors,
+                        style: &style,
                         dark: p.dark,
                         token: &token,
                         images: app.preview.markdown.images.as_typeset_map(),
@@ -462,8 +469,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         })
         .filter(|(a, b)| a < b);
     let focus = app.markdown_focus() && app.focus == crate::app::Focus::Editor;
-    let resizable = app.markdown_live();
-    let can_pick_code_lang = resizable
+    let live = app.markdown_live();
+    let can_pick_code_lang = live
         && app
             .editor
             .active()
@@ -484,7 +491,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 这一帧绘制范围内的图片。
     let mut images = Vec::new();
     let mut shown = Vec::new();
-    let mut toolbar = None;
     // 可横向滚动的表格的滚动条，各块绘制完成后再绘制：（块，表格，显示区域，滚动位置）。
     let mut bars = Vec::new();
     let first = laid.first_visible_block(origin_y, area.y);
@@ -587,7 +593,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             let hovered_property = (i == 0 && property_hover)
                 .then(|| {
                     shown.iter().find_map(|&index| {
-                        let Item::Link { rect, url } = &items[index as usize] else {
+                        let Item::Link { rect, url, .. } = &items[index as usize] else {
                             return None;
                         };
                         let index = url.strip_prefix(PROPERTY)?.strip_prefix("row:")?;
@@ -765,7 +771,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         // 可编辑的预览中，原文可以改写的图片可调整大小。
-                        if spot.is_some() && resizable {
+                        if spot.is_some() && live {
                             let image = ImageAt {
                                 rect: r,
                                 block: i,
@@ -788,9 +794,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.hits.markdown_pictures.push((r, path.clone()));
                         }
                     }
-                    Item::Link { rect, url } => {
+                    Item::Link {
+                        rect,
+                        url,
+                        underline,
+                    } => {
                         let r = at(rect).intersect(area);
                         if r.w > 0.0 && r.h > 0.0 {
+                            if let Some((line, color)) = underline
+                                && r.contains(mouse.0, mouse.1)
+                            {
+                                frame.rect_clipped(at(line), *color, 0.0, area);
+                            }
                             if let Some(action) = url.strip_prefix(PROPERTY) {
                                 if let Some(index) = action.strip_prefix("row:") {
                                     if active_property == Some(index) {
@@ -859,14 +874,30 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             points.iter().map(|&(x, y)| (x + left, y + top)).collect();
                         frame.polygon(&moved, *color, area);
                     }
-                    // 所有块绘制完成后再绘制，使其覆盖在上一块的文字之上。
-                    // 工具栏贴着正文一栏的左边，不随表格横向滚动。
                     Item::Table {
                         rect,
-                        align: Some(align),
+                        aligns,
+                        cols,
+                        rows,
                         ..
-                    } => toolbar = Some((fixed(rect), *align)),
-                    Item::Table { .. } | Item::Spot { .. } => {}
+                    } => {
+                        if live && let Some(range) = laid.block_range(i) {
+                            let r = at(rect);
+                            let visible = r.intersect(area);
+                            if visible.w > 0.0 && visible.h > 0.0 {
+                                app.hits.markdown_tables.push(crate::app::hits::TableHit {
+                                    block: i,
+                                    range: range.clone(),
+                                    rect: r,
+                                    visible,
+                                    cols: cols.clone(),
+                                    rows: rows.clone(),
+                                    aligns: aligns.clone(),
+                                });
+                            }
+                        }
+                    }
+                    Item::Spot { .. } => {}
                     Item::Code {
                         rect,
                         text,
@@ -1017,26 +1048,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             area,
         );
     }
-    if let Some((table, align)) = toolbar {
-        table_toolbar(
-            frame,
-            p,
-            table,
-            align,
-            area,
-            mouse,
-            &mut app.hits.markdown_links,
-        );
-    }
     // 竖条在内容左边的留白正中，宽 2 逻辑像素。
     let caret_bar =
         caret.map(|(_, y, h)| Rect::new(left - pad / 2.0 - 1.0, area.y - scroll + y, 2.0, h));
     // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
     // 滑动过程中随所在的块移动。
     let live_point = live_caret.map(|source| {
-        let (x, y, h) =
-            laid.caret_point(source)
-                .unwrap_or((0.0, pad, (key.base * 0.85 * 1.4).round()));
+        let (x, y, h) = laid
+            .caret_point(source)
+            .unwrap_or((0.0, pad, line_box(0.0, key.base).1));
         let gap_row = laid.blank_point(source).is_some();
         // 空行的命中高度由段距决定：槽位高于正文光标时按正文字号居中，窄槽位保留安全高度避免撞进邻接段落。
         let (y, h) = if gap_row {
@@ -1079,10 +1099,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 也不占用输入法候选窗的位置。
     if let Some(((x, y, h), font)) = live_point.filter(|_| {
         app.focus == Focus::Editor
+            && app.active_table_selection().is_none()
             && (live_selection.is_none() || !app.preedit_at(Focus::Editor).is_empty())
     }) {
         let (x, y) = (left + x, area.y - scroll + y);
         app.ime.cursor = Some(draw_live_caret(app, frame, (x, y, h), font, area));
+        if app.slash_hint_visible() {
+            caret::draw_slash_hint(frame, p, (x, y, h), key.base, area);
+        }
     }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
     for (path, size) in wanted {
@@ -1090,6 +1114,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.release_markdown_images(&images, &missing);
     draw_table_scrollbar(app, frame, chosen, area);
+    if live {
+        draw_table_controls(app, frame, area, mouse);
+    }
     if let Some(bar) = caret_bar {
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
     }
@@ -1215,7 +1242,7 @@ fn draw_heading_badges(
     if badge_x < area.x + 2.0 {
         return;
     }
-    let p = app.palette;
+    let p = &{ app.palette };
     let label_size = (app.fonts.ui_small - 1.5).max(10.0);
     let fallback_offset = app.markdown_base_size() * 0.7;
     for (b, block) in parsed.blocks.iter().enumerate() {

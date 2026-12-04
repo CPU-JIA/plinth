@@ -44,6 +44,7 @@ pub(crate) mod resize;
 mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;
+pub(crate) mod table;
 pub(crate) mod toolbar;
 mod viewer;
 mod writing;
@@ -79,6 +80,8 @@ pub(crate) use plinth_typeset::ImageSlot;
 /// 上一次解析不超过该预算时，输入后在绘制之前直接解析，同一帧即按最新的结构排版；超过时
 /// 在后台解析，解析完成之前按上一版的结构显示。
 const INLINE_PARSE: std::time::Duration = std::time::Duration::from_millis(4);
+// 常见列表的局部重解析在此体积内通常低于时间预算。
+const INLINE_PARSE_BYTES: usize = 128 * 1024;
 
 /// 首次切换到 Markdown 文档时，在界面线程上直接同步解析的体积上限（字节）。
 ///
@@ -95,6 +98,48 @@ const RECENT_DOC_STATES: usize = 64;
 const RECENT_MEMOS: usize = 3;
 
 /// 当前标签的 Markdown 预览。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableHover {
+    InsertCol { block: usize, at: usize },
+    InsertRow { block: usize, at: usize },
+    ColHandle { block: usize, col: usize },
+    RowHandle { block: usize, row: usize },
+    TableCorner { block: usize, over_button: bool },
+}
+
+/// 实时表格的矩形多单元格选区（从锚点格到焦点格，行号均按视觉行计）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TableSelection {
+    pub(crate) doc: DocumentId,
+    pub(crate) revision: u64,
+    pub(crate) block: usize,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) anchor: (usize, usize),
+    pub(crate) focus: (usize, usize),
+}
+
+impl TableSelection {
+    pub(crate) fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        let (r0, r1) = (
+            self.anchor.0.min(self.focus.0),
+            self.anchor.0.max(self.focus.0),
+        );
+        r0..=r1
+    }
+
+    pub(crate) fn cols(&self) -> std::ops::RangeInclusive<usize> {
+        let (c0, c1) = (
+            self.anchor.1.min(self.focus.1),
+            self.anchor.1.max(self.focus.1),
+        );
+        c0..=c1
+    }
+
+    pub(crate) fn matches(&self, doc: DocumentId, revision: u64) -> bool {
+        self.doc == doc && self.revision == revision
+    }
+}
+
 /// 可横向滚动的表格的滚动条，见 [`MarkdownPreview::table_bar`]。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TableBar {
@@ -171,6 +216,10 @@ pub(crate) struct MarkdownPreview {
     pub code_hover: Option<usize>,
     /// 鼠标所在图片的范围（窗口坐标）。
     pub(crate) image_hover: Option<plinth_render::Rect>,
+    /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
+    pub(crate) table_hover: Option<TableHover>,
+    /// 可编辑表格中的矩形单元格选区。
+    pub(crate) table_selection: Option<TableSelection>,
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
@@ -318,6 +367,8 @@ impl Default for MarkdownPreview {
             diagram: None,
             code_hover: None,
             image_hover: None,
+            table_hover: None,
+            table_selection: None,
             area: plinth_render::Rect::default(),
             height: 0.0,
             selection: None,
@@ -463,6 +514,10 @@ impl MarkdownPreview {
         self.first_parse_since = None;
         self.cost = None;
         self.layout = None;
+        self.code_hover = None;
+        self.image_hover = None;
+        self.table_hover = None;
+        self.table_selection = None;
         self.live.reset_doc();
         self.find_doc = None;
         self.motion = None;
@@ -531,6 +586,72 @@ impl App {
         if needs_first {
             self.advance_markdown_with_since(hold_since);
         }
+        self.auto_focus_empty_markdown();
+    }
+
+    /// 打开或切入空白 Markdown 文档时默认聚焦到可编辑预览并点亮光标。
+    pub(in crate::app) fn auto_focus_empty_markdown(&mut self) {
+        if !self.markdown_live() {
+            return;
+        }
+        let body_start = self.property_body_start().unwrap_or(0);
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.reading.is_some() {
+            return;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let start = body_start.min(rope.len_chars());
+        if !rope.slice(start..).chars().all(char::is_whitespace) {
+            return;
+        }
+        let caret = rope.len_chars().max(start);
+        if let Some(doc) = self.editor.active_mut() {
+            doc.goal_cell = None;
+            doc.collapse_selections();
+            doc.selection = plinth_core::Selection::point(caret);
+        }
+        self.focus = Focus::Editor;
+        self.start_live_editing();
+        self.reset_blink();
+    }
+
+    /// 可编辑预览中当前聚焦的空正文行是否应显示 `Type [/] for commands...` 占位提示。
+    pub(crate) fn slash_hint_visible(&self) -> bool {
+        if !self.markdown_live()
+            || !self.live_caret_shown()
+            || self.focus != Focus::Editor
+            || self.preview.markdown.suggest.at.is_some()
+            || !self.preedit_at(Focus::Editor).is_empty()
+        {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let caret = doc.selection.head.min(rope.len_chars());
+        if let Some(body_start) = self.property_body_start()
+            && caret < body_start
+        {
+            return false;
+        }
+        let line = rope.char_to_line(caret);
+        if rope.line(line).chars().any(|c| c != '\n' && c != '\r') {
+            return false;
+        }
+        self.live_fenced().is_none()
+            && self
+                .live_leaf()
+                .is_none_or(|leaf| leaf.prose && !leaf.table)
     }
 
     /// 当前文档正在等待首次 Markdown 解析完成时，返回开始等待的时刻（供 [`App::holding_frame`] 使用）。
@@ -662,9 +783,8 @@ impl App {
 
     /// 可编辑的预览中解析结果落后于文字时，在界面线程上解析最新的文字，返回是否已解析。
     ///
-    /// 在首次切换且体积不超过 [`INLINE_FIRST_PARSE_BYTES`]，或上一次解析不超过 [`INLINE_PARSE`] 时进行：
-    /// 切页、输入、点击、移动光标之后的排版和按键处理都依据当前文字的结构，不显示空白帧或按上一版
-    /// 结构推算的中间帧。正在后台解析的旧版本作废。
+    /// 优先同步重解析受影响的小窗口。全文解析也受体积限制，超限交给 `advance_markdown` 调度。
+    /// 同步提交新结构时，正在后台解析的旧版本作废。
     pub(crate) fn parse_markdown_inline(&mut self) -> bool {
         if !self.markdown_live() {
             return false;
@@ -683,19 +803,27 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        // 优先尝试就地块级局部增量重解析：直接复用未改动的全部顶层块（零深拷贝），
-        // 即便整篇文档很长（全文解析耗时超过 `INLINE_PARSE`），常规输入仍可在微秒级同步完成。
+        let bytes = rope.len_bytes();
         let incremental_ok = crate::frame_log::time_parse(|| {
             if let (Some(prev_arc), Some(prev_rev)) = (md.parsed.as_mut(), md.checked)
                 && let Some((old_edit, new_edit)) = doc.byte_edit_since(prev_rev)
             {
-                markdown::reparse_local_in_place(
-                    Arc::make_mut(prev_arc),
+                // 大文档只在能就地更新时同步解析，避免复制整个解析结果。
+                let parsed = if prev_arc.len <= INLINE_PARSE_BYTES {
+                    Arc::make_mut(prev_arc)
+                } else if let Some(parsed) = Arc::get_mut(prev_arc) {
+                    parsed
+                } else {
+                    return false;
+                };
+                markdown::reparse_local_bounded(
+                    parsed,
                     old_edit,
                     new_edit,
-                    rope.len_bytes(),
-                    |b| rope.byte_to_line(b.min(rope.len_bytes())),
+                    bytes,
+                    |b| rope.byte_to_line(b.min(bytes)),
                     |r| rope.byte_slice(r).to_string(),
+                    INLINE_PARSE_BYTES,
                 )
             } else {
                 false
@@ -708,10 +836,10 @@ impl App {
             md.checked = Some(revision);
             return true;
         }
-        let first_small = md.parsed.is_none()
-            && md.cost.is_none()
-            && rope.len_bytes() <= INLINE_FIRST_PARSE_BYTES;
-        if !first_small && md.cost.is_none_or(|c| c > INLINE_PARSE) {
+        let first_small =
+            md.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES;
+        if bytes > INLINE_PARSE_BYTES || (!first_small && md.cost.is_none_or(|c| c > INLINE_PARSE))
+        {
             return false;
         }
         let started = web_time::Instant::now();
@@ -980,7 +1108,11 @@ impl App {
         self.focus = crate::app::Focus::Editor;
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
         if !self.preview.markdown.in_content(x) {
-            if !self.markdown_live() {
+            if self.markdown_live() {
+                if self.preview.markdown.table_selection.take().is_some() {
+                    self.request_redraw();
+                }
+            } else {
                 self.preview.markdown.focused = true;
                 self.request_redraw();
             }

@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> · 简体中文 · <a href="https://plinth-six-smoky.vercel.app">官网</a>
+  <a href="./README.md">English</a> · 简体中文 · <a href="https://plinth-six-smoky.vercel.app/zh">官网</a>
 </p>
 
 <p align="center">
-  <a href="https://plinth-six-smoky.vercel.app">产品官网</a> ·
+  <a href="https://plinth-six-smoky.vercel.app/zh">产品官网</a> ·
   <a href="https://github.com/Loosand/plinth/releases/latest">全部版本下载</a>
 </p>
 
@@ -71,14 +71,14 @@
 - **双链与跳转**：支持 `[[WikiLink]]` 与标准 Markdown 链接跳转，遇到同名笔记时弹出候选消歧，并维护反链索引。
 - **中文写作友好**：原生适配中文输入法（IME）组字光标定位、中英文自动间距、标点挤压、真粗体与网页表格/富文本高保真粘贴。
 
-### 极速全文检索与 16 套精致主题
+### 极速全文检索与内置主题
 
 <p align="center">
   <img src="./.github/assets/zh/readme-search-dark.webp" width="100%" alt="Plinth 深色主题下的 Cmd+P 快速检索弹窗：搜索「泛音」跨目录命中声学、律制与乐理笔记，右侧同步预览命中正文。" />
 </p>
 
 - **`⌘P` 全文快速检索**：毫秒级搜索笔记标题与正文内容，右侧实时预览命中笔记正文，一键直达。
-- **16 套内置浅色 / 深色主题**：随手切换多种阅读与写作配色，完整支持简体中文与英文界面、触控板缩放及触屏手势。
+- **六套内置主题**，浅色和深色各三套。界面支持简体中文和英文，也支持触控板缩放及触屏手势。
 
 ### 内置多格式参考资料预览
 

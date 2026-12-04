@@ -205,6 +205,7 @@ impl Cx<'_, '_> {
                 .iter()
                 .flatten()
                 .find(|cell| !cell.map.is_empty())
+                .or_else(|| rows.iter().flatten().next())
                 .map(|cell| cell.source),
             _ => None,
         };
@@ -217,11 +218,10 @@ impl Cx<'_, '_> {
                         _ => RawState::Skip,
                     };
                 }
-                // 表格照常排，只有光标所在的那一格显示原文。
-                if let Block::Table(_, rows, _) = block
-                    && let Some(cell) = self.live_cell(rows)
-                {
-                    self.cell = Some(cell);
+                // 表格永远保持所见即所得排版，只在光标所在的单元格按需要展开行内标记；
+                // 光标落在分隔行或结构微调期间也不退化为源码。
+                if let Block::Table(_, rows, _) = block {
+                    self.cell = self.live_cell(rows);
                     return RawState::Laid;
                 }
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
@@ -242,8 +242,8 @@ impl Cx<'_, '_> {
 
     /// 返回光标所在的表格（`rows` 是解析出的各行）里光标所在的单元格。
     ///
-    /// 按现在的原文切分（见 `plinth_preview::markdown::cells`）；光标在表头下面那一行上、原文的
-    /// 行数或列数与解析结果对不上（加了一行、一列还没解析）时为 `None`，整张表显示原文。
+    /// 按现在的原文切分（见 `plinth_preview::markdown::cells`）；光标在表头下面那一行或列数尚未
+    /// 对齐时返回 `None`，表格仍按所见即所得绘制而不退化为源码。
     pub(crate) fn live_cell(&self, rows: &[Vec<Inline>]) -> Option<LiveCell> {
         use plinth_preview::markdown::cells;
         let raw = self.raw.as_ref()?;
@@ -261,18 +261,23 @@ impl Cx<'_, '_> {
             } else if !line.trim().is_empty() {
                 if here {
                     let cells = cells::cells(line);
+                    if cells.is_empty() {
+                        return None;
+                    }
                     let col = cells
                         .iter()
-                        .position(|c| raw.caret - start <= c.segment.end)?;
+                        .position(|c| raw.caret - start <= c.segment.end)
+                        .unwrap_or(cells.len().saturating_sub(1));
                     let segment = &cells[col].segment;
                     found = Some((row, col, start + segment.start..start + segment.end));
+                    break;
                 }
                 row += 1;
             }
             start = end + 1;
         }
         let (r, c, range) = found?;
-        (row == rows.len() && c < rows[r].len()).then_some((r, c, range))
+        (r < rows.len() && c < rows[r].len()).then_some((r, c, range))
     }
 
     /// 排版光标所在叶子块的原文。
@@ -389,8 +394,8 @@ impl Cx<'_, '_> {
         }
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let text = block.get(leaf.clone()).unwrap_or_default();
-        let size = self.base * 0.85;
-        let line_h = (size * 1.45).round();
+        let size = self.base * self.style.code_scale;
+        let line_h = (size * self.style.code_line_height).round();
         let m = self.frame.metrics(FontKind::Mono, size);
         let row = Row {
             room: width.max(size),
@@ -422,7 +427,7 @@ impl Cx<'_, '_> {
     /// 高度与排版后的分隔线相同，原文的一行在分隔线上下的外边距中垂直居中：光标移入、移出
     /// 分隔线时其下方的内容不移动，修改原文时仍可看出这是一条分隔线。
     pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
-        let h = rule_height(self.base);
+        let h = self.style.hr_height;
         let flow = Flow {
             height: h,
             first_baseline: None,
@@ -434,12 +439,12 @@ impl Cx<'_, '_> {
         let text = block.get(leaf.clone()).unwrap_or_default();
         let line = text.split('\n').next().unwrap_or_default();
         let line = line.trim_end_matches('\r');
-        let size = self.base * 0.85;
+        let size = self.base * self.style.code_scale;
         let m = self.frame.metrics(FontKind::Mono, size);
         let row = Row {
             room: width.max(size),
             size,
-            line_h: (size * 1.45).round(),
+            line_h: (size * self.style.code_line_height).round(),
             ascent: m.ascent,
             descent: m.descent,
         };
@@ -516,12 +521,12 @@ impl Cx<'_, '_> {
         let text = block.get(leaf.clone()).unwrap_or_default();
         let text = &text[..text.trim_end().len()];
         let pad = self.base;
-        let size = self.base * 0.85;
+        let size = self.base * self.style.code_scale;
         let m = self.frame.metrics(FontKind::Mono, size);
         let row = Row {
             room: (width - pad * 2.0).max(size),
             size,
-            line_h: (size * 1.45).round(),
+            line_h: (size * self.style.code_line_height).round(),
             ascent: m.ascent,
             descent: m.descent,
         };
@@ -533,12 +538,14 @@ impl Cx<'_, '_> {
         out.items.push(Item::Fill {
             rect: Rect::new(x, y, width, 0.0),
             color: self.colors.code_block,
-            radius: 6.0,
+            radius: self.style.code_radius,
         });
         let (mut top, mut first_baseline) = (y + pad, None);
         let mut start = leaf.start;
         let count = text.split('\n').count();
         let record = record_patch
+            && self.style.code == plinth_theme::CodeStyle::Flat
+            && self.colors.elements.code_border.is_none()
             && fenced
             && !matches!(lang, "mermaid" | "latex")
             && count >= block::HUGE_CODE_LINES
@@ -616,7 +623,7 @@ impl Cx<'_, '_> {
         out.items[bg_at] = Item::Fill {
             rect,
             color: self.colors.code_block,
-            radius: 6.0,
+            radius: self.style.code_radius,
         };
         // 代码块在编辑时同样显示复制按钮，复制围栏之间的代码（直接按字节切片，避免拷贝整块行表）。
         let mut code_item = None;
@@ -631,6 +638,7 @@ impl Cx<'_, '_> {
                 diagram: false,
             });
         }
+        self.code_border(Rect::new(x, y, width, height), &mut out.items);
         if record {
             out.patch = Some(Box::new(block::PatchIndex::CodeBox(block::CodeBoxPatch {
                 lang: lang.into(),

@@ -19,7 +19,7 @@ pub(in crate::view) fn draw_scrim(app: &App, frame: &mut Frame<'_>) {
 
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let card = app.layout.picker;
-    let p = app.palette;
+    let p = &app.palette;
     let Some(search) = &app.overlays.picker.notebook else {
         return;
     };
@@ -208,7 +208,7 @@ fn draw_preview(
     rect: Rect,
     note: &crate::app::workspace::note_search::SearchNote,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let clip = rect.inset(1.0, 1.0);
     let band = Rect::new(clip.x + 3.0, clip.y + 3.0, (clip.w - 6.0).max(0.0), 42.0);
     frame.rect_clipped(band, p.hover, 7.0, clip);
@@ -239,6 +239,12 @@ fn draw_preview(
             PreviewLine::Text(s) | PreviewLine::Code(s) => (s.clone(), false),
             PreviewLine::List(s) => (format!("•  {s}"), false),
             PreviewLine::Quote(s) => (format!("│ {s}"), false),
+            PreviewLine::Table(table) => {
+                let area = Rect::new(x, y, width, (clip.bottom() - 10.0 - y).max(0.0));
+                y = super::preview_table::draw(frame, table, area, clip, p, app.fonts.ui_small)
+                    + 3.0;
+                continue;
+            }
             PreviewLine::Rule => {
                 frame.rect_clipped(Rect::new(x, y + 6.0, width, 1.0), p.border, 0.0, clip);
                 y += 13.0;

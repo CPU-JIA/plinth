@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use plinth_render::{Color, Frame, Rect};
-use plinth_typeset::{Cx, Env, Item, LaidBlock, Raw, Span, margins_with};
+use plinth_typeset::{Cx, Env, Item, LaidBlock, Raw, Span, themed_margins};
 
 use crate::decorations::{DecorationId, DecorationSet};
 use crate::mapping::{LiveKey, LiveLeaf};
@@ -32,7 +32,7 @@ pub use types::{
 };
 use types::{CONTENT_SLACK, block_has_toggle, build_cx, build_live_raw, prepare_memo};
 pub use widgets::{LaidWidget, WIDGET_GAP};
-use widgets::{WidgetBuckets, WidgetSlots};
+use widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
 
 /// 排版完成的文档。
 pub struct Laid {
@@ -233,7 +233,8 @@ impl Laid {
                 stale[i] = true;
             }
             // 沿用的结果已经释放了要画的项，而这一块在需要保留的范围内：重新排版。
-            let (margin, margin_bottom) = margins_with(block, key.base, key.paragraph_gap, false);
+            let (margin, margin_bottom) =
+                themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
             let already = blocks.last().map_or(0.0, |(_, b)| b.editing_blank_height());
             let offsets = blank.before(i);
             let extra_rows = offsets.len().saturating_sub(1 + usize::from(i != 0));
@@ -256,7 +257,12 @@ impl Laid {
             {
                 blanks.push(offsets, rope, y, space, Some(i), false);
             }
-            let top = widget_buckets.place_before(i, key.width, y + space, &mut widgets);
+            let top = widget_buckets.place(
+                WidgetPosition::Before(i),
+                key.width,
+                y + space,
+                &mut widgets,
+            );
             let wanted = |laid: &LaidBlock| {
                 let needed = near
                     .as_ref()
@@ -285,7 +291,12 @@ impl Laid {
             starts.push(chars);
             chars += laid.chars;
             tops.push(top);
-            y = widget_buckets.place_after(i, key.width, top + laid.height, &mut widgets);
+            y = widget_buckets.place(
+                WidgetPosition::After(i),
+                key.width,
+                top + laid.height,
+                &mut widgets,
+            );
             below = Some(margin_bottom);
             blocks.push((hash, laid));
         }
@@ -316,7 +327,7 @@ impl Laid {
             y = laid.height;
             blocks.push((0, Arc::new(laid)));
         }
-        y = widget_buckets.place_orphans(key.width, y, &mut widgets);
+        y = widget_buckets.place(WidgetPosition::Orphan, key.width, y, &mut widgets);
         cx.memo.sweep(blocks.iter().map(|(_, b)| &*b.memo));
         let wanted = std::mem::take(&mut cx.wanted);
         let laid = Laid {
@@ -616,10 +627,12 @@ impl Laid {
         let same_parsed = self.source == source;
         let wanted = {
             let mut cx = Cx {
+                style: input.style,
                 frame,
                 base: key.base,
                 line_height: key.line_height,
                 paragraph_gap: key.paragraph_gap,
+                letter_spacing: key.letter_spacing,
                 token: input.token,
                 surface: input.surface,
                 accent: input.accent,

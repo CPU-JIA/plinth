@@ -110,6 +110,7 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
     app.close_settings();
     app.config.editor_font = Some(path.clone());
     app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
     assert!(matches!(&app.settings.error, Some((Setting::CodeFont, _))));
     app.settings_show_page(SettingsPage::Editor);
     assert!(matches!(
@@ -145,8 +146,8 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
 
     // 再次打开：从第一页的顶部开始。
     app.open_settings();
-    assert_eq!(app.settings.selected, Setting::Theme);
-    assert_eq!(app.settings_layout().page, SettingsPage::Appearance);
+    assert_eq!(app.settings.selected, Setting::Language);
+    assert_eq!(app.settings_layout().page, SettingsPage::General);
     assert_eq!(app.settings.scroll, 0.0);
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -293,6 +294,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     );
 
     app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
     paint(&mut app);
 
     let layout = app.settings_layout();
@@ -304,14 +306,17 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         rows,
         [
             Setting::Theme,
-            Setting::LightTheme,
-            Setting::DarkTheme,
+            Setting::InstallTheme,
+            Setting::ThemesDirectory,
             Setting::BodyFont,
             Setting::CodeFont,
             Setting::CustomFontSize,
             Setting::LineHeight,
+            Setting::LetterSpacing,
             Setting::ContentWidth,
             Setting::ParagraphSpacing,
+            Setting::UiZoom,
+            Setting::StatusBar,
         ]
     );
     assert!(layout.row(Setting::MarkdownFontSize).is_none());
@@ -320,21 +325,11 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         Some("只影响编辑窗口，不影响导出的文件。")
     );
 
-    // 浅色主题与深色主题下拉菜单目前仅含官方「默认」选项且默认勾选。
-    for (setting, target) in [
-        (Setting::LightTheme, MenuTarget::LightTheme),
-        (Setting::DarkTheme, MenuTarget::DarkTheme),
-    ] {
-        app.settings_open_menu(setting);
-        let menu = app.overlays.context_menu.as_ref().unwrap();
-        assert_eq!(menu.target, target);
-        assert_eq!(
-            menu.entries,
-            [MenuEntry::Item(MenuCommand::ThemeDefault, true)]
-        );
-        assert!(app.menu_checked(MenuCommand::ThemeDefault));
-        app.overlays.context_menu = None;
-    }
+    // 主题画廊默认展示当前槽位的 3 套精选内置主题，选中第 1 套默认主题。
+    let items = app.theme_gallery_items();
+    assert_eq!(items.len(), 3);
+    assert!(items[0].selected);
+    assert_eq!(layout.theme_gallery.cards.len(), 3);
 
     // 字体下拉菜单：正文字体列出全部本机字体，代码字体列出本机等宽字体，首项均为「自动（跟随主题）」。
     let installed = plinth_render::installed_fonts();
@@ -415,7 +410,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.config.markdown_font_size, Some(36.0));
     assert_eq!(app.markdown_base_size(), 36.0);
 
-    // 排版下拉菜单：行高、内容宽度、段落间距，修改后实时驱动 Markdown 排版键。
+    // 排版下拉菜单修改后实时驱动 Markdown 排版键。
     app.settings_open_menu(Setting::LineHeight);
     assert!(app.menu_checked(MenuCommand::LineHeight(None)));
     app.run_menu_command(MenuCommand::LineHeight(Some(3))); // 1.7
@@ -433,6 +428,10 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     app.run_menu_command(MenuCommand::ParagraphSpacing(Some(3))); // 1.25 em
     assert_eq!(app.config.markdown_paragraph_spacing, Some(1.25));
     assert_eq!(app.markdown_paragraph_gap(), 1.25);
+    app.settings_open_menu(Setting::LetterSpacing);
+    assert!(app.menu_checked(MenuCommand::LetterSpacing(None)));
+    app.run_menu_command(MenuCommand::LetterSpacing(Some(3)));
+    assert_eq!(app.config.markdown_letter_spacing, Some(0.04));
 
     app.close_settings();
     app.set_preview_mode(plinth_editor::PreviewMode::Preview);
@@ -444,16 +443,21 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(laid.key.base, 36.0);
     assert_eq!(laid.key.line_height, 1.7);
     assert_eq!(laid.key.paragraph_gap, 1.25);
+    assert_eq!(laid.key.letter_spacing, 0.04);
     assert_eq!(laid.key.fonts, app.font_rev);
 
     // 全部切回「自动（跟随主题）」恢复默认值。
     app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
     app.settings_open_menu(Setting::LineHeight);
     app.run_menu_command(MenuCommand::LineHeight(None));
     app.settings_open_menu(Setting::ContentWidth);
     app.run_menu_command(MenuCommand::ContentWidth(None));
     app.settings_open_menu(Setting::ParagraphSpacing);
     app.run_menu_command(MenuCommand::ParagraphSpacing(None));
+    app.settings_open_menu(Setting::LetterSpacing);
+    app.run_menu_command(MenuCommand::LetterSpacing(None));
+    assert_eq!(app.config.markdown_letter_spacing, None);
     app.settings_toggle(Setting::CustomFontSize);
     assert_eq!(app.config.markdown_line_height, None);
     assert_eq!(app.config.markdown_content_width, None);
@@ -463,4 +467,163 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.markdown_paragraph_gap(), plinth_typeset::PARAGRAPH_GAP);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn user_typography_overrides_the_active_theme() {
+    let root = search_folder("theme-typography");
+    let path = root.join("plinth.han");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(
+        path.join("theme.toml"),
+        include_str!("../../../../../../examples/themes/plinth.han/theme.toml"),
+    )
+    .unwrap();
+    let mut app = app_with(&root, false);
+    assert!(app.themes.scan(&root).is_empty());
+    app.config.light_theme = Some("plinth.han".to_owned());
+    let previous_rev = app.theme_rev;
+    app.select_theme(false);
+    assert_ne!(app.theme_rev, previous_rev);
+    assert_eq!(app.markdown_line_height(), 1.75);
+    assert_eq!(app.markdown_paragraph_gap(), 1.15);
+    assert_eq!(app.markdown_content_width(), 700.0);
+    assert_eq!(app.markdown_base_size(), 16.0);
+
+    app.config.markdown_line_height = Some(1.3);
+    app.config.markdown_paragraph_spacing = Some(0.5);
+    app.config.markdown_content_width = Some(640);
+    app.config.markdown_font_size = Some(20.0);
+    app.config.markdown_body_font = Some("User Body".to_owned());
+    assert_eq!(app.markdown_line_height(), 1.3);
+    assert_eq!(app.markdown_paragraph_gap(), 0.5);
+    assert_eq!(app.markdown_content_width(), 640.0);
+    assert_eq!(app.markdown_base_size(), 20.0);
+    assert!(app.custom_markdown_size());
+    app.config.markdown_custom_font_size = Some(false);
+    assert_eq!(app.markdown_base_size(), 16.0);
+    app.config.markdown_custom_font_size = Some(true);
+    assert_eq!(
+        app.font_specs()[2],
+        [plinth_render::FontSpec::Name("User Body".to_owned())]
+    );
+
+    app.select_theme(true);
+    assert_eq!(app.markdown_line_height(), 1.3);
+    assert_eq!(app.markdown_base_size(), 20.0);
+    assert_eq!(app.config.light_theme.as_deref(), Some("plinth.han"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn theme_gallery_lists_curated_builtins_and_switches_slots_independently() {
+    let dir = search_folder("theme-gallery-slots");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    assert_eq!(app.theme_choice, ThemeChoice::Auto);
+    assert!(!app.palette.dark);
+    paint(&mut app);
+
+    let light_ids: Vec<_> = app
+        .theme_gallery_items()
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(light_ids, ["plinth.day", "plinth.paper", "plinth.mist"]);
+
+    // 点击卡片仅写入浅色槽位，不会意外更改外观模式。
+    click_part(&mut app, SettingsPart::ThemeCard(1));
+    assert_eq!(app.theme_choice, ThemeChoice::Auto);
+    assert_eq!(app.config.light_theme.as_deref(), Some("plinth.paper"));
+    assert_eq!(app.active_theme.meta.id, "plinth.paper");
+    assert!(!app.palette.dark);
+
+    // 在「跟随系统」模式下切到深色槽位，可独立为深色预选主题而不改变当前浅色显示。
+    click_part(&mut app, SettingsPart::ThemeSlot(true));
+    let dark_ids: Vec<_> = app
+        .theme_gallery_items()
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(dark_ids, ["plinth.night", "plinth.slate", "plinth.ink"]);
+
+    click_part(&mut app, SettingsPart::ThemeCard(2));
+    assert_eq!(app.theme_choice, ThemeChoice::Auto);
+    assert_eq!(app.config.dark_theme.as_deref(), Some("plinth.ink"));
+    assert_eq!(app.config.light_theme.as_deref(), Some("plinth.paper"));
+    assert!(!app.palette.dark);
+
+    // 切到深色外观后立刻应用刚才配置好的深色主题。
+    click_part(&mut app, SettingsPart::Theme(ThemeChoice::Dark));
+    assert!(app.palette.dark);
+    assert_eq!(app.active_theme.meta.id, "plinth.ink");
+    paint(&mut app);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn custom_adaptive_and_light_themes_appear_in_matching_gallery_slots() {
+    let root = search_folder("theme-custom-gallery");
+    for (id, toml) in [
+        (
+            "plinth.ash",
+            include_str!("../../../../../../examples/themes/plinth.ash/theme.toml"),
+        ),
+        (
+            "plinth.han",
+            include_str!("../../../../../../examples/themes/plinth.han/theme.toml"),
+        ),
+    ] {
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("theme.toml"), toml).unwrap();
+    }
+
+    let mut app = app_with(&root, false);
+    assert!(app.themes.scan(&root).is_empty());
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+
+    let light_ids: Vec<_> = app
+        .theme_gallery_items()
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(
+        light_ids,
+        [
+            "plinth.day",
+            "plinth.paper",
+            "plinth.mist",
+            "plinth.ash",
+            "plinth.han"
+        ]
+    );
+    paint(&mut app);
+
+    let ash_index = light_ids.iter().position(|id| id == "plinth.ash").unwrap();
+    click_part(&mut app, SettingsPart::ThemeCard(ash_index));
+    assert_eq!(app.active_theme.meta.id, "plinth.ash");
+    assert_eq!(app.config.light_theme.as_deref(), Some("plinth.ash"));
+
+    // 深色槽位只包含支持深色的自定义主题（plinth.ash），不包含仅浅色的 plinth.han。
+    click_part(&mut app, SettingsPart::ThemeSlot(true));
+    let dark_ids: Vec<_> = app
+        .theme_gallery_items()
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(
+        dark_ids,
+        ["plinth.night", "plinth.slate", "plinth.ink", "plinth.ash"]
+    );
+    let dark_ash = dark_ids.iter().position(|id| id == "plinth.ash").unwrap();
+    click_part(&mut app, SettingsPart::ThemeCard(dark_ash));
+    app.select_theme(true);
+    assert_eq!(app.active_theme.meta.id, "plinth.ash");
+    assert!(app.palette.dark);
+
+    std::fs::remove_dir_all(root).unwrap();
 }

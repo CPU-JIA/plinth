@@ -429,6 +429,15 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             "用法：plinth-cli write <FILE> (--text STR | --stdin | --from PATH) [--expect-rev REV] [--dry-run]",
         )
     })?;
+    let explicit_source = match source_arg.as_deref() {
+        None => None,
+        Some("human") => Some(None),
+        Some(other) => {
+            let kind = ContributorKind::parse(other)
+                .ok_or_else(|| CliError::usage(format!("无效的 --source：{other}")))?;
+            Some(Some(kind))
+        }
+    };
     let new_text = load_input_text(text_arg, use_stdin, from_path)?;
 
     let layout = WorkspaceLayout::new(&opts.workspace);
@@ -483,30 +492,10 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
 
     write_atomic_bytes(&disk_path, new_text.as_bytes()).map_err(CliError::io)?;
 
-    let explicit_source = match source_arg.as_deref() {
-        None => None,
-        Some("human") => Some(None),
-        Some(other) => {
-            let kind = ContributorKind::parse(other)
-                .ok_or_else(|| CliError::usage(format!("无效的 --source：{other}")))?;
-            Some(Some(kind))
-        }
-    };
-
-    let mut tracked_spans = 0usize;
-    match explicit_source {
-        Some(None) => {
-            // 显式标为人类写入：保留并重映射旧有非人类区间即可。
-            if let Some(mut existing) = AttributionDocument::load_for_file(&layout, &norm, old_str)
-            {
-                existing.map.remap_from_baseline(old_str, &new_text);
-                tracked_spans = existing.map.spans().len();
-                AttributionDocument::save_for_file(&layout, &norm, &new_text, &existing.map)
-                    .map_err(CliError::io)?;
-            }
-        }
-        Some(Some(kind)) => {
-            let id = resolve_identity(
+    let identity = explicit_source
+        .unwrap_or(Some(ContributorKind::Ai))
+        .map(|kind| {
+            resolve_identity(
                 kind,
                 ExplicitIdentity {
                     agent: agent_arg.as_deref(),
@@ -516,55 +505,39 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
                     harness: None,
                 },
                 None,
+            )
+        })
+        .filter(|identity| explicit_source.is_some() || identity.detected_ai_agent);
+    let existing = AttributionDocument::load_for_file(&layout, &norm, old_str).map(|doc| doc.map);
+    let updated = if let Some(identity) = identity {
+        let mut map = existing.unwrap_or_default();
+        map.record_external_diff(
+            old_str,
+            &new_text,
+            identity.contributor,
+            identity.conversation_id,
+            Some(now_utc_iso8601()),
+        );
+        Some(map)
+    } else {
+        existing.map(|mut map| {
+            map.remap_from_baseline(old_str, &new_text);
+            map
+        })
+    };
+    let tracked_spans = if let Some(map) = updated {
+        AttributionDocument::save_for_file(&layout, &norm, &new_text, &map).map_err(|error| {
+            let mut failure = CliError::io(error);
+            failure.message = format!(
+                "文件 {norm} 已写入（rev:{new_rev}），但归属记录保存失败：{}",
+                failure.message
             );
-            let mut map = AttributionDocument::load_for_file(&layout, &norm, old_str)
-                .map_or_else(AttributionMap::default, |d| d.map);
-            map.record_external_diff(
-                old_str,
-                &new_text,
-                id.contributor,
-                id.conversation_id,
-                Some(now_utc_iso8601()),
-            );
-            tracked_spans = map.spans().len();
-            AttributionDocument::save_for_file(&layout, &norm, &new_text, &map)
-                .map_err(CliError::io)?;
-        }
-        None => {
-            let id = resolve_identity(
-                ContributorKind::Ai,
-                ExplicitIdentity {
-                    agent: agent_arg.as_deref(),
-                    model: model_arg.as_deref(),
-                    vendor: vendor_arg.as_deref(),
-                    conversation_id: conv_arg.as_deref(),
-                    harness: None,
-                },
-                None,
-            );
-            if id.detected_ai_agent {
-                let mut map = AttributionDocument::load_for_file(&layout, &norm, old_str)
-                    .map_or_else(AttributionMap::default, |d| d.map);
-                map.record_external_diff(
-                    old_str,
-                    &new_text,
-                    id.contributor,
-                    id.conversation_id,
-                    Some(now_utc_iso8601()),
-                );
-                tracked_spans = map.spans().len();
-                AttributionDocument::save_for_file(&layout, &norm, &new_text, &map)
-                    .map_err(CliError::io)?;
-            } else if let Some(mut existing) =
-                AttributionDocument::load_for_file(&layout, &norm, old_str)
-            {
-                existing.map.remap_from_baseline(old_str, &new_text);
-                tracked_spans = existing.map.spans().len();
-                AttributionDocument::save_for_file(&layout, &norm, &new_text, &existing.map)
-                    .map_err(CliError::io)?;
-            }
-        }
-    }
+            failure
+        })?;
+        map.spans().len()
+    } else {
+        0
+    };
 
     if opts.json {
         let out = Json::object([
@@ -993,10 +966,6 @@ enum HookPhase {
 }
 
 fn acquire_workspace_lock(layout: &WorkspaceLayout) -> Result<WorkspaceLock> {
-    if let Some(dir) = std::env::var_os("PLINTH_LOCK_DIR").filter(|d| !d.is_empty()) {
-        let lock_path = PathBuf::from(dir).join(format!("{}.lock", layout.workspace_id()));
-        return WorkspaceLayout::acquire_lock_at(&lock_path).map_err(CliError::io);
-    }
     layout.acquire_lock().map_err(CliError::io)
 }
 
@@ -1249,6 +1218,9 @@ plinth-cli — Plinth 本地 Markdown 工作区与 AI 归属命令行工具
   attr record <FILE> [--before PATH] [--source ai|quote|mixed] [--agent ...] [--model ...]
   attr clear <FILE> (--lines|--chars|--all)
   attr hook --harness <claude|codex|cursor> [--event pre|post]
+  theme check DIR                     校验主题清单、对比度与字体文件
+  theme init DIR --id ID --name NAME [--scheme light|dark|auto]
+  theme list                          列出内置和已安装的主题
   guide                               输出面向外部 Agent 的使用指南 (SKILL.md)
 
 退出码:

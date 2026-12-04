@@ -708,6 +708,18 @@ impl App {
         if command == MenuCommand::TerminalMaximize {
             return self.terminal.maximized;
         }
+        if let MenuCommand::Table(op) = command
+            && let Some(MenuTarget::TableHandle {
+                kind: TableMenuKind::Column { align, .. },
+                ..
+            }) = self.overlays.context_menu.as_ref().map(|m| &m.target)
+        {
+            use plinth_preview::markdown::Align;
+            return matches!(
+                (op, align),
+                ("left", Align::Left) | ("center", Align::Center) | ("right", Align::Right)
+            );
+        }
         if command == MenuCommand::MarkdownLineNumbers {
             return self.markdown_line_numbers_on();
         }
@@ -757,6 +769,10 @@ impl App {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
             }
+            MenuCommand::SettingsLanguage(choice) => {
+                self.config.language.unwrap_or_default() == choice
+            }
+            MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
             MenuCommand::AutoSave(i) => {
                 plinth_config::AutoSave::ALL.get(i)
                     == Some(&self.config.auto_save.unwrap_or_default())
@@ -782,7 +798,6 @@ impl App {
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
                 plinth_config::OptionAsMeta::ALL.get(i) == Some(&current)
             }
-            MenuCommand::ThemeDefault => true,
             MenuCommand::BodyFontDefault => self.config.markdown_body_font.is_none(),
             MenuCommand::BodyFont(i) => {
                 let current = plinth_config::font_list(self.config.markdown_body_font.as_deref())
@@ -809,6 +824,16 @@ impl App {
                         .is_some_and(|cur| (cur - v).abs() < 0.005)
                 })
             }
+            MenuCommand::LetterSpacing(None) => {
+                self.config.markdown_letter_spacing.unwrap_or_default() == 0.0
+            }
+            MenuCommand::LetterSpacing(Some(i)) => crate::layout::LETTER_SPACING_OPTIONS
+                .get(i)
+                .is_some_and(|&value| {
+                    self.config
+                        .markdown_letter_spacing
+                        .is_some_and(|current| (current - value).abs() < 0.0005)
+                }),
             MenuCommand::ContentWidth(None) => self.config.markdown_content_width.is_none(),
             MenuCommand::ContentWidth(Some(i)) => {
                 crate::layout::CONTENT_WIDTH_OPTIONS.get(i)

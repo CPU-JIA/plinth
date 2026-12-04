@@ -10,7 +10,25 @@ const TOKEN: Color = Color::hex(0x0000ff);
 
 /// 以宽 `width`（逻辑像素）、正文字号 16 排版 `markdown`，返回各顶层块排出的内容和高度。
 fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
-    lay_with_images(markdown, width, &HashMap::new())
+    lay_with_spacing(markdown, width, 0.0)
+}
+
+fn lay_with_spacing(markdown: &str, width: f32, letter_spacing: f32) -> Vec<(Out, f32)> {
+    lay_themed(
+        markdown,
+        width,
+        letter_spacing,
+        &plinth_theme::TypesetStyle::BUILTIN,
+    )
+}
+
+fn lay_themed(
+    markdown: &str,
+    width: f32,
+    letter_spacing: f32,
+    style: &plinth_theme::TypesetStyle,
+) -> Vec<(Out, f32)> {
+    lay_with_options(markdown, width, letter_spacing, style, &HashMap::new())
 }
 
 fn lay_with_images(
@@ -18,9 +36,25 @@ fn lay_with_images(
     width: f32,
     images: &HashMap<PathBuf, ImageSlot>,
 ) -> Vec<(Out, f32)> {
+    lay_with_options(
+        markdown,
+        width,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        images,
+    )
+}
+
+fn lay_with_options(
+    markdown: &str,
+    width: f32,
+    letter_spacing: f32,
+    style: &plinth_theme::TypesetStyle,
+    images: &HashMap<PathBuf, ImageSlot>,
+) -> Vec<(Out, f32)> {
     let parsed = plinth_preview::markdown::parse(markdown);
     let mut laid = Vec::new();
-    draw_with_images(images, |cx, env| {
+    draw_typeset(images, letter_spacing, style, |cx, env| {
         for block in &parsed.blocks {
             let mut out = Out::default();
             let flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
@@ -30,7 +64,12 @@ fn lay_with_images(
     laid
 }
 
-fn draw_with_images(images: &HashMap<PathBuf, ImageSlot>, draw: impl FnOnce(&mut Cx<'_, '_>, Env)) {
+fn draw_typeset(
+    images: &HashMap<PathBuf, ImageSlot>,
+    letter_spacing: f32,
+    style: &plinth_theme::TypesetStyle,
+    draw: impl FnOnce(&mut Cx<'_, '_>, Env),
+) {
     let mut renderer =
         Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
     let toggled = HashSet::new();
@@ -39,10 +78,12 @@ fn draw_with_images(images: &HashMap<PathBuf, ImageSlot>, draw: impl FnOnce(&mut
     renderer.draw(|frame| {
         let accent = Color::hex(0x3574f0);
         let mut cx = Cx {
+            style,
             frame,
             base: 16.0,
             line_height: BODY_LINE,
             paragraph_gap: PARAGRAPH_GAP,
+            letter_spacing,
             token: &|_| TOKEN,
             surface: Color::hex(0xffffff),
             accent,
@@ -152,6 +193,80 @@ fn tables_wider_than_the_text_scroll_sideways() {
 }
 
 #[test]
+fn focused_empty_table_never_degrades_to_raw_source() {
+    let md_src = "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
+    let parsed = plinth_preview::markdown::parse(md_src);
+    let mut renderer =
+        Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let (images, toggled) = (HashMap::new(), HashSet::new());
+    let mut memo = Memo::default();
+
+    // Caret in first empty cell, on delimiter line, and on outer pipe all render Item::Table.
+    for caret in [0, 2, md_src.find("---").unwrap(), md_src.len() - 1] {
+        let raw = Raw::new(
+            Arc::from(md_src),
+            0..md_src.len(),
+            md_src.len(),
+            caret,
+            false,
+            None,
+        );
+        let mut laid = Vec::new();
+        renderer.draw(|frame| {
+            let accent = Color::hex(0x3574f0);
+            let mut cx = Cx {
+                style: &plinth_theme::TypesetStyle::BUILTIN,
+                frame,
+                base: 16.0,
+                line_height: BODY_LINE,
+                paragraph_gap: PARAGRAPH_GAP,
+                letter_spacing: 0.0,
+                token: &|_| TOKEN,
+                surface: Color::hex(0xffffff),
+                accent,
+                colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
+                dark: false,
+                images: &images,
+                image_path: &|_| None,
+                missing_image: None,
+                wanted: Vec::new(),
+                memo: &mut memo,
+                toggled: &toggled,
+                text: String::new(),
+                chars: 0,
+                raw: Some(raw),
+                cell: None,
+                preedit: false,
+                line_numbers: false,
+                tall: f32::INFINITY,
+                repeat: 0,
+                toggles: HashMap::new(),
+            };
+            let env = Env {
+                color: TEXT,
+                depth: 0,
+            };
+            let mut out = Out::default();
+            cx.block(&parsed.blocks[0], 0.0, 0.0, 600.0, env, &mut out);
+            laid.push(out);
+        });
+        let table = laid[0].items.iter().find_map(|item| match item {
+            Item::Table {
+                rect, cols, rows, ..
+            } => Some((*rect, cols.len(), rows.len())),
+            _ => None,
+        });
+        let (rect, cols, rows) = table.expect("table must stay rendered as Item::Table");
+        assert_eq!((cols, rows), (3, 3));
+        assert!(
+            rect.w > 500.0,
+            "empty table should span content width, got {}",
+            rect.w
+        );
+    }
+}
+
+#[test]
 fn wide_text_only_tables_keep_natural_columns_and_scroll() {
     let cell = "alpha beta gamma delta epsilon zeta";
     let markdown = format!("| A | B | C |\n|---|---|---|\n| {cell} | {cell} | {cell} |\n");
@@ -195,7 +310,7 @@ fn code_blocks_keep_their_text_and_are_highlighted() {
 fn links_cover_their_text() {
     let laid = lay("see [the site](https://example.com) for more\n", 600.0);
     let link = laid[0].0.items.iter().find_map(|item| match item {
-        Item::Link { rect, url } => Some((*rect, url.to_string())),
+        Item::Link { rect, url, .. } => Some((*rect, url.to_string())),
         _ => None,
     });
     let (rect, url) = link.expect("链接排出一个 `Item::Link`");
@@ -222,7 +337,7 @@ fn external_link_icons_are_clickable_but_not_part_of_the_text() {
     let icon = icons.next().expect("the web link has its arrow");
     assert!(icons.next().is_none());
     assert!(out.items.iter().any(|item| matches!(item,
-        Item::Link { rect, url } if url.as_ref() == "https://example.org"
+        Item::Link { rect, url, .. } if url.as_ref() == "https://example.org"
             && rect.contains(icon.x + icon.w / 2.0, icon.y + icon.h / 2.0)
     )));
 }
@@ -456,6 +571,169 @@ fn cjk_latin_spacing_and_punctuation_squeeze_and_kerning_work_without_mutating_t
     }
 }
 
+#[test]
+fn letter_spacing_changes_wrap_and_keeps_graphemes_and_line_ends_together() {
+    let advances = |out: &Out| -> Vec<f32> {
+        out.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text {
+                    span: Some(span), ..
+                } => Some(span.advances.iter().copied()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    let wide = |source, spacing| advances(&lay_with_spacing(source, 600.0, spacing)[0].0);
+    let source = "中**文**字";
+    let normal = wide(source, 0.0);
+    let expanded = wide(source, 0.125);
+    let compact = wide(source, -0.03125);
+    assert_eq!(expanded, [normal[0] + 2.0, normal[1] + 2.0, normal[2]]);
+    assert_eq!(compact, [normal[0] - 0.5, normal[1] - 0.5, normal[2]]);
+
+    let normal = wide("👩‍💻字", 0.0);
+    let expanded = wide("👩‍💻字", 0.125);
+    assert_eq!(expanded, [normal[0], normal[1], normal[2] + 2.0, normal[3]]);
+    assert_eq!(wide("`code`", 0.0), wide("`code`", 0.125));
+
+    let word = "甲乙";
+    let normal = wide(word, 0.0);
+    let width = normal.iter().sum::<f32>();
+    let default = lay(word, width);
+    let wrapped = lay_with_spacing(word, width, 0.125);
+    assert_eq!(lines(&default[0].0), 1);
+    assert_eq!(lines(&wrapped[0].0), 2);
+    assert_eq!(advances(&wrapped[0].0), normal);
+}
+
+#[test]
+fn themed_heading_rules_and_emphasis_are_laid_out() {
+    use plinth_theme::{HeadingRule, TypesetStyle};
+
+    let mut style = TypesetStyle {
+        em_font: true,
+        ..TypesetStyle::BUILTIN
+    };
+    style.headings[0].rule = HeadingRule::Double;
+    style.headings[0].weight = Some(650);
+    style.headings[1].rule = HeadingRule::None;
+    let laid = lay_themed(
+        "# Level one\n\n## Level two\n\n*强调字族*\n",
+        500.0,
+        0.0,
+        &style,
+    );
+    for (index, count) in [(0, 2), (1, 0)] {
+        assert_eq!(
+            laid[index]
+                .0
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Fill { .. }))
+                .count(),
+            count
+        );
+        assert!(laid[index].0.items.iter().any(|item| matches!(
+            item,
+            Item::Text {
+                font: FontKind::Heading,
+                ..
+            }
+        )));
+    }
+    assert!(
+        laid[0]
+            .0
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Text { faux, .. } if faux.weight == Some(650)))
+    );
+    assert!(laid[2].0.items.iter().any(|item| matches!(item,
+        Item::Text { font: FontKind::BodyEmphasis, faux, .. } if !faux.italic)));
+}
+
+#[test]
+fn themed_quotes_tables_and_code_use_variant_geometry() {
+    use plinth_theme::{CodeStyle, QuoteStyle, TableStyle, TypesetStyle};
+
+    for (quote, expected) in [
+        (QuoteStyle::Bar, 1),
+        (QuoteStyle::Plain, 0),
+        (QuoteStyle::Tinted, 2),
+    ] {
+        let style = TypesetStyle {
+            quote,
+            quote_indent: Some(30.0),
+            ..TypesetStyle::BUILTIN
+        };
+        let laid = lay_themed("> Citation\n", 300.0, 0.0, &style);
+        assert_eq!(
+            laid[0]
+                .0
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Fill { .. } | Item::Corners { .. }))
+                .count(),
+            expected
+        );
+        assert!(
+            laid[0]
+                .0
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Text { x, .. } if *x == 30.0))
+        );
+    }
+    let style = TypesetStyle {
+        code: CodeStyle::Outline,
+        code_radius: 3.0,
+        ..TypesetStyle::BUILTIN
+    };
+    let laid = lay_themed("```rust\nlet x = 1;\n```\n", 300.0, 0.0, &style);
+    assert!(
+        laid[0]
+            .0
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Path { .. }))
+    );
+    assert!(
+        laid[0]
+            .0
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Fill { radius, .. } if *radius == 3.0))
+    );
+
+    for table in [TableStyle::Horizontal, TableStyle::Striped] {
+        let style = TypesetStyle {
+            table,
+            ..TypesetStyle::BUILTIN
+        };
+        let laid = lay_themed(
+            "| A | B |\n|---|---|\n| a | b |\n| c | d |\n",
+            300.0,
+            0.0,
+            &style,
+        );
+        assert!(
+            !laid[0].0.items.iter().any(
+                |item| matches!(item, Item::Fill { rect, .. } if rect.w == 1.0 && rect.h > 1.0)
+            )
+        );
+        assert_eq!(
+            laid[0]
+                .0
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Fill { rect, .. } if rect.h > 10.0)),
+            table == TableStyle::Striped
+        );
+    }
+}
+
 fn ready_image(width: u32, height: u32) -> ImageSlot {
     ImageSlot::Ready {
         width,
@@ -497,35 +775,40 @@ fn large_image_table_can_patch_an_edited_text_cell() {
         false,
         None,
     );
-    draw_with_images(&images, |cx, env| {
-        let mut laid = cx.layout_block(block, 340.0, env, Some(&original));
-        assert!(cx.patch_block(&mut laid, block, true, 340.0, env, Some(&edited)));
-        assert!(laid.text.contains("new"));
-        assert!(cx.patch_block(
-            &mut laid,
-            &reparsed.blocks[0],
-            false,
-            340.0,
-            env,
-            Some(&edited),
-        ));
-        let changed_image = Raw::new(
-            changed_image.into(),
-            0..original_len,
-            original_len,
-            word_start + 2,
-            false,
-            None,
-        );
-        assert!(!cx.patch_block(
-            &mut laid,
-            &reparsed_image.blocks[0],
-            false,
-            340.0,
-            env,
-            Some(&changed_image),
-        ));
-    });
+    draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            let mut laid = cx.layout_block(block, 340.0, env, Some(&original));
+            assert!(cx.patch_block(&mut laid, block, true, 340.0, env, Some(&edited)));
+            assert!(laid.text.contains("new"));
+            assert!(cx.patch_block(
+                &mut laid,
+                &reparsed.blocks[0],
+                false,
+                340.0,
+                env,
+                Some(&edited),
+            ));
+            let changed_image = Raw::new(
+                changed_image.into(),
+                0..original_len,
+                original_len,
+                word_start + 2,
+                false,
+                None,
+            );
+            assert!(!cx.patch_block(
+                &mut laid,
+                &reparsed_image.blocks[0],
+                false,
+                340.0,
+                env,
+                Some(&changed_image),
+            ));
+        },
+    );
 }
 
 #[test]

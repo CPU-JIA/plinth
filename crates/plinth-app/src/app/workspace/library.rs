@@ -1,6 +1,6 @@
 //! 本地笔记库：浏览真实目录，在后台读取卡片的摘要，不导入或改写文件。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,7 +8,7 @@ use std::sync::{Arc, mpsc};
 
 use plinth_editor::{DirEntry, EntryKind, Reading, list_dir};
 use plinth_i18n::t;
-use plinth_preview::markdown::{self, Block, IMAGE_MARK, is_markdown};
+use plinth_preview::markdown::{self, Align, Block, IMAGE_MARK, is_markdown};
 
 use super::*;
 use crate::app::scroll::ScrollTarget;
@@ -23,10 +23,15 @@ pub(crate) use motion::{
 
 pub(in crate::app) const HOME_ROW: f32 = 34.0;
 const GRID_TOP: f32 = 78.0;
-const FIRST_BATCH: usize = 24;
+const SCAN_BATCH_SIZE: usize = 8;
+const CACHED_FOLDERS: usize = 6;
+const CACHED_CARDS_PER_FOLDER: usize = 4096;
+const CACHED_PREVIEW_BYTES_PER_FOLDER: usize = 8 * 1024 * 1024;
 const PREVIEW_BYTES: u64 = 4096;
 const PREVIEW_LINES: usize = 14;
 const LINE_CHARS: usize = 200;
+const PREVIEW_TABLE_ROWS: usize = 3;
+const PREVIEW_TABLE_COLUMNS: usize = 6;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum LibraryTarget {
@@ -113,6 +118,7 @@ impl Grid {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Card {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
@@ -133,6 +139,7 @@ impl Card {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum CardContent {
     Note(Vec<PreviewLine>),
     /// 渐进加载第一阶段：已拿到笔记标题，正等待后台读取正文摘要。
@@ -142,6 +149,7 @@ pub(crate) enum CardContent {
     Folder(Option<FolderPreview>),
 }
 
+#[derive(Clone)]
 pub(crate) struct FolderPreview {
     pub(crate) count: usize,
     /// 叠放的纸张最多三张，只预览最前面的一份文件。
@@ -157,13 +165,37 @@ pub(crate) enum PreviewLine {
     List(String),
     Quote(String),
     Code(String),
+    Table(Box<PreviewTable>),
     Rule,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviewTable {
+    pub(crate) aligns: Vec<Align>,
+    pub(crate) rows: Vec<Vec<String>>,
+    pub(crate) header: bool,
+    pub(crate) more_rows: bool,
+    pub(crate) more_columns: bool,
+}
+
+pub(crate) type Attachments = HashMap<PathBuf, Arc<AttachmentPreview>>;
 
 #[derive(Default)]
 struct Snapshot {
     cards: Vec<Card>,
-    attachments: HashMap<PathBuf, AttachmentPreview>,
+    attachments: Attachments,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ListingOptions {
+    show_hidden: bool,
+    reverse: bool,
+}
+
+struct CachedFolder {
+    path: PathBuf,
+    options: ListingOptions,
+    snapshot: Snapshot,
 }
 
 enum ScanUpdate {
@@ -173,7 +205,7 @@ enum ScanUpdate {
     Batch {
         start: usize,
         cards: Vec<Card>,
-        attachments: HashMap<PathBuf, AttachmentPreview>,
+        attachments: Attachments,
     },
     /// 渐进扫描全部完成。
     Done,
@@ -181,12 +213,14 @@ enum ScanUpdate {
     Complete(io::Result<Snapshot>),
 }
 
-type Scan = (u64, ScanUpdate);
+type Scan = (u64, ListingOptions, ScanUpdate);
 
 pub(crate) struct Library {
     pub(crate) folder: Option<PathBuf>,
     pub(crate) cards: Vec<Card>,
-    attachments: HashMap<PathBuf, AttachmentPreview>,
+    attachments: Attachments,
+    listing: Option<ListingOptions>,
+    recent: VecDeque<CachedFolder>,
     pub(crate) error: Option<String>,
     pub(crate) scroll: f32,
     folders: FolderMotion,
@@ -209,6 +243,8 @@ impl Default for Library {
             folder: None,
             cards: Vec::new(),
             attachments: HashMap::new(),
+            listing: None,
+            recent: VecDeque::new(),
             error: None,
             scroll: 0.0,
             folders: FolderMotion::default(),
@@ -232,7 +268,7 @@ impl Library {
     /// 当前是否处于需要显示骨架/加载指示的状态（空网格等待目录，或卡片仍在补齐摘要）。
     pub(crate) fn loading_visual(&self) -> bool {
         self.loading()
-            && (self.cards.is_empty()
+            && (self.listing.is_none()
                 || self
                     .cards
                     .iter()
@@ -250,7 +286,7 @@ impl Library {
     }
 
     pub(crate) fn attachment_preview(&self, path: &Path) -> Option<&AttachmentPreview> {
-        self.attachments.get(path)
+        self.attachments.get(path).map(Arc::as_ref)
     }
 
     pub(in crate::app) fn animating(&self) -> bool {
@@ -263,17 +299,63 @@ impl Library {
         }
     }
 
-    /// 首屏目录内容是否已就绪（扫描完成，或首批可见卡片均已填好真实摘要而非占位卡片）。
+    /// 出现目录项即可开始过渡。缩略图与摘要在自己的卡片内补齐。
     pub(crate) fn incoming_ready(&self) -> bool {
-        if !self.loading() {
-            return true;
+        self.listing.is_some() || !self.loading()
+    }
+
+    fn cache_folder(
+        &mut self,
+        path: PathBuf,
+        options: ListingOptions,
+        cards: &[Card],
+        attachments: &Attachments,
+    ) {
+        if cards.len() > CACHED_CARDS_PER_FOLDER {
+            return;
         }
-        !self.cards.is_empty()
-            && !self
-                .cards
-                .iter()
-                .take(12)
-                .any(|c| matches!(c.content, CardContent::PendingNote))
+
+        // 从前向后保留缩略图，使返回时先恢复网格上方。原像素由 Arc 共用。
+        let mut bytes = 0;
+        let attachments = cards
+            .iter()
+            .filter_map(|card| {
+                let (path, _) = card.attachment()?;
+                let preview = attachments.get(path)?;
+                let size = preview.cache_bytes();
+                if bytes + size > CACHED_PREVIEW_BYTES_PER_FOLDER {
+                    return None;
+                }
+                bytes += size;
+                Some((path.to_path_buf(), Arc::clone(preview)))
+            })
+            .collect();
+        self.recent
+            .retain(|entry| entry.path != path || entry.options != options);
+        self.recent.push_back(CachedFolder {
+            path,
+            options,
+            snapshot: Snapshot {
+                cards: cards.to_vec(),
+                attachments,
+            },
+        });
+        if self.recent.len() > CACHED_FOLDERS {
+            self.recent.pop_front();
+        }
+    }
+
+    fn take_cached(&mut self, path: &Path, options: ListingOptions) -> Option<Snapshot> {
+        let index = self
+            .recent
+            .iter()
+            .position(|entry| entry.path == path && entry.options == options)?;
+        self.recent.remove(index).map(|entry| entry.snapshot)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn hold_scan(&mut self, hold: bool) {
+        self.running = hold;
     }
 
     #[cfg(test)]
@@ -546,6 +628,8 @@ impl App {
         self.library.folder = None;
         self.library.cards.clear();
         self.library.attachments.clear();
+        self.library.listing = None;
+        self.library.recent.clear();
         self.library.error = None;
         self.library.scroll = 0.0;
         self.library.folders = FolderMotion::default();
@@ -568,13 +652,21 @@ impl App {
         let old_cards = std::mem::take(&mut self.library.cards);
         let old_attachments = std::mem::take(&mut self.library.attachments);
         let old_error = self.library.error.take();
+        let old_listing = self.library.listing.take();
+        if let (Some(path), Some(options)) = (old_folder.clone(), old_listing) {
+            self.library
+                .cache_folder(path, options, &old_cards, &old_attachments);
+        }
         let old_scroll = self.library.scroll;
         let old_folders = std::mem::take(&mut self.library.folders);
         let press_shot = self.library.press_shot.take();
 
         self.library.transition = animate.then(|| {
             let mut origin = None;
-            let outgoing = if animate_from_visible && old_folder.is_some() {
+            let outgoing = if animate_from_visible
+                && old_folder.is_some()
+                && (old_listing.is_some() || old_error.is_some())
+            {
                 if direction == NavDirection::Enter && self.layout.editor.w > 0.0 {
                     let grid = Grid::new(self.layout.editor, &old_cards);
                     let clamped = old_scroll.min(grid.max_scroll(old_cards.len()));
@@ -611,6 +703,12 @@ impl App {
         });
 
         self.library.generation.fetch_add(1, Ordering::Relaxed);
+        let options = self.library_listing_options();
+        if let Some(snapshot) = self.library.take_cached(&folder, options) {
+            self.library.cards = snapshot.cards;
+            self.library.attachments = snapshot.attachments;
+            self.library.listing = Some(options);
+        }
         self.library.folder = Some(folder);
         self.library.scroll = 0.0;
         self.library.pressed = None;
@@ -635,6 +733,13 @@ impl App {
         }
     }
 
+    fn library_listing_options(&self) -> ListingOptions {
+        ListingOptions {
+            show_hidden: self.panels.sidebar.show_hidden_files,
+            reverse: self.panels.sidebar.reverse_name_order,
+        }
+    }
+
     pub(in crate::app) fn refresh_library(&mut self) {
         if self.library.folder.is_some() {
             self.library.queued = true;
@@ -643,15 +748,17 @@ impl App {
     }
 
     /// Replace the grid and its previews together, keeping the previous grid during a refresh.
-    fn show_library_snapshot(&mut self, snapshot: io::Result<Snapshot>) {
+    fn show_library_snapshot(&mut self, options: ListingOptions, snapshot: io::Result<Snapshot>) {
         let library = &mut self.library;
         let snapshot = match snapshot {
             Ok(snapshot) => {
                 library.error = None;
+                library.listing = Some(options);
                 snapshot
             }
             Err(error) => {
                 library.error = Some(error.to_string());
+                library.listing = None;
                 Snapshot::default()
             }
         };
@@ -674,12 +781,7 @@ impl App {
         self.request_redraw();
     }
 
-    fn apply_library_batch(
-        &mut self,
-        start: usize,
-        cards: Vec<Card>,
-        attachments: HashMap<PathBuf, AttachmentPreview>,
-    ) {
+    fn apply_library_batch(&mut self, start: usize, cards: Vec<Card>, attachments: Attachments) {
         for (offset, card) in cards.into_iter().enumerate() {
             if let Some(slot) = self.library.cards.get_mut(start + offset)
                 && slot.path == card.path
@@ -701,7 +803,7 @@ impl App {
         let Some(folder) = self.library.folder.clone() else {
             return;
         };
-        let progressive = self.library.cards.is_empty();
+        let progressive = self.library.listing.is_none();
         if progressive {
             self.library
                 .loading_since
@@ -712,13 +814,12 @@ impl App {
         let generation = Arc::clone(&self.library.generation);
         let version = generation.load(Ordering::Relaxed);
         let root = self.library_root().map(Path::to_path_buf);
-        let show_hidden = self.panels.sidebar.show_hidden_files;
-        let reverse = self.panels.sidebar.reverse_name_order;
+        let options = self.library_listing_options();
         let sender = self.library.scans.0.clone();
         let proxy = self.link.proxy.clone();
         self.spawn_then(UserEvent::LibraryScanned, move || {
             let emit = |update: ScanUpdate| {
-                let _ = sender.send((version, update));
+                let _ = sender.send((version, options, update));
                 if let Some(proxy) = &proxy {
                     let _ = proxy.send_event(UserEvent::LibraryScanned);
                 }
@@ -729,8 +830,8 @@ impl App {
                         scan_library_progressive(
                             &root,
                             &folder,
-                            show_hidden,
-                            reverse,
+                            options.show_hidden,
+                            options.reverse,
                             || generation.load(Ordering::Relaxed) != version,
                             &emit,
                         )
@@ -742,7 +843,7 @@ impl App {
                             }
                         })
                     } else {
-                        scan_library(&root, &folder, show_hidden, reverse, || {
+                        scan_library(&root, &folder, options.show_hidden, options.reverse, || {
                             generation.load(Ordering::Relaxed) != version
                         })
                         .map(|snapshot| ScanUpdate::Complete(Ok(snapshot)))
@@ -755,17 +856,18 @@ impl App {
                 Ok(update) => update,
                 Err(error) => ScanUpdate::Complete(Err(error)),
             };
-            let _ = sender.send((version, final_update));
+            let _ = sender.send((version, options, final_update));
         });
     }
 
     pub(in crate::app) fn poll_library(&mut self) {
         let current = self.library.generation.load(Ordering::Relaxed);
-        while let Ok((version, update)) = self.library.scans.1.try_recv() {
+        while let Ok((version, options, update)) = self.library.scans.1.try_recv() {
             match update {
                 ScanUpdate::Listing(cards) => {
-                    if version == current && self.library.cards.is_empty() {
+                    if version == current && self.library.listing.is_none() {
                         self.library.cards = cards;
+                        self.library.listing = Some(options);
                         self.library.error = None;
                         if let Some(transition) = self.library.transition.as_mut() {
                             transition.invalidate_incoming();
@@ -797,7 +899,7 @@ impl App {
                     self.library.running = false;
                     if version == current {
                         self.library.loading_since = None;
-                        self.show_library_snapshot(snapshot);
+                        self.show_library_snapshot(options, snapshot);
                     }
                 }
             }
@@ -850,7 +952,7 @@ fn scan_entry(
     root: &Path,
     entry: DirEntry,
     show_hidden: bool,
-    attachments: &mut HashMap<PathBuf, AttachmentPreview>,
+    attachments: &mut Attachments,
 ) -> Card {
     let card = if entry.kind == EntryKind::Dir {
         let preview = (!entry.symlink
@@ -870,7 +972,7 @@ fn scan_entry(
     if let Some((path, kind)) = card.attachment()
         && let Some(preview) = attachment::load(root, path, kind)
     {
-        attachments.insert(path.to_path_buf(), preview);
+        attachments.insert(path.to_path_buf(), Arc::new(preview));
     }
     card
 }
@@ -893,31 +995,34 @@ fn scan_library_progressive(
     let listing = entries.iter().map(placeholder_card).collect();
     emit(ScanUpdate::Listing(listing));
 
-    let mut batch_start = 0usize;
-    let mut batch_cards = Vec::with_capacity(FIRST_BATCH.min(entries.len()));
-    let mut batch_attachments = HashMap::new();
-    for (index, entry) in entries.into_iter().enumerate() {
+    let (mut start, mut files) = (0, false);
+    let mut cards = Vec::with_capacity(SCAN_BATCH_SIZE);
+    let mut attachments = HashMap::new();
+    let mut flush = |cards: &mut Vec<Card>, attachments: &mut Attachments| {
+        if !cards.is_empty() {
+            let count = cards.len();
+            emit(ScanUpdate::Batch {
+                start,
+                cards: std::mem::take(cards),
+                attachments: std::mem::take(attachments),
+            });
+            start += count;
+        }
+    };
+    for entry in entries {
         if canceled() {
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
-        let card = scan_entry(root, entry, show_hidden, &mut batch_attachments);
-        batch_cards.push(card);
-        if batch_cards.len() >= FIRST_BATCH {
-            emit(ScanUpdate::Batch {
-                start: batch_start,
-                cards: std::mem::take(&mut batch_cards),
-                attachments: std::mem::take(&mut batch_attachments),
-            });
-            batch_start = index + 1;
+        if !files && entry.kind != EntryKind::Dir {
+            flush(&mut cards, &mut attachments);
+            files = true;
+        }
+        cards.push(scan_entry(root, entry, show_hidden, &mut attachments));
+        if cards.len() == SCAN_BATCH_SIZE {
+            flush(&mut cards, &mut attachments);
         }
     }
-    if !batch_cards.is_empty() {
-        emit(ScanUpdate::Batch {
-            start: batch_start,
-            cards: batch_cards,
-            attachments: batch_attachments,
-        });
-    }
+    flush(&mut cards, &mut attachments);
     Ok(true)
 }
 
@@ -1100,40 +1205,52 @@ pub(crate) fn preview_lines(text: &str) -> Vec<PreviewLine> {
     }
     let md = markdown::parse(&text[skip..]);
     let mut out = Vec::new();
-    collect_lines(&md.blocks, &mut out, 0);
+    let mut remaining = PREVIEW_LINES;
+    collect_lines(&md.blocks, &mut out, &mut remaining, 0);
     out
 }
 
-fn collect_lines(blocks: &[Block], out: &mut Vec<PreviewLine>, depth: usize) {
+fn preview_text(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = text.chars().filter(|&c| c != IMAGE_MARK && !c.is_control());
+    let mut preview: String = chars.by_ref().take(LINE_CHARS).collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    preview
+}
+
+fn collect_lines(
+    blocks: &[Block],
+    out: &mut Vec<PreviewLine>,
+    remaining: &mut usize,
+    depth: usize,
+) {
     if depth >= 5 {
         return;
     }
     for block in blocks {
-        if out.len() >= PREVIEW_LINES {
+        if *remaining == 0 {
             return;
         }
-        let push = |out: &mut Vec<_>, text: &str, kind: fn(String) -> PreviewLine| {
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let mut chars = text.chars().filter(|&c| c != IMAGE_MARK && !c.is_control());
-            let mut s: String = chars.by_ref().take(LINE_CHARS).collect();
-            if chars.next().is_some() {
-                s.push('…');
-            }
-            if !s.trim().is_empty() && out.len() < PREVIEW_LINES {
-                out.push(kind(s));
+        let mut push = |text: &str, kind: fn(String) -> PreviewLine| {
+            let text = preview_text(text);
+            if !text.trim().is_empty() && *remaining > 0 {
+                out.push(kind(text));
+                *remaining -= 1;
             }
         };
         match block {
-            Block::Paragraph(text) => push(out, &text.text, PreviewLine::Text),
-            Block::Heading(_, text) => push(out, &text.text, PreviewLine::Heading),
+            Block::Paragraph(text) => push(&text.text, PreviewLine::Text),
+            Block::Heading(_, text) => push(&text.text, PreviewLine::Heading),
             Block::Code { text, .. } => {
                 for line in text.lines().take(3) {
-                    push(out, line, PreviewLine::Code);
+                    push(line, PreviewLine::Code);
                 }
             }
             Block::Quote(_, children) => {
                 let from = out.len();
-                collect_lines(children, out, depth + 1);
+                collect_lines(children, out, remaining, depth + 1);
                 for line in &mut out[from..] {
                     if let PreviewLine::Text(text) = line {
                         *line = PreviewLine::Quote(std::mem::take(text));
@@ -1143,7 +1260,7 @@ fn collect_lines(blocks: &[Block], out: &mut Vec<PreviewLine>, depth: usize) {
             Block::List(_, items) => {
                 for item in items.iter().take(5) {
                     let from = out.len();
-                    collect_lines(&item.blocks, out, depth + 1);
+                    collect_lines(&item.blocks, out, remaining, depth + 1);
                     if let Some(line @ PreviewLine::Text(_)) = out.get_mut(from)
                         && let PreviewLine::Text(text) = line
                     {
@@ -1151,19 +1268,42 @@ fn collect_lines(blocks: &[Block], out: &mut Vec<PreviewLine>, depth: usize) {
                     }
                 }
             }
-            Block::Table(_, rows, _) => {
-                for row in rows.iter().take(3) {
-                    let text = row
-                        .iter()
-                        .map(|cell| cell.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("  ·  ");
-                    push(out, &text, PreviewLine::Code);
+            Block::Table(aligns, rows, header) => {
+                let columns = rows
+                    .iter()
+                    .map(Vec::len)
+                    .max()
+                    .unwrap_or(0)
+                    .max(aligns.len());
+                let shown = columns.min(PREVIEW_TABLE_COLUMNS);
+                if shown > 0 && !rows.is_empty() {
+                    let count = rows.len().min(PREVIEW_TABLE_ROWS).min(*remaining);
+                    out.push(PreviewLine::Table(Box::new(PreviewTable {
+                        aligns: (0..shown)
+                            .map(|i| aligns.get(i).copied().unwrap_or_default())
+                            .collect(),
+                        rows: rows[..count]
+                            .iter()
+                            .map(|row| {
+                                row.iter()
+                                    .take(shown)
+                                    .map(|c| preview_text(&c.text))
+                                    .collect()
+                            })
+                            .collect(),
+                        header: *header,
+                        more_rows: rows.len() > count,
+                        more_columns: columns > shown,
+                    })));
+                    *remaining -= count;
                 }
             }
-            Block::Rule(_) => out.push(PreviewLine::Rule),
-            Block::Math(text, _) => push(out, text, PreviewLine::Code),
-            Block::Details { summary, .. } => push(out, &summary.text, PreviewLine::Heading),
+            Block::Rule(_) => {
+                out.push(PreviewLine::Rule);
+                *remaining -= 1;
+            }
+            Block::Math(text, _) => push(text, PreviewLine::Code),
+            Block::Details { summary, .. } => push(&summary.text, PreviewLine::Heading),
             Block::Footnote(..) => {}
         }
     }

@@ -1,6 +1,14 @@
-//! 预览中比正文宽的表格：两侧的渐隐、横向滚动条，以及可编辑的预览中表格上方的工具栏。
+//! 预览中比正文宽的表格：两侧的渐隐、横向滚动条，以及可编辑预览中表格边缘的悬停增删与菜单控件。
+
+use plinth_render::{FontKind, rounded_outline};
 
 use super::*;
+use crate::app::preview::markdown::TableHover;
+use crate::app::preview::markdown::table::{
+    col_boundaries, col_pill_rect, col_plus_rect, corner_button_rect, row_boundaries,
+    row_pill_rect, row_plus_rect,
+};
+use crate::app::{MenuTarget, TableMenuKind};
 
 /// 画可横向滚动的表格被裁掉一侧的渐隐，提示可以横向滚动：`strip` 是显示区域（窗口坐标），
 /// `off` 是滚动位置。渐隐的强度随离该侧尽头的距离在 [`TABLE_FADE`] 内线性变化，裁剪到 `area` 内。
@@ -61,107 +69,348 @@ pub(super) fn draw_table_scrollbar(
         thumb.map(|_| bar.track),
     );
     if let Some(thumb) = thumb {
-        let p = app.palette;
+        let p = &app.palette;
         frame.within(area, |frame| crate::view::draw_thumb(frame, p, thumb, look));
     }
 }
 
-/// 表格工具栏的按钮：链接中 [`TABLE`] 之后的操作名和按钮文字（三个对齐按钮绘制为图标）。
-fn table_tools() -> [(&'static str, &'static str); 8] {
-    [
-        ("left", ""),
-        ("center", ""),
-        ("right", ""),
-        ("row", t!("preview-table-insert-row")),
-        ("column", t!("preview-table-insert-column")),
-        ("delete-row", t!("preview-table-delete-row")),
-        ("delete-column", t!("preview-table-delete-column")),
-        ("delete", t!("preview-table-delete")),
-    ]
+fn draw_plus_button(frame: &mut Frame<'_>, p: &Palette, rect: Rect, area: Rect) {
+    let cx = rect.x + rect.w / 2.0;
+    let cy = rect.y + rect.h / 2.0;
+    frame.rect_clipped(rect, p.accent, rect.w / 2.0, area);
+    frame.rect_clipped(
+        Rect::new(cx - 4.5, cy - 0.75, 9.0, 1.5),
+        p.text_on_accent,
+        0.5,
+        area,
+    );
+    frame.rect_clipped(
+        Rect::new(cx - 0.75, cy - 4.5, 1.5, 9.0),
+        p.text_on_accent,
+        0.5,
+        area,
+    );
 }
 
-/// 在光标所在的表格 `table`（窗口坐标）上方绘制工具栏。
-///
-/// 按钮包括光标所在列的对齐方式（`align` 对应的按钮显示为按下）、插入行和列、删除当前行和列、
-/// 删除整张表，并作为链接加入 `links`。上方空间不足时工具栏贴紧预览上边缘，覆盖在表格上。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn table_toolbar(
+fn draw_tooltip(
     frame: &mut Frame<'_>,
     p: &Palette,
-    table: Rect,
-    align: plinth_preview::markdown::Align,
+    anchor_x: f32,
+    bottom_y: f32,
+    label: &str,
+    area: Rect,
+) {
+    let size = 11.5;
+    let text_w = frame.measure(FontKind::Ui, size, label);
+    let pad_x = 8.0;
+    let h = 24.0;
+    let w = text_w + pad_x * 2.0;
+    let x = (anchor_x - w / 2.0).clamp(area.x + 4.0, (area.right() - w - 4.0).max(area.x + 4.0));
+    let y = if bottom_y - h - 4.0 >= area.y + 2.0 {
+        bottom_y - h - 4.0
+    } else {
+        bottom_y + 22.0
+    };
+    let pill = Rect::new(x, y, w, h);
+    let bg = if p.dark {
+        Color::hex(0x2c2d32).alpha(0.95)
+    } else {
+        Color::hex(0x242529).alpha(0.94)
+    };
+    frame.shadow(pill, 6.0, 6.0, 2.0, p.shadow, None);
+    frame.rect_clipped(pill, bg, 6.0, area);
+    let baseline = pill.y + pill.h / 2.0 + size * 0.34;
+    frame.text(
+        FontKind::Ui,
+        size,
+        pill.x + pad_x,
+        baseline,
+        label,
+        Color::hex(0xffffff),
+        area,
+    );
+}
+
+fn draw_dots(frame: &mut Frame<'_>, rect: Rect, color: Color, vertical: bool, area: Rect) {
+    let cx = rect.x + rect.w / 2.0;
+    let cy = rect.y + rect.h / 2.0;
+    for d in [-4.0_f32, 0.0, 4.0] {
+        let dot = if vertical {
+            Rect::new(cx - 1.1, cy + d - 1.1, 2.2, 2.2)
+        } else {
+            Rect::new(cx + d - 1.1, cy - 1.1, 2.2, 2.2)
+        };
+        frame.rect_clipped(dot, color, 1.1, area);
+    }
+}
+
+fn push_control(links: &mut Vec<(Rect, String)>, rect: Rect, url: String) {
+    links.insert(0, (rect, url));
+}
+
+/// 绘制当前悬停或弹出菜单关联表格的边缘 `+` 插入线、行列菜单胶囊及左上角表菜单按钮。
+pub(super) fn draw_table_controls(
+    app: &mut App,
+    frame: &mut Frame<'_>,
     area: Rect,
     mouse: (f32, f32),
-    links: &mut Vec<(Rect, String)>,
 ) {
-    use plinth_preview::markdown::Align;
-    // 工具栏高 26、内边距 3、按钮字号 12（逻辑像素，经验值）。
-    let (h, pad, size) = (26.0, 3.0, 12.0);
-    let tools = table_tools();
-    let widths: Vec<f32> = tools
-        .iter()
-        .map(|(_, label)| {
-            if label.is_empty() {
-                h - pad * 2.0
-            } else {
-                frame.measure(plinth_render::FontKind::Ui, size, label) + 16.0
+    let p = &app.palette;
+    if let Some(sel) = app.active_table_selection()
+        && let Some(hit) = app
+            .hits
+            .markdown_tables
+            .iter()
+            .find(|t| t.block == sel.block)
+            .cloned()
+    {
+        let xs = col_boundaries(&hit);
+        let ys = row_boundaries(&hit);
+        let rows = sel.rows();
+        let cols = sel.cols();
+        if let (Some(&x0), Some(&x1), Some(&y0), Some(&y1)) = (
+            xs.get(*cols.start()),
+            xs.get(*cols.end() + 1),
+            ys.get(*rows.start()),
+            ys.get(*rows.end() + 1),
+        ) {
+            let hl = Rect::new(x0, y0, x1 - x0, y1 - y0).intersect(hit.visible);
+            if hl.w > 0.0 && hl.h > 0.0 {
+                frame.rect_clipped(hl, p.accent.alpha(0.14), 3.0, area);
+                frame.stroke(
+                    &rounded_outline(hl.x, hl.y, hl.w, hl.h, 3.0),
+                    1.5,
+                    p.accent.alpha(0.8),
+                    area,
+                );
             }
-        })
-        .collect();
-    // 对齐与插入之间、插入与删除之间、删除整张表之前各绘制一条竖线分隔。
-    let gaps = [3, 5, 7];
-    let w = widths.iter().sum::<f32>() + pad * 2.0 + gaps.len() as f32 * 9.0;
-    let y = (table.y - h - 6.0).max(area.y + 2.0);
-    let bar = Rect::new(table.x, y, w, h);
-    frame.shadow(bar, 6.0, 8.0, 2.0, p.shadow, None);
-    frame.rect_clipped(bar, p.popup_bg, 6.0, area);
-    let mut x = bar.x + pad;
-    for (i, ((op, label), bw)) in tools.iter().zip(&widths).enumerate() {
-        if gaps.contains(&i) {
-            let line = Rect::new(x + 4.0, y + 7.0, 1.0, h - 14.0);
-            frame.rect_clipped(line, p.border, 0.0, area);
-            x += 9.0;
         }
-        let button = Rect::new(x, y + pad, *bw, h - pad * 2.0);
-        let on = match *op {
-            "left" => align == Align::Left,
-            "center" => align == Align::Center,
-            "right" => align == Align::Right,
-            _ => false,
-        };
-        if on {
-            frame.rect_clipped(button, p.accent.alpha(0.18), 4.0, area);
-        } else if button.contains(mouse.0, mouse.1) {
-            frame.rect_clipped(button, p.text.alpha(0.08), 4.0, area);
-        }
-        let color = if on { p.accent } else { p.text_muted };
-        if label.is_empty() {
-            // 对齐图标：四条长短交错的横线，按对齐方式靠左、居中或靠右排列。
-            let (cx, cy) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-            for (k, len) in [12.0, 8.0, 12.0, 8.0].into_iter().enumerate() {
-                let lx = match *op {
-                    "left" => cx - 6.0,
-                    "center" => cx - len / 2.0,
-                    _ => cx + 6.0 - len,
-                };
-                let ly = cy - 5.5 + k as f32 * 3.5;
-                frame.rect_clipped(Rect::new(lx, ly, len, 1.5), color, 0.0, area);
-            }
+    }
+    let active_menu = app.overlays.context_menu.as_ref().and_then(|menu| {
+        if let MenuTarget::TableHandle { block, kind, .. } = &menu.target {
+            Some((*block, *kind))
         } else {
-            let baseline = button.y + button.h / 2.0 + size * 0.35;
-            frame.text(
-                plinth_render::FontKind::Ui,
-                size,
-                x + 8.0,
-                baseline,
-                label,
-                color,
+            None
+        }
+    });
+    let hover = app.preview.markdown.table_hover;
+    let active_block = active_menu.map(|(b, _)| b).or_else(|| {
+        hover.map(|h| match h {
+            TableHover::InsertCol { block, .. }
+            | TableHover::InsertRow { block, .. }
+            | TableHover::ColHandle { block, .. }
+            | TableHover::RowHandle { block, .. }
+            | TableHover::TableCorner { block, .. } => block,
+        })
+    });
+    let Some(block_idx) = active_block else {
+        return;
+    };
+    let Some(hit) = app
+        .hits
+        .markdown_tables
+        .iter()
+        .find(|t| t.block == block_idx)
+        .cloned()
+    else {
+        return;
+    };
+
+    let xs = col_boundaries(&hit);
+    let ys = row_boundaries(&hit);
+
+    if let Some((_, kind)) = active_menu {
+        let highlight = match kind {
+            TableMenuKind::Column { col, .. } => {
+                xs.get(col).zip(xs.get(col + 1)).map(|(&x0, &x1)| {
+                    Rect::new(x0, hit.rect.y, x1 - x0, hit.rect.h).intersect(hit.visible)
+                })
+            }
+            TableMenuKind::Row { row, .. } => ys
+                .get(row)
+                .zip(ys.get(row + 1))
+                .map(|(&y0, &y1)| Rect::new(hit.visible.x, y0, hit.visible.w, y1 - y0)),
+            TableMenuKind::Table => Some(hit.visible),
+        };
+        if let Some(hl) = highlight.filter(|r| r.w > 0.0 && r.h > 0.0) {
+            frame.rect_clipped(hl, p.accent.alpha(0.08), 3.0, area);
+            frame.stroke(
+                &rounded_outline(hl.x, hl.y, hl.w, hl.h, 3.0),
+                1.0,
+                p.accent.alpha(0.7),
                 area,
             );
         }
-        // 再次点击已选中的对齐方式时取消对齐，使对齐按钮可以切换开关。
-        let op = if on { "none" } else { op };
-        links.push((button, format!("{TABLE}{op}")));
-        x += bw;
+    }
+
+    let corner = corner_button_rect(&hit, area);
+    let corner_hot = matches!(
+        hover,
+        Some(TableHover::TableCorner {
+            over_button: true,
+            ..
+        })
+    ) || matches!(active_menu, Some((_, TableMenuKind::Table)));
+    let corner_bg = if corner_hot {
+        p.hover
+    } else {
+        p.group_bg.alpha(0.85)
+    };
+    frame.rect_clipped(corner, corner_bg, 4.0, area);
+    draw_dots(
+        frame,
+        corner,
+        if corner_hot { p.text } else { p.text_muted },
+        true,
+        area,
+    );
+    push_control(
+        &mut app.hits.markdown_links,
+        corner,
+        format!("{TABLE}menu-table:{block_idx}"),
+    );
+
+    if let Some((_, TableMenuKind::Column { col, .. })) = active_menu
+        && let (Some(&x0), Some(&x1)) = (xs.get(col), xs.get(col + 1))
+    {
+        let pill = col_pill_rect((x0 + x1) / 2.0, hit.rect.y, area);
+        frame.rect_clipped(pill, p.accent, pill.h / 2.0, area);
+        draw_dots(frame, pill, p.text_on_accent, false, area);
+        push_control(
+            &mut app.hits.markdown_links,
+            pill,
+            format!("{TABLE}menu-col:{block_idx}:{col}"),
+        );
+        return;
+    }
+
+    if let Some((_, TableMenuKind::Row { row, .. })) = active_menu
+        && let (Some(&y0), Some(&y1)) = (ys.get(row), ys.get(row + 1))
+    {
+        let pill = row_pill_rect(hit.visible.x, (y0 + y1) / 2.0, area);
+        frame.rect_clipped(pill, p.accent, pill.w / 2.0, area);
+        draw_dots(frame, pill, p.text_on_accent, true, area);
+        push_control(
+            &mut app.hits.markdown_links,
+            pill,
+            format!("{TABLE}menu-row:{block_idx}:{row}"),
+        );
+        return;
+    }
+
+    match hover {
+        Some(TableHover::InsertCol { at, .. }) => {
+            if let Some(&bx) = xs.get(at) {
+                let line_rect = Rect::new(
+                    (bx - 1.0).clamp(hit.visible.x, hit.visible.right()),
+                    hit.visible.y,
+                    2.0,
+                    hit.visible.h,
+                );
+                frame.rect_clipped(line_rect, p.accent, 0.0, area);
+                let plus = col_plus_rect(bx, hit.rect.y, area);
+                draw_plus_button(frame, p, plus, area);
+                draw_tooltip(
+                    frame,
+                    p,
+                    bx,
+                    plus.y,
+                    t!("preview-table-insert-column"),
+                    area,
+                );
+                push_control(
+                    &mut app.hits.markdown_links,
+                    plus,
+                    format!("{TABLE}insert-col:{block_idx}:{at}"),
+                );
+            }
+        }
+        Some(TableHover::InsertRow { at, .. }) => {
+            if let Some(&by) = ys.get(at) {
+                let line_rect = Rect::new(
+                    hit.visible.x,
+                    (by - 1.0).clamp(hit.visible.y, hit.visible.bottom()),
+                    hit.visible.w,
+                    2.0,
+                );
+                frame.rect_clipped(line_rect, p.accent, 0.0, area);
+                let plus = row_plus_rect(hit.visible.x, by, area);
+                draw_plus_button(frame, p, plus, area);
+                draw_tooltip(
+                    frame,
+                    p,
+                    plus.x + plus.w / 2.0,
+                    plus.y,
+                    t!("preview-table-insert-row"),
+                    area,
+                );
+                push_control(
+                    &mut app.hits.markdown_links,
+                    plus,
+                    format!("{TABLE}insert-row:{block_idx}:{at}"),
+                );
+            }
+        }
+        Some(TableHover::ColHandle { col, .. }) => {
+            if let (Some(&x0), Some(&x1)) = (xs.get(col), xs.get(col + 1)) {
+                let pill = col_pill_rect((x0 + x1) / 2.0, hit.rect.y, area);
+                let hot = pill.contains(mouse.0, mouse.1);
+                frame.rect_clipped(
+                    pill,
+                    if hot { p.accent } else { p.group_bg },
+                    pill.h / 2.0,
+                    area,
+                );
+                frame.stroke(
+                    &rounded_outline(pill.x, pill.y, pill.w, pill.h, pill.h / 2.0),
+                    1.0,
+                    if hot { p.accent } else { p.border },
+                    area,
+                );
+                draw_dots(
+                    frame,
+                    pill,
+                    if hot { p.text_on_accent } else { p.text_muted },
+                    false,
+                    area,
+                );
+                push_control(
+                    &mut app.hits.markdown_links,
+                    pill,
+                    format!("{TABLE}menu-col:{block_idx}:{col}"),
+                );
+            }
+        }
+        Some(TableHover::RowHandle { row, .. }) => {
+            if let (Some(&y0), Some(&y1)) = (ys.get(row), ys.get(row + 1)) {
+                let pill = row_pill_rect(hit.visible.x, (y0 + y1) / 2.0, area);
+                let hot = pill.contains(mouse.0, mouse.1);
+                frame.rect_clipped(
+                    pill,
+                    if hot { p.accent } else { p.group_bg },
+                    pill.w / 2.0,
+                    area,
+                );
+                frame.stroke(
+                    &rounded_outline(pill.x, pill.y, pill.w, pill.h, pill.w / 2.0),
+                    1.0,
+                    if hot { p.accent } else { p.border },
+                    area,
+                );
+                draw_dots(
+                    frame,
+                    pill,
+                    if hot { p.text_on_accent } else { p.text_muted },
+                    true,
+                    area,
+                );
+                push_control(
+                    &mut app.hits.markdown_links,
+                    pill,
+                    format!("{TABLE}menu-row:{block_idx}:{row}"),
+                );
+            }
+        }
+        Some(TableHover::TableCorner { .. }) | None => {}
     }
 }

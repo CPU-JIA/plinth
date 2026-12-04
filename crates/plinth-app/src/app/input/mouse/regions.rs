@@ -49,6 +49,7 @@ impl App {
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
+            Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
                 self.settings.selected = setting;
                 if editing == Some(setting) {
@@ -73,6 +74,14 @@ impl App {
             Some(SettingsPart::Theme(choice)) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.set_theme_choice(choice);
+            }
+            Some(SettingsPart::ThemeSlot(dark)) => {
+                self.settings.selected = crate::layout::Setting::Theme;
+                self.set_theme_gallery_slot(dark);
+            }
+            Some(SettingsPart::ThemeCard(index)) => {
+                self.settings.selected = crate::layout::Setting::Theme;
+                self.select_theme_card(index);
             }
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;

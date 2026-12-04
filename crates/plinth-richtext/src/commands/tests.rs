@@ -9,6 +9,28 @@ fn apply_plan(text: &str, plan: &EditPlan) -> String {
 }
 
 #[test]
+fn table_navigation_uses_local_rope_rows_and_preserves_crlf() {
+    let text = format!(
+        "前置段落\r\n\r\n| a | b |\r\n| --- | --- |\r\n{}n | 中\r\n",
+        "| x | y |\r\n".repeat(2_000)
+    );
+    let rope = Rope::from_str(&text);
+    let parsed = markdown::parse(&text);
+    let caret = text.rfind('中').unwrap();
+    let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
+    let leaf = bridge.leaf_at(caret).unwrap();
+    let next = plan_table_step(&rope, &leaf, caret, TableStep::Next).unwrap();
+    let (transaction, _) = next.into_transaction(
+        &rope,
+        Selection::point(rope.byte_to_char(caret)),
+        LineEnding::CrLf,
+    );
+    let change = &transaction.unwrap().changes[0];
+    assert_eq!(rope.char_to_byte(change.start), caret + '中'.len_utf8());
+    assert_eq!(change.inserted, "\r\n|  |  |");
+}
+
+#[test]
 fn inline_format_toggles_bold_and_respects_code_blocks() {
     let text = "hello world\n\n```rust\nlet x = 1;\n```\n";
     let rope = Rope::from_str(text);
@@ -149,6 +171,32 @@ fn writing_commands_and_fenced_exit_produce_atomic_plans() {
     let added = plan_table_tool(&table_rope, &leaf, 2, "row").expect("应能向表格下方插入一行");
     let updated = apply_plan(md, &added);
     assert_eq!(updated.lines().count(), 4);
+
+    let inserted = plan_table_op(&table_rope, 0..md.len(), 0, 1, "insert-col:2")
+        .expect("应支持按边界坐标插入列");
+    assert_eq!(
+        apply_plan(md, &inserted),
+        "| A | B |  |\n| --- | --- |---|\n| 1 | 2 |  |\n"
+    );
+
+    let default_table = plan_writing(
+        &Rope::from_str(""),
+        Selection::point(0),
+        WritingCommand::Table,
+        false,
+    )
+    .expect("应生成默认 3x3 表格");
+    assert_eq!(
+        apply_plan("", &default_table),
+        "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"
+    );
+
+    let cleared = plan_clear_cells(&table_rope, 0..md.len(), 0..=1, 1..=1)
+        .expect("应清空指定列的选中单元格并保留表格结构");
+    assert_eq!(
+        apply_plan(md, &cleared),
+        "| A |  |\n| --- | --- |\n| 1 |  |\n"
+    );
 }
 
 #[test]

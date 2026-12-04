@@ -332,11 +332,6 @@ pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
     (button.x, button.bottom() + MENU_GAP + MENU_TOP_PADDING)
 }
 
-/// 返回外观页浅色/深色主题菜单的菜单项（当前仅提供官方默认主题）。
-pub fn theme_default_menu() -> Vec<MenuEntry> {
-    vec![MenuEntry::Item(MenuCommand::ThemeDefault, true)]
-}
-
 /// 返回外观页「正文字体」菜单的菜单项：第一项为「自动（跟随主题）」，其后为本地已安装的字族。
 pub fn body_font_menu() -> Vec<MenuEntry> {
     let mut menu = vec![MenuEntry::Item(MenuCommand::BodyFontDefault, true)];

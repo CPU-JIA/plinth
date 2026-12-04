@@ -107,7 +107,7 @@ fn blank_app(dark: bool) -> App {
         Bench::from_env(),
         Config::default(),
     );
-    app.palette = palette;
+    app.select_theme(dark);
     // The inherited snapshots still cover the underlying Plinth tools. New notebook tests opt into Minc's chrome.
     app.panels.sidebar.legacy_chrome = true;
 
@@ -267,6 +267,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
+        SettingsPart::Result(setting) => {
+            let row = layout.row(setting).unwrap().row;
+            Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
+        }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             if layout.page == SettingsPage::Agent && !layout.searching {
                 app.agent_layout(layout.body)
@@ -304,6 +308,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 .unwrap();
             crate::layout::theme_segment(control, i)
         }
+        SettingsPart::ThemeSlot(dark) => layout.theme_gallery.slot_tabs.unwrap()[usize::from(dark)],
+        SettingsPart::ThemeCard(index) => layout.theme_gallery.cards[index],
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,

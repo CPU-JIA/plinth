@@ -45,6 +45,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let window = app.layout.window;
+
     for l in 0..popup.levels.len() {
         let (w, content) = measure(app, frame, &popup.levels[l].rows, row_base);
         let w = if l == 0 && workspace {
@@ -199,7 +200,7 @@ fn draw_level(
     workspace: bool,
     app_icon: Option<&plinth_preview::image::Pixels>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let card = level.rect;
     let clip = card.inset(0.0, POPUP_PAD);
     let icons = icon_column(&level.rows);

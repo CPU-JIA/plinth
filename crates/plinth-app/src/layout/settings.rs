@@ -1,5 +1,8 @@
 //! 设置卡片的几何：分类、各项设置的行和控件、快捷键一页。
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use super::*;
 
 use plinth_i18n::t;
@@ -8,6 +11,7 @@ mod about;
 pub(crate) mod agent;
 mod controls;
 mod keys;
+pub(crate) mod themes;
 
 pub use about::*;
 pub use controls::*;
@@ -16,19 +20,17 @@ pub use keys::*;
 /// 设置的一个分类，对应左侧分类栏中的一项和右侧的一页。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsPage {
-    /// 外观：主题、正文字体与代码字体、字号和排版。
     #[default]
+    General,
     Appearance,
-    /// 编辑器：编辑区字体和字号、Tab 宽度、保存与滚动相关的选项。
     Editor,
+    Workspace,
     /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
     Agent,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
     Terminal,
     /// 快捷键：只列出键位，不含设置项，整页由 [`KeysLayout`] 单独布局。
     Keys,
-    /// 关于：版本和应用内更新。
-    About,
 }
 
 /// 各可选模块是否开启：决定分类栏列出哪些页。
@@ -40,13 +42,14 @@ pub struct Modules {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 6] = [
+    pub const ALL: [SettingsPage; 7] = [
+        SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
-        SettingsPage::Terminal,
+        SettingsPage::Workspace,
         SettingsPage::Keys,
+        SettingsPage::Terminal,
         SettingsPage::Agent,
-        SettingsPage::About,
     ];
 
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；模块关闭时不列出它的那一页。
@@ -66,14 +69,56 @@ impl SettingsPage {
             SettingsPage::Agent => t!("settings-page-agent"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Keys => t!("settings-page-keys"),
-            SettingsPage::About => t!("settings-page-about"),
+            SettingsPage::General => t!("settings-page-general"),
+            SettingsPage::Workspace => t!("settings-page-workspace"),
         }
     }
 
     /// 返回这一页的各组设置项，组内的项从上到下排列。
     pub fn sections(self, custom_font_size: bool) -> Vec<Section> {
-        let plain = |items: Vec<Setting>| Section { title: None, items };
+        self.sections_for_platform(custom_font_size, cfg!(target_os = "macos"))
+    }
+
+    fn sections_for_platform(self, custom_font_size: bool, macos: bool) -> Vec<Section> {
+        let group = |title, items| Section {
+            title: Some(title),
+            items,
+        };
         match self {
+            SettingsPage::General => {
+                let mut system = vec![Setting::Language, Setting::RestoreWindow];
+                if macos {
+                    system.push(Setting::DefaultMarkdownApp);
+                }
+                vec![
+                    group(t!("settings-section-system"), system),
+                    group(
+                        t!("settings-section-modules"),
+                        vec![Setting::TerminalModule, Setting::ExperimentalAgent],
+                    ),
+                    group(
+                        t!("settings-section-updates-network"),
+                        vec![
+                            Setting::CheckUpdates,
+                            Setting::Updates,
+                            Setting::SystemProxy,
+                            Setting::RemoteImages,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-diagnostics"),
+                        vec![
+                            Setting::Version,
+                            Setting::ReleaseNotes,
+                            Setting::PerformanceHud,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-resources"),
+                        vec![Setting::Website, Setting::Repository, Setting::License],
+                    ),
+                ]
+            }
             SettingsPage::Appearance => {
                 let mut fonts = vec![
                     Setting::BodyFont,
@@ -86,7 +131,13 @@ impl SettingsPage {
                 vec![
                     Section {
                         title: Some(t!("settings-section-theme")),
-                        items: vec![Setting::Theme, Setting::LightTheme, Setting::DarkTheme],
+                        items: vec![
+                            Setting::Theme,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            Setting::InstallTheme,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            Setting::ThemesDirectory,
+                        ],
                     },
                     Section {
                         title: Some(t!("settings-section-fonts")),
@@ -96,50 +147,74 @@ impl SettingsPage {
                         title: Some(t!("settings-section-typography")),
                         items: vec![
                             Setting::LineHeight,
+                            Setting::LetterSpacing,
                             Setting::ContentWidth,
                             Setting::ParagraphSpacing,
                         ],
                     },
+                    group(
+                        t!("settings-section-interface"),
+                        vec![Setting::UiZoom, Setting::StatusBar],
+                    ),
                 ]
             }
             SettingsPage::Editor => vec![
-                plain(vec![
-                    Setting::EditorFont,
-                    Setting::EditorSize,
-                    Setting::TabWidth,
-                ]),
-                plain(vec![
-                    Setting::LineNumbers,
-                    Setting::WordWrap,
-                    Setting::WholeLines,
-                    Setting::Minimap,
-                    Setting::StickyScroll,
-                    Setting::RenderWhitespace,
-                ]),
-                plain({
-                    let mut files = vec![
+                group(
+                    t!("settings-section-markdown-writing"),
+                    vec![
+                        Setting::SelectionToolbar,
+                        Setting::MarkdownShortcuts,
+                        Setting::MarkdownLineNumbers,
+                        Setting::MarkdownFocus,
+                        Setting::MarkdownTypewriter,
+                    ],
+                ),
+                group(
+                    t!("settings-section-source"),
+                    vec![
+                        Setting::EditorFont,
+                        Setting::EditorSize,
+                        Setting::TabWidth,
+                        Setting::LineNumbers,
+                        Setting::WordWrap,
+                        Setting::WholeLines,
+                        Setting::StickyScroll,
+                        Setting::Minimap,
+                        Setting::RenderWhitespace,
+                    ],
+                ),
+                group(t!("settings-section-diff"), vec![Setting::DiffInline]),
+            ],
+            SettingsPage::Workspace => vec![
+                group(
+                    t!("settings-section-save-restore"),
+                    vec![
                         Setting::AutoSave,
                         Setting::HotExit,
                         Setting::ConfirmClose,
                         Setting::RestoreFolder,
+                    ],
+                ),
+                group(
+                    t!("settings-section-folders-tabs"),
+                    vec![
+                        Setting::OpenFolder,
                         Setting::DropFolder,
                         Setting::PreviewOnClick,
-                    ];
-                    if cfg!(target_os = "macos") {
-                        files.push(Setting::DefaultMarkdownApp);
-                    }
-                    files
-                }),
-                plain(vec![
-                    Setting::Outline,
-                    Setting::CompactFolders,
-                    Setting::DiffInline,
-                    Setting::PerformanceHud,
-                ]),
-                Section {
-                    title: Some(t!("settings-section-experimental")),
-                    items: vec![Setting::ExperimentalAgent],
-                },
+                    ],
+                ),
+                group(
+                    t!("settings-section-tree-outline"),
+                    vec![Setting::CompactFolders, Setting::Outline],
+                ),
+                group(
+                    t!("settings-section-attachments"),
+                    vec![Setting::ImageFolder, Setting::ImageName],
+                ),
+                group(
+                    t!("settings-section-workspace-config"),
+                    vec![Setting::WorkspaceConfig],
+                ),
             ],
             SettingsPage::Agent => vec![
                 Section {
@@ -164,43 +239,33 @@ impl SettingsPage {
                 },
             ],
             SettingsPage::Terminal => {
-                let mut behavior =
-                    vec![Setting::TerminalCopyOnSelect, Setting::TerminalConfirmClose];
-                // 其他平台的 Alt 一律视为 Meta，不列出该项。
-                if cfg!(target_os = "macos") {
+                let mut behavior = vec![Setting::TerminalApplicationPriority];
+                if macos {
                     behavior.push(Setting::TerminalOptionAsMeta);
                 }
+                behavior.extend([Setting::TerminalCopyOnSelect, Setting::TerminalConfirmClose]);
                 vec![
-                    plain(vec![
-                        Setting::TerminalShell,
-                        Setting::TerminalPrompt,
-                        Setting::TerminalShellIntegration,
-                        Setting::TerminalApplicationPriority,
-                    ]),
-                    plain(vec![
-                        Setting::TerminalPosition,
-                        Setting::TerminalTabPosition,
-                        Setting::TerminalFont,
-                        Setting::TerminalSize,
-                    ]),
-                    plain(behavior),
+                    group(
+                        t!("settings-section-terminal-shell"),
+                        vec![
+                            Setting::TerminalShell,
+                            Setting::TerminalPrompt,
+                            Setting::TerminalShellIntegration,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-terminal-layout"),
+                        vec![
+                            Setting::TerminalPosition,
+                            Setting::TerminalTabPosition,
+                            Setting::TerminalFont,
+                            Setting::TerminalSize,
+                        ],
+                    ),
+                    group(t!("settings-section-terminal-input"), behavior),
                 ]
             }
             SettingsPage::Keys => Vec::new(),
-            SettingsPage::About => vec![
-                plain(vec![Setting::Version]),
-                plain(vec![
-                    Setting::Updates,
-                    Setting::CheckUpdates,
-                    Setting::SystemProxy,
-                ]),
-                plain(vec![
-                    Setting::ReleaseNotes,
-                    Setting::Website,
-                    Setting::Repository,
-                    Setting::License,
-                ]),
-            ],
         }
     }
 
@@ -213,8 +278,39 @@ impl SettingsPage {
     }
 }
 
+pub(crate) fn language_label(choice: plinth_i18n::LocaleChoice) -> &'static str {
+    use plinth_i18n::{Locale, LocaleChoice};
+    match choice {
+        LocaleChoice::Auto => t!("settings-language-auto"),
+        LocaleChoice::Fixed(Locale::ZhCn) => "简体中文",
+        LocaleChoice::Fixed(Locale::EnUs) => "English",
+    }
+}
+
+pub(crate) const OPEN_FOLDER_OPTIONS: [Option<bool>; 3] = [None, Some(false), Some(true)];
+
+pub(crate) fn open_folder_label(choice: Option<bool>) -> &'static str {
+    match choice {
+        None => t!("settings-open-folder-ask"),
+        Some(false) => t!("settings-open-folder-current"),
+        Some(true) => t!("settings-open-folder-new"),
+    }
+}
+
 /// 外观页「行高」的可选预设值（倍数）。
 pub const LINE_HEIGHT_OPTIONS: [f32; 6] = [1.4, 1.5, 1.6, 1.7, 1.8, 2.0];
+/// Markdown 正文的附加字间距（em）。
+pub const LETTER_SPACING_OPTIONS: [f32; 7] = [-0.05, -0.02, 0.02, 0.04, 0.08, 0.12, 0.2];
+
+pub fn letter_spacing_label(value: Option<f32>) -> String {
+    match value.filter(|&value| value != 0.0) {
+        None => t!("settings-letter-spacing-default").to_owned(),
+        Some(value) => {
+            let sign = if value > 0.0 { "+" } else { "" };
+            format!("{sign}{} em", format_number(value))
+        }
+    }
+}
 /// 外观页「内容宽度」的可选预设值（逻辑像素）。
 pub const CONTENT_WIDTH_OPTIONS: [u16; 6] = [640, 720, 800, 900, 1000, 1200];
 /// 外观页「段落间距」的可选预设值（em）。
@@ -260,15 +356,28 @@ pub struct Section {
 }
 
 /// 一个设置项。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Setting {
-    /// 外观（自动、浅色、深色）。
     #[default]
+    Language,
+    RestoreWindow,
+    RemoteImages,
+    UiZoom,
+    StatusBar,
+    SelectionToolbar,
+    MarkdownShortcuts,
+    OpenFolder,
+    ImageFolder,
+    ImageName,
+    WorkspaceConfig,
+    /// 外观（自动、浅色、深色）。
     Theme,
-    /// 浅色外观时用的主题。
-    LightTheme,
-    /// 深色外观时用的主题。
-    DarkTheme,
+    /// 打开用户主题目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    ThemesDirectory,
+    /// 从本机安装主题包。
+    #[cfg(not(target_arch = "wasm32"))]
+    InstallTheme,
     /// 正文字体（Markdown 正文）。
     BodyFont,
     /// 代码字体（Markdown 代码块、行内代码与源码）。
@@ -279,6 +388,8 @@ pub enum Setting {
     MarkdownFontSize,
     /// 正文行高。
     LineHeight,
+    /// Markdown 正文的附加字间距。
+    LetterSpacing,
     /// 编辑窗口内容宽度。
     ContentWidth,
     /// 段落间距。
@@ -331,17 +442,17 @@ pub enum Setting {
     CheckUpdates,
     /// 联网的命令跟随系统的代理设置（`network.systemProxy`）。
     SystemProxy,
-    /// 「关于」页的版本号，只读。
+    /// 「通用」页的版本号，只读。
     Version,
-    /// 「关于」页的更新状态和「检查更新」按钮。
+    /// 「通用」页的更新状态和「检查更新」按钮。
     Updates,
-    /// 「关于」页的「更新日志」：在阅读标签中打开，列出各版的更改。
+    /// 「通用」页的「更新日志」：在阅读标签中打开，列出各版的更改。
     ReleaseNotes,
-    /// 「关于」页的官网链接。
+    /// 「通用」页的官网链接。
     Website,
-    /// 「关于」页的源代码仓库（GitHub）链接。
+    /// 「通用」页的源代码仓库（GitHub）链接。
     Repository,
-    /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
+    /// 「通用」页的开源许可：许可证名称，链接到许可证全文。
     License,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,
@@ -404,7 +515,7 @@ impl Setting {
     /// [`search_sections`]）；键盘上下移动按此顺序进行。
     pub fn found(query: &str, custom_font_size: bool, modules: Modules) -> Vec<Setting> {
         (search_sections(query, custom_font_size, modules).into_iter())
-            .flat_map(|section| section.items)
+            .flat_map(|(_, section)| section.items)
             .collect()
     }
 
@@ -426,86 +537,49 @@ impl Setting {
             .collect()
     }
 
-    /// 返回设置项所在的页。仅通过编辑命令或模块配置使用的开关没有设置页。
+    /// 返回设置项所在的页。
     pub fn page(self) -> Option<SettingsPage> {
-        Some(match self {
-            Setting::Theme
-            | Setting::LightTheme
-            | Setting::DarkTheme
-            | Setting::BodyFont
-            | Setting::CodeFont
-            | Setting::CustomFontSize
-            | Setting::MarkdownFontSize
-            | Setting::LineHeight
-            | Setting::ContentWidth
-            | Setting::ParagraphSpacing => SettingsPage::Appearance,
-            Setting::EditorFont
-            | Setting::EditorSize
-            | Setting::TabWidth
-            | Setting::AutoSave
-            | Setting::HotExit
-            | Setting::ConfirmClose
-            | Setting::RestoreFolder
-            | Setting::DropFolder
-            | Setting::CompactFolders
-            | Setting::PreviewOnClick
-            | Setting::StickyScroll
-            | Setting::WordWrap
-            | Setting::WholeLines
-            | Setting::Minimap
-            | Setting::Outline
-            | Setting::LineNumbers
-            | Setting::DiffInline
-            | Setting::PerformanceHud
-            | Setting::DefaultMarkdownApp
-            | Setting::RenderWhitespace
-            | Setting::ExperimentalAgent => SettingsPage::Editor,
-            Setting::AgentInstallSkill
-            | Setting::AgentSetupPrompt
-            | Setting::AgentInstallGuide
-            | Setting::AgentInstallCli
-            | Setting::AgentCliExamples
-            | Setting::AttributionEnabled
-            | Setting::AttributionShowHighlights
-            | Setting::AgentHookCommand => SettingsPage::Agent,
-            Setting::Version
-            | Setting::Updates
-            | Setting::CheckUpdates
-            | Setting::SystemProxy
-            | Setting::ReleaseNotes
-            | Setting::Website
-            | Setting::Repository
-            | Setting::License => SettingsPage::About,
-            Setting::TerminalShell
-            | Setting::TerminalPosition
-            | Setting::TerminalTabPosition
-            | Setting::TerminalFont
-            | Setting::TerminalSize
-            | Setting::TerminalCopyOnSelect
-            | Setting::TerminalConfirmClose
-            | Setting::TerminalPrompt
-            | Setting::TerminalShellIntegration
-            | Setting::TerminalApplicationPriority
-            | Setting::TerminalOptionAsMeta => SettingsPage::Terminal,
-            Setting::KeySearch => SettingsPage::Keys,
-            Setting::MarkdownFocus
-            | Setting::MarkdownTypewriter
-            | Setting::MarkdownLineNumbers
-            | Setting::TerminalModule => return None,
-        })
+        static PAGES: LazyLock<HashMap<Setting, SettingsPage>> = LazyLock::new(|| {
+            let mut pages = HashMap::from([(Setting::KeySearch, SettingsPage::Keys)]);
+            for page in SettingsPage::ALL {
+                // 收录平台专属项和条件项的固定归属，显示时再按当前配置过滤。
+                for section in page.sections_for_platform(true, true) {
+                    for setting in section.items {
+                        let previous = pages.insert(setting, page);
+                        debug_assert!(previous.is_none(), "设置项被重复分组：{setting:?}");
+                    }
+                }
+            }
+            pages
+        });
+        PAGES.get(&self).copied()
     }
 
     /// 返回设置项左侧显示的名称。
     pub fn label(self) -> &'static str {
         match self {
+            Setting::Language => t!("settings-language"),
+            Setting::RestoreWindow => t!("settings-restore-window"),
+            Setting::RemoteImages => t!("settings-remote-images"),
+            Setting::UiZoom => t!("settings-ui-zoom"),
+            Setting::StatusBar => t!("settings-status-bar"),
+            Setting::SelectionToolbar => t!("settings-selection-toolbar"),
+            Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
+            Setting::OpenFolder => t!("settings-open-folder"),
+            Setting::ImageFolder => t!("settings-image-folder"),
+            Setting::ImageName => t!("settings-image-name"),
+            Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::Theme => t!("settings-theme"),
-            Setting::LightTheme => t!("settings-light-theme"),
-            Setting::DarkTheme => t!("settings-dark-theme"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ThemesDirectory => t!("settings-themes-directory"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::InstallTheme => t!("settings-install-theme"),
             Setting::BodyFont => t!("settings-body-font"),
             Setting::CodeFont => t!("settings-code-font"),
             Setting::CustomFontSize => t!("settings-custom-font-size"),
             Setting::MarkdownFontSize => t!("settings-markdown-font-size"),
             Setting::LineHeight => t!("settings-line-height"),
+            Setting::LetterSpacing => t!("settings-letter-spacing"),
             Setting::ContentWidth => t!("settings-content-width"),
             Setting::ParagraphSpacing => t!("settings-paragraph-spacing"),
             Setting::EditorFont => t!("settings-editor-font"),
@@ -559,7 +633,7 @@ impl Setting {
             Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
             Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
             Setting::SystemProxy => t!("settings-system-proxy"),
-            Setting::TerminalModule => t!("settings-terminal-module"),
+            Setting::TerminalModule => t!("settings-enable-terminal-module"),
             Setting::KeySearch => t!("settings-key-search"),
         }
     }
@@ -567,7 +641,20 @@ impl Setting {
     /// 返回名称下方的说明文字；没有说明时返回 `None`。
     pub fn description(self) -> Option<&'static str> {
         match self {
+            Setting::Language if cfg!(target_os = "macos") => {
+                Some(t!("settings-language-menu-desc"))
+            }
+            Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
+            Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
+            Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
+            Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
+            Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
+            Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
+            Setting::ImageName => Some(t!("settings-image-name-desc")),
+            Setting::WorkspaceConfig => Some(t!("settings-workspace-config-path")),
+            Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
+            Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
@@ -612,16 +699,30 @@ impl Setting {
         }
     }
 
+    /// 是否属于主题管理操作条。
+    pub(crate) fn is_theme_action(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return matches!(self, Setting::InstallTheme | Setting::ThemesDirectory);
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
             Setting::EditorFont | Setting::TerminalFont => SettingControl::Font,
-            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth => {
+            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
                 SettingControl::Stepper
             }
             Setting::MarkdownFontSize => SettingControl::Number,
+            Setting::ImageFolder | Setting::ImageName => SettingControl::Text,
             Setting::Theme => SettingControl::Themes,
             Setting::CustomFontSize
+            | Setting::RestoreWindow
+            | Setting::RemoteImages
+            | Setting::StatusBar
+            | Setting::SelectionToolbar
+            | Setting::MarkdownShortcuts
             | Setting::HotExit
             | Setting::ConfirmClose
             | Setting::RestoreFolder
@@ -650,11 +751,10 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority => SettingControl::Switch,
             Setting::TerminalShell => SettingControl::Command,
-            Setting::LightTheme
-            | Setting::DarkTheme
-            | Setting::BodyFont
+            Setting::BodyFont
             | Setting::CodeFont
             | Setting::LineHeight
+            | Setting::LetterSpacing
             | Setting::ContentWidth
             | Setting::ParagraphSpacing
             | Setting::RenderWhitespace
@@ -662,16 +762,21 @@ impl Setting {
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
             | Setting::DropFolder
+            | Setting::Language
+            | Setting::OpenFolder
             | Setting::AutoSave => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version => SettingControl::Product,
+            Setting::Version => SettingControl::CopyValue,
             Setting::ReleaseNotes
             | Setting::Website
             | Setting::Repository
             | Setting::License
             | Setting::AgentInstallGuide => SettingControl::Link,
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ThemesDirectory | Setting::InstallTheme => SettingControl::Button,
             Setting::Updates
             | Setting::DefaultMarkdownApp
+            | Setting::WorkspaceConfig
             | Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli
@@ -688,6 +793,8 @@ pub enum SettingControl {
     Font,
     /// 紧凑数字输入框（「编辑器字体大小」）。
     Number,
+    /// 普通文本输入框。
+    Text,
     /// 加减数值。
     Stepper,
     /// 外观（自动、浅色、深色）分段控件。
@@ -702,9 +809,8 @@ pub enum SettingControl {
     Choice,
     /// 「快捷键」页的搜索框；不按设置行排列，整页单独布局（[`KeysLayout`]）。
     Search,
-    /// 「关于」页顶部的产品信息：图标、名称和版本号，水平居中，没有左侧的名称；点击版本号复制
-    /// （见 [`ProductParts`]）。
-    Product,
+    /// Clicking the displayed value copies it to the clipboard.
+    CopyValue,
     /// 右侧一段链接文字，后跟外链箭头；点击后在浏览器中打开。
     Link,
     /// 右侧的按钮（「检查更新」）。
@@ -802,6 +908,8 @@ pub enum SettingsPart {
     SearchField,
     /// 分类栏中的一项。
     Page(SettingsPage),
+    /// The name on a search result opens its section.
+    Result(Setting),
     /// 字体名、格式化命令的输入框。
     Field(Setting),
     /// 字体输入框右端的下拉按钮。
@@ -838,6 +946,10 @@ pub enum SettingsPart {
     Increase(Setting),
     /// 外观分段控件中的一段（自动、浅色、深色）。
     Theme(ThemeChoice),
+    /// 「跟随系统」模式下的主题槽位切换（`false` = 浅色，`true` = 深色）。
+    ThemeSlot(bool),
+    /// 外观页主题画廊中的第 `usize` 张主题卡片。
+    ThemeCard(usize),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -855,45 +967,49 @@ pub struct SettingsView<'a> {
     /// 分类栏中「连接 Agent」一项的显示比例（0 到 1，开关实验性 Agent 模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub agent: f32,
+    pub modules: Modules,
     /// 正在输入的设置项。
     pub editing: Option<Setting>,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
     /// 卡片相对窗口中央的偏移（逻辑像素），见 [`settings_card`]。
     pub offset: (f32, f32),
+    /// 是否处于「跟随系统」模式（决定主题区是否显示浅/深槽位切换）。
+    pub theme_auto: bool,
+    /// 当前槽位主题画廊中的卡片数量。
+    pub theme_card_count: usize,
 }
 
-/// 返回搜索 `query` 时正文列出的各组：各页中名称或说明含有 `query` 的设置项
-/// （[`Setting::matches`]），按页和页内的顺序排列。
-///
-/// 有标题的组保留原标题，其余各组合并为一组，以页名为标题；「快捷键」页和
-/// 组下方的文字按钮不参与搜索。`modules` 为各模块是否开启（见 [`SettingsPage::listed`]）。
-pub fn search_sections(query: &str, custom_font_size: bool, modules: Modules) -> Vec<Section> {
-    let query = query.trim().to_lowercase();
+/// Search page names, section names, labels and descriptions in display order.
+pub fn search_sections(
+    query: &str,
+    custom_font_size: bool,
+    modules: Modules,
+) -> Vec<(SettingsPage, Section)> {
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
     let mut found = Vec::new();
-    for page in SettingsPage::listed(modules).filter(|&page| page != SettingsPage::Keys) {
-        let mut plain = Vec::new();
-        let mut titled = Vec::new();
-        for section in page.sections(custom_font_size) {
-            let items: Vec<Setting> = (section.items.into_iter())
-                .filter(|s| s.control() != SettingControl::Action && s.matches(&query))
-                .collect();
-            match section.title {
-                _ if items.is_empty() => {}
-                Some(title) => titled.push(Section {
-                    title: Some(title),
-                    items,
-                }),
-                None => plain.extend(items),
+    for page in SettingsPage::listed(modules) {
+        let page_name = page.title().to_lowercase();
+        let sections = if page == SettingsPage::Keys {
+            vec![Section {
+                title: None,
+                items: vec![Setting::KeySearch],
+            }]
+        } else {
+            page.sections(custom_font_size)
+        };
+        for mut section in sections {
+            let group_name = section.title.unwrap_or_default().to_lowercase();
+            section.items.retain(|setting| {
+                words.iter().all(|word| {
+                    page_name.contains(word) || group_name.contains(word) || setting.matches(word)
+                })
+            });
+            if !section.items.is_empty() {
+                found.push((page, section));
             }
         }
-        if !plain.is_empty() {
-            found.push(Section {
-                title: Some(page.title()),
-                items: plain,
-            });
-        }
-        found.extend(titled);
     }
     found
 }
@@ -914,6 +1030,7 @@ pub struct SettingsLayout {
     pub search: Rect,
     /// 分类栏中的每一项及其位置。
     pub pages: Vec<(SettingsPage, Rect)>,
+    pub nav_row_height: f32,
     /// 正在显示的页。
     pub page: SettingsPage,
     /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
@@ -928,11 +1045,13 @@ pub struct SettingsLayout {
     /// 每组的底色区域。
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
-    pub headings: Vec<(Rect, &'static str)>,
+    pub headings: Vec<(Rect, String)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
+    /// 外观页主题卡片画廊的布局。
+    pub theme_gallery: themes::ThemeGalleryLayout,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -985,13 +1104,16 @@ impl SettingsLayout {
             custom_font_size,
             terminal,
             agent,
+            modules,
             editing,
             scroll,
+            theme_auto,
+            theme_card_count,
             ..
         } = view;
         let searching = !query.trim().is_empty();
 
-        let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
+        let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
         // 搜索框与右侧标题行垂直居中对齐，各页列在其下。「终端」一项的高度按显示比例收放，
         // 下方各项随之滑动。
@@ -1002,6 +1124,9 @@ impl SettingsLayout {
             SETTINGS_CONTROL_H,
         );
         let mut y = search.bottom() + 8.0;
+        let nav_items = (SettingsPage::ALL.len() - 2) as f32 + terminal + agent;
+        let nav_row_height =
+            ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
         let pages = SettingsPage::ALL
             .into_iter()
             .filter_map(|page| {
@@ -1010,10 +1135,10 @@ impl SettingsLayout {
                     SettingsPage::Agent => agent,
                     _ => 1.0,
                 };
-                let h = SETTINGS_NAV_ROW * share;
+                let h = nav_row_height * share;
                 let row = Rect::new(nav.x + 8.0, y, (nav.w - 16.0).max(0.0), h);
-                y += (SETTINGS_NAV_ROW + 2.0) * share;
-                (share > 0.0).then_some((page, row))
+                y += (nav_row_height + 2.0) * share;
+                (h > 0.0).then_some((page, row))
             })
             .collect();
 
@@ -1050,28 +1175,41 @@ impl SettingsLayout {
         let mut headings = Vec::new();
         let mut separators = Vec::new();
         let mut rows = Vec::new();
+        let mut theme_gallery = themes::ThemeGalleryLayout::default();
 
         let sections = if searching {
-            let modules = Modules {
-                terminal: terminal > 0.0,
-                agent: agent > 0.0,
-            };
             search_sections(query, custom_font_size, modules)
         } else {
             page.sections(custom_font_size)
+                .into_iter()
+                .map(|section| (page, section))
+                .collect()
         };
-        for (i, section) in sections.into_iter().enumerate() {
+        for (i, (source, section)) in sections.into_iter().enumerate() {
             if i > 0 {
                 y += SETTINGS_GROUP_GAP;
             }
-            if let Some(title) = section.title {
-                // 与组内名称左对齐。
-                let line = Rect::new(x + SETTINGS_INSET, y, group_w, SETTINGS_TITLE);
+            let heading = match (searching, section.title) {
+                (true, Some(title)) => Some(format!("{} › {title}", source.title())),
+                (true, None) => Some(source.title().to_owned()),
+                (false, title) => title.map(str::to_owned),
+            };
+            if let Some(title) = heading {
+                let line = Rect::new(
+                    x + SETTINGS_INSET,
+                    y,
+                    (group_w - SETTINGS_INSET).max(0.0),
+                    SETTINGS_TITLE,
+                );
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
-            let (in_group, below): (Vec<Setting>, Vec<Setting>) = section
+            let (theme_actions, items): (Vec<_>, Vec<_>) = section
                 .items
+                .into_iter()
+                .partition(|setting| !searching && setting.is_theme_action());
+            let has_theme_gallery = !searching && items.contains(&Setting::Theme);
+            let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
                 .into_iter()
                 .partition(|s| s.control() != SettingControl::Action);
 
@@ -1095,6 +1233,23 @@ impl SettingsLayout {
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
             }
+            if has_theme_gallery {
+                theme_gallery = themes::compute(x, &mut y, group_w, theme_auto, theme_card_count);
+            }
+            if !theme_actions.is_empty() {
+                y += themes::FOOTER_GAP;
+                let gap = 8.0;
+                let w = ((group_w - gap) / 2.0).clamp(0.0, 136.0);
+                for (index, setting) in theme_actions.into_iter().enumerate() {
+                    let button = Rect::new(x + index as f32 * (w + gap), y, w, SETTINGS_CONTROL_H);
+                    rows.push(SettingRow {
+                        setting,
+                        row: button,
+                        control: button,
+                    });
+                }
+                y += SETTINGS_CONTROL_H;
+            }
 
             // 组下方的文字按钮：左边与组对齐，悬停底色只覆盖按钮自身的大小。
             for setting in below {
@@ -1114,6 +1269,7 @@ impl SettingsLayout {
             nav,
             search,
             pages,
+            nav_row_height,
             page,
             searching,
             header,
@@ -1123,6 +1279,7 @@ impl SettingsLayout {
             headings,
             separators,
             rows,
+            theme_gallery,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,
         }
     }
@@ -1159,15 +1316,36 @@ impl SettingsLayout {
             return None;
         }
 
-        let row = self.rows.iter().find(|r| r.control.contains(x, y))?;
+        if let Some(tabs) = self.theme_gallery.slot_tabs
+            && let Some(index) = tabs.iter().position(|r| r.contains(x, y))
+        {
+            return Some(SettingsPart::ThemeSlot(index == 1));
+        }
+        if let Some(index) = self
+            .theme_gallery
+            .cards
+            .iter()
+            .position(|r| r.contains(x, y))
+        {
+            return Some(SettingsPart::ThemeCard(index));
+        }
+
+        let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
+        if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
+            return Some(SettingsPart::Result(row.setting));
+        }
+        if !row.control.contains(x, y) {
+            return None;
+        }
 
         match row.setting.control() {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
                 Some(SettingsPart::FontMenu(row.setting))
             }
-            SettingControl::Font | SettingControl::Number | SettingControl::Command => {
-                Some(SettingsPart::Field(row.setting))
-            }
+            SettingControl::Font
+            | SettingControl::Number
+            | SettingControl::Text
+            | SettingControl::Command => Some(SettingsPart::Field(row.setting)),
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
             SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))
@@ -1185,8 +1363,7 @@ impl SettingsLayout {
             SettingControl::Themes => (0..THEME_CHOICES.len())
                 .find(|&i| theme_segment(row.control, i).contains(x, y))
                 .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
-            SettingControl::Product => (ProductParts::new(row.row).version.contains(x, y))
-                .then_some(SettingsPart::Copy(row.setting)),
+            SettingControl::CopyValue => Some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),
             SettingControl::Search => None,
         }
@@ -1204,16 +1381,13 @@ fn row_height(
     editing: bool,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> f32 {
-    match setting.control() {
-        SettingControl::Product => SETTINGS_PRODUCT_H,
-        _ => match setting.description() {
-            Some(text) => {
-                let room = description_room(row, control_rect(setting, row, editing));
-                let lines = description_lines(setting, text, room, measure).len();
-                SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
-            }
-            None => SETTINGS_ROW,
-        },
+    match setting.description() {
+        Some(text) => {
+            let room = description_room(row, control_rect(setting, row, editing));
+            let lines = description_lines(setting, text, room, measure).len();
+            SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
+        }
+        None => SETTINGS_ROW,
     }
 }
 

@@ -82,7 +82,12 @@ pub(crate) fn detect_clipboard_ai_hint(
 impl App {
     /// 重新读取当前工作区 `.plinth/config.json` 中的 `attribution` 开关缓存。
     pub(in crate::app) fn refresh_project_attribution(&mut self) {
-        let Some(root) = self.editor.root() else {
+        let root = if self.settings.standalone {
+            self.settings.project.0.as_deref()
+        } else {
+            self.editor.root()
+        };
+        let Some(root) = root else {
             self.attribution.project_enabled = None;
             self.attribution.project_show_highlights = None;
             return;
@@ -153,7 +158,11 @@ impl App {
     }
 
     /// 若文档 `id` 属于当前工作区内的 Markdown 文档，则将归属记录持久化到 `.plinth/attribution/`。
-    pub(in crate::app) fn save_document_attribution(&mut self, id: DocumentId) {
+    pub(in crate::app) fn save_document_attribution(
+        &mut self,
+        id: DocumentId,
+        save_lock: Option<&plinth_config::WorkspaceLock>,
+    ) {
         if !self.agent_enabled() {
             return;
         }
@@ -179,7 +188,14 @@ impl App {
             return;
         };
         let map = doc.attribution.clone();
-        let _lock = layout.acquire_lock().ok();
+        let _lock = if save_lock.is_some() {
+            None
+        } else {
+            let Ok(Some(lock)) = layout.try_acquire_lock() else {
+                return;
+            };
+            Some(lock)
+        };
         if AttributionDocument::save_for_file(&layout, &rel, &text, &map).is_ok()
             && let Some(doc) = self.editor.document_mut(id)
         {
@@ -372,7 +388,7 @@ impl App {
             self.flash(t!("editor-attribution-marked-human"));
         }
         if clean_on_disk {
-            self.save_document_attribution(id);
+            self.save_document_attribution(id, None);
         }
         self.request_redraw();
     }

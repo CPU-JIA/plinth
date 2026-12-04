@@ -61,8 +61,6 @@ pub(crate) struct Suggest {
     dismissed: Option<(DocumentId, usize)>,
     /// 上一次看到的文档版本：版本变了（在输入）才打开列表，只移动光标不打开。
     seen: Option<(DocumentId, u64)>,
-    /// 最近使用的命令，最近的在前。
-    pub(crate) recent: Vec<super::slash::Slash>,
     /// 最近选过的代码块语言 id，最近的在前。
     pub(crate) recent_languages: Vec<String>,
     /// 列表显示的第一项：项数多于可见行数时可以滚动，用键盘换选中项时随之滚动。
@@ -115,12 +113,10 @@ impl App {
         // 输入变了时回到第一项：重新排过的列表里原来那一行是另一个文件。
         let refiltered = old.is_some_and(|(query, _)| *query != basis.0);
         let hits = match kind {
-            Kind::Command => {
-                super::slash::command_hits(&basis.0, &self.preview.markdown.suggest.recent)
-                    .into_iter()
-                    .map(Hit::Command)
-                    .collect()
-            }
+            Kind::Command => super::slash::command_hits(&basis.0)
+                .into_iter()
+                .map(Hit::Command)
+                .collect(),
             Kind::CodeLanguage => self.language_hits(&basis.0),
             Kind::Link(Target::Anchor) => self.heading_hits(&basis.0),
             Kind::Link(link) => self.file_hits(&basis.0, link == Target::Image),
@@ -501,12 +497,7 @@ impl App {
         }
         // 命令从 `/` 起替换。
         if let Hit::Command(command) = hit {
-            if self.run_slash(command, start.saturating_sub(1)) {
-                let recent = &mut self.preview.markdown.suggest.recent;
-                recent.retain(|c| *c != command);
-                recent.insert(0, command);
-                recent.truncate(super::slash::RECENT);
-            }
+            self.run_slash(command, start.saturating_sub(1));
             if self.markdown_live() {
                 self.finish_live_edit();
             }

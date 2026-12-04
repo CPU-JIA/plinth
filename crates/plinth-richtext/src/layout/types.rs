@@ -111,8 +111,12 @@ pub struct Key {
     pub line_height: f32,
     /// 段落间距倍数（em）。
     pub paragraph_gap: f32,
+    /// 正文字间距（em）。
+    pub letter_spacing: f32,
     /// 字体版本号（切换正文或代码字体时递增）。
     pub fonts: u64,
+    /// 当前主题的排版版本。
+    pub theme_rev: u64,
     /// 正文字色。
     pub text: Color,
     /// 背景底色。
@@ -128,6 +132,8 @@ pub struct Key {
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
 /// 不依赖顶层 `App`。
 pub struct LayoutInput<'a> {
+    /// 当前主题的排版参数。
+    pub style: &'a plinth_theme::TypesetStyle,
     /// 当前文档原文（用于光标所在叶子块的即时排版）。
     pub rope: Option<&'a ropey::Rope>,
     /// 输入法正在组合的预编辑文字。
@@ -235,6 +241,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
             key.base,
             key.line_height,
             key.paragraph_gap,
+            key.letter_spacing,
             key.tall,
         ] {
             v.to_bits().hash(h);
@@ -243,6 +250,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
             [c.r, c.g, c.b, c.a].map(f32::to_bits).hash(h);
         }
         key.fonts.hash(h);
+        key.theme_rev.hash(h);
         key.images.hash(h);
         key.numbers.hash(h);
     }));
@@ -256,10 +264,12 @@ pub(super) fn build_cx<'a, 'f>(
 ) -> (Cx<'a, 'f>, Option<plinth_preview::markdown::Block>) {
     let properties = input.properties;
     let cx = Cx {
+        style: input.style,
         frame,
         base: key.base,
         line_height: key.line_height,
         paragraph_gap: key.paragraph_gap,
+        letter_spacing: key.letter_spacing,
         token: input.token,
         surface: input.surface,
         accent: input.accent,

@@ -60,7 +60,12 @@ impl App {
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),
-            palette: DARK_THEMES[0].palette,
+            palette: Palette(*plinth_theme::DARK_THEMES[0].palette),
+            active_theme: std::sync::Arc::new(plinth_theme::Theme::builtin(
+                &plinth_theme::DARK_THEMES[0],
+            )),
+            theme_rev: 0,
+            themes: crate::theme::registry::ThemeRegistry::new(proxy.as_ref()),
             fonts,
             font_rev: 0,
             metrics: crate::app::lifecycle::TextMetrics {
@@ -282,19 +287,6 @@ impl App {
             crate::macos::add_settings_menu(move || {
                 let _ = settings.send_event(UserEvent::OpenSettings);
             });
-            // 只有以应用包运行时才有要安装的命令（见 `shell_command::placement`）。
-            if crate::shell_command::placement().is_some() {
-                let install = proxy.clone();
-                crate::macos::add_install_command_menu(move || {
-                    let _ = install.send_event(UserEvent::InstallShellCommand);
-                });
-            }
-
-            let notes = proxy.clone();
-            crate::macos::add_release_notes_menu(move || {
-                let _ = notes.send_event(UserEvent::OpenReleaseNotes);
-            });
-
             // 菜单在事件回调中弹出，选中结果不能在该回调内直接处理，因此转成用户事件。
             let menu = proxy.clone();
             crate::macos::on_menu_command(move |tag| {
@@ -308,6 +300,11 @@ impl App {
             let windows = proxy.clone();
             crate::macos::add_window_menus(move || {
                 let _ = windows.send_event(UserEvent::NewWindow);
+            });
+
+            let desktop_menu = proxy.clone();
+            crate::macos::install_desktop_menu(move |action| {
+                let _ = desktop_menu.send_event(UserEvent::DesktopMenuAction(action));
             });
 
             let reopen = proxy.clone();

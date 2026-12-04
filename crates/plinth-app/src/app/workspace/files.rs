@@ -25,6 +25,12 @@ pub(crate) struct AutoSaveWatch {
     tried: Vec<(DocumentId, u64)>,
 }
 
+/// 从系统文件选择器插入媒体时优先筛选的图片扩展名。
+#[cfg(any(target_os = "macos", windows))]
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "heic",
+];
+
 /// 系统文件对话框的用途。
 #[derive(Debug, Clone)]
 pub enum Pick {
@@ -32,10 +38,17 @@ pub enum Pick {
     Open,
     /// 只能选择目录。
     OpenFolder,
+    /// 安装主题清单所在的本机主题包。
+    #[cfg(not(target_arch = "wasm32"))]
+    InstallTheme,
     /// 把文档另存为，参数为要保存的文档。
     SaveAs(DocumentId),
     /// 选择要加为附加目录的目录。
     AddFolder,
+    /// 在 Markdown 文档中插入图片或媒体文件。
+    InsertImage(DocumentId),
+    /// 在 Markdown 文档中附加任意文件。
+    AttachFile(DocumentId),
 }
 
 /// 无法打开的文件在编辑区中给出的操作。
@@ -157,7 +170,7 @@ impl App {
     /// 文件总会打开一个标签，无法打开的在编辑区中说明原因；只打开该文件，还没有打开目录时
     /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
-    pub(in crate::app) fn open_path(&mut self, path: &Path) {
+    pub(crate) fn open_path(&mut self, path: &Path) {
         self.open_file(path, false);
     }
 
@@ -941,6 +954,28 @@ impl App {
             return false;
         }
 
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let layout = self.editor.root().and_then(|root| {
+            let path = to.as_deref().or(doc.path.as_deref())?;
+            let layout = plinth_config::WorkspaceLayout::new(root);
+            layout.normalize_relative(path)?;
+            Some(layout)
+        });
+        let lock = match layout.as_ref().map(|layout| layout.try_acquire_lock()) {
+            Some(Ok(Some(lock))) => Some(lock),
+            Some(Ok(None)) => {
+                self.notify(NoticeKind::Warning, t!("workspace-save-locked"));
+                return false;
+            }
+            Some(Err(error)) => {
+                let name = doc.name().into_owned();
+                self.save_failed(id, &name, &error);
+                return false;
+            }
+            None => None,
+        };
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
@@ -948,6 +983,7 @@ impl App {
         // 所有保存都经过这里：磁盘上的文件已被其他程序修改、用户还没选择保留哪一边时不写，
         // 切到该标签，由冲突卡片决定。关闭时选「保存」、保存时格式化期间才发现冲突，都在这里拦下。
         if !saved_as && doc.check_overwrite() {
+            drop(lock);
             let name = doc.name().into_owned();
             if let Some(index) = self.editor.index_of(id) {
                 self.activate_tab(index);
@@ -969,12 +1005,8 @@ impl App {
         if background && to.is_none() {
             match doc.begin_save() {
                 Ok(Some(job)) => {
-                    self.save_in_background(id, job, quiet, edited);
-                    if background {
-                        return true;
-                    }
-                    self.wait_for_save(id);
-                    return (self.editor.document(id)).is_some_and(|doc| !doc.is_dirty());
+                    self.save_in_background(id, job, quiet, edited, lock);
+                    return true;
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -995,11 +1027,12 @@ impl App {
 
         match result {
             Ok(()) => {
+                self.save_document_attribution(id, lock.as_ref());
+                drop(lock);
                 if !quiet && !self.writing_workspace() {
                     self.flash(t!("workspace-saved", name = name));
                 }
                 self.note_edit_saved(id, edited);
-                self.save_document_attribution(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1062,6 +1095,16 @@ impl App {
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
+            Pick::InsertImage(id) | Pick::AttachFile(id) => {
+                let dir = self
+                    .editor
+                    .document(*id)
+                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
+                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                (String::new(), dir)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::InstallTheme => (String::new(), None),
             Pick::Open | Pick::OpenFolder | Pick::AddFolder => (String::new(), None),
         };
 
@@ -1075,11 +1118,33 @@ impl App {
             let panel = match &kind {
                 Pick::Open => Panel::Open {
                     files: true,
+                    directories: true,
                     dir: None,
+                    extensions: None,
+                },
+                Pick::InstallTheme => Panel::Open {
+                    files: true,
+                    directories: true,
+                    dir: None,
+                    extensions: Some(&["toml"]),
                 },
                 Pick::OpenFolder | Pick::AddFolder => Panel::Open {
                     files: false,
+                    directories: true,
                     dir: None,
+                    extensions: None,
+                },
+                Pick::InsertImage(_) => Panel::Open {
+                    files: true,
+                    directories: false,
+                    dir: dir.as_deref(),
+                    extensions: Some(IMAGE_EXTENSIONS),
+                },
+                Pick::AttachFile(_) => Panel::Open {
+                    files: true,
+                    directories: false,
+                    dir: dir.as_deref(),
+                    extensions: None,
                 },
                 Pick::SaveAs(_) => Panel::Save {
                     name: &name,
@@ -1108,6 +1173,27 @@ impl App {
                         dir: None,
                     };
                     (choose, t!("cmd-open-file"))
+                }
+                Pick::InsertImage(_) => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                    };
+                    (choose, t!("preview-slash-image"))
+                }
+                Pick::InstallTheme => (
+                    Choose::Open {
+                        directory: false,
+                        dir: None,
+                    },
+                    t!("settings-install-theme"),
+                ),
+                Pick::AttachFile(_) => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                    };
+                    (choose, t!("preview-slash-file"))
                 }
                 Pick::OpenFolder | Pick::AddFolder => {
                     let choose = Choose::Open {
@@ -1141,11 +1227,20 @@ impl App {
             let title = match &kind {
                 Pick::Open => t!("cmd-open-file"),
                 Pick::OpenFolder => t!("cmd-open-folder"),
+                Pick::InstallTheme => t!("settings-install-theme"),
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
+                Pick::InsertImage(_) => t!("preview-slash-image"),
+                Pick::AttachFile(_) => t!("preview-slash-file"),
             };
             // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
+            if matches!(kind, Pick::InsertImage(_)) {
+                dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
+            }
+            if matches!(kind, Pick::InstallTheme) {
+                dialog = dialog.add_filter("TOML", &["toml"]);
+            }
             if let Some(window) = &self.window.handle {
                 dialog = dialog.set_parent(&**window);
             }
@@ -1155,7 +1250,10 @@ impl App {
             // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
             std::thread::spawn(move || {
                 let path = match &kind {
-                    Pick::Open => dialog.pick_file(),
+                    Pick::Open
+                    | Pick::InstallTheme
+                    | Pick::InsertImage(_)
+                    | Pick::AttachFile(_) => dialog.pick_file(),
                     Pick::OpenFolder | Pick::AddFolder => dialog.pick_folder(),
                     Pick::SaveAs(_) => dialog.set_file_name(&name).save_file(),
                 };
@@ -1189,7 +1287,13 @@ impl App {
         // 取消或保存失败时放弃整个关闭。
         let continuation = match kind {
             Pick::SaveAs(_) => self.closing.continuation.take(),
-            Pick::Open | Pick::OpenFolder | Pick::AddFolder => None,
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::InstallTheme => None,
+            Pick::Open
+            | Pick::OpenFolder
+            | Pick::AddFolder
+            | Pick::InsertImage(_)
+            | Pick::AttachFile(_) => None,
         };
 
         let Some(path) = path else { return };
@@ -1200,7 +1304,25 @@ impl App {
                 self.note_opened_file(&path);
             }
             Pick::OpenFolder => self.open_path(&path),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::InstallTheme => self.install_theme_file(&path),
             Pick::AddFolder => self.add_folder(&path),
+            Pick::InsertImage(id) | Pick::AttachFile(id) => {
+                if self.editor.active().is_none_or(|d| d.id != id) {
+                    let Some(index) = self.editor.documents.iter().position(|d| d.id == id) else {
+                        return;
+                    };
+                    self.activate_tab(index);
+                }
+                self.focus = Focus::Editor;
+                if self.markdown_live() {
+                    self.start_live_editing();
+                }
+                self.insert_picked_file(&path);
+                if self.markdown_live() {
+                    self.finish_live_edit();
+                }
+            }
             Pick::SaveAs(id) => {
                 if self.save_document(id, Some(path))
                     && let Some(prompt) = continuation

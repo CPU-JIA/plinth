@@ -62,6 +62,55 @@ fn run_cli(
 }
 
 #[test]
+fn invalid_write_source_preserves_the_file_in_both_modes() {
+    let ws = temp_dir("invalid-source");
+    let note = ws.join("note.md");
+    let original = b"Before\r\n";
+    std::fs::write(&note, original).unwrap();
+    for dry_run in [false, true] {
+        let mut args = ["write", "note.md", "--text", "After", "--source", "invalid"].to_vec();
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let result = run_cli(&ws, &ws.join("locks"), &args, None, &[]);
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(std::fs::read(&note).unwrap(), original);
+        assert!(!ws.join("locks").exists());
+    }
+    let _ = std::fs::remove_dir_all(ws);
+}
+
+#[test]
+fn attribution_failure_reports_the_already_written_revision() {
+    let ws = temp_dir("sidecar-failure");
+    let path = ws.join("note.md");
+    std::fs::write(&path, "before\n").unwrap();
+    std::fs::create_dir(ws.join(".plinth")).unwrap();
+    std::fs::write(
+        ws.join(".plinth/attribution"),
+        "blocks the metadata directory",
+    )
+    .unwrap();
+    let updated = "after\n";
+    let output = run_cli(
+        &ws,
+        &ws.join("locks"),
+        &["write", "note.md", "--text", updated, "--source", "ai"],
+        None,
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), updated);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let new_rev = plinth_core::attribution::AttributionMap::fingerprint(updated);
+    assert!(
+        stderr.contains(&format!("文件 note.md 已写入（rev:{new_rev}）")),
+        "{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(ws);
+}
+
+#[test]
 fn init_ls_outline_read_and_write_with_expect_rev_conflict() {
     let ws = temp_dir("core");
     let locks = ws.join("_locks");
@@ -350,4 +399,54 @@ fn claude_hook_and_env_sniffing_track_external_edits() {
     );
 
     let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn theme_init_and_check_report_json_and_errors() {
+    let root = temp_dir("theme");
+    let directory = root.join("reader.test");
+    let path = directory.to_str().unwrap();
+    let cli = |args: &[&str]| Command::new(bin()).args(args).output().unwrap();
+
+    let init = [
+        "theme",
+        "init",
+        path,
+        "--id",
+        "reader.test",
+        "--name",
+        "Reading",
+        "--scheme",
+        "auto",
+        "--json",
+    ];
+    assert!(cli(&init).status.success());
+    assert!(
+        !cli(&init).status.success(),
+        "must preserve the original manifest"
+    );
+    let check = ["theme", "check", path, "--json"];
+    let output = cli(&check);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{json}");
+    assert!(json["errors"].as_array().unwrap().is_empty());
+    assert_eq!(json["contrast_ratios"].as_array().unwrap().len(), 60);
+
+    let manifest = directory.join("theme.toml");
+    let source = std::fs::read_to_string(&manifest).unwrap();
+    for (updated, expected) in [
+        (source.replace("#252725", "#faf9f6"), "text/editor_bg"),
+        (source.replace("schema_version", "unknown"), "unknown"),
+        (
+            format!("{source}\n[[fonts]]\nfamily = 'Body'\nsrc = '../escape.ttf'\n"),
+            "fonts.src",
+        ),
+    ] {
+        std::fs::write(&manifest, updated).unwrap();
+        let output = cli(&check);
+        assert_eq!(output.status.code(), Some(1));
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(json["errors"].to_string().contains(expected), "{json}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

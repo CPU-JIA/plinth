@@ -64,11 +64,27 @@ impl App {
     /// 快速打开面板打开时不处理。
     pub(in crate::app) fn context_click(&mut self, x: f32, y: f32) {
         if self.settings.open
-            && let Some(SettingsPart::KeyRow(action)) = self.settings_part_at(x, y)
+            && let Some(part) = self.settings_part_at(x, y)
         {
-            self.cancel_key_edit();
-            self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
-            return;
+            match part {
+                SettingsPart::KeyRow(action) => {
+                    self.cancel_key_edit();
+                    self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
+                    return;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                SettingsPart::ThemeCard(index) => {
+                    if let Some(custom_index) = self
+                        .theme_gallery_items()
+                        .get(index)
+                        .and_then(|item| item.custom_index)
+                    {
+                        self.open_context_menu(MenuTarget::CustomTheme(custom_index), (x, y));
+                    }
+                    return;
+                }
+                _ => {}
+            }
         }
         if self.settings.open || self.overlays.form_dialog.is_some() || self.overlays.picker.open {
             return;
@@ -240,15 +256,39 @@ impl App {
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
         let entries = match &target {
-            MenuTarget::LightTheme | MenuTarget::DarkTheme => theme_default_menu(),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::CustomTheme(_) => vec![
+                MenuEntry::Item(MenuCommand::RevealTheme, true),
+                MenuEntry::Item(MenuCommand::RemoveTheme, true),
+            ],
             MenuTarget::BodyFont => body_font_menu(),
             MenuTarget::CodeFont => code_font_menu(self.config.editor_font.as_deref()),
             MenuTarget::LineHeight => line_height_menu(),
+            MenuTarget::LetterSpacing => {
+                std::iter::once(MenuEntry::Item(MenuCommand::LetterSpacing(None), true))
+                    .chain(
+                        crate::layout::LETTER_SPACING_OPTIONS
+                            .iter()
+                            .enumerate()
+                            .map(|(i, _)| {
+                                MenuEntry::Item(MenuCommand::LetterSpacing(Some(i)), true)
+                            }),
+                    )
+                    .collect()
+            }
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
             MenuTarget::Whitespace => whitespace_menu(),
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
+                .collect(),
+            MenuTarget::SettingsLanguage => plinth_i18n::LocaleChoice::ALL
+                .into_iter()
+                .map(|choice| MenuEntry::Item(MenuCommand::SettingsLanguage(choice), true))
+                .collect(),
+            MenuTarget::OpenFolderMode => crate::layout::OPEN_FOLDER_OPTIONS
+                .into_iter()
+                .map(|choice| MenuEntry::Item(MenuCommand::OpenFolderMode(choice), true))
                 .collect(),
             MenuTarget::AutoSave => (0..plinth_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
@@ -437,6 +477,7 @@ impl App {
                 ]);
                 menu
             }
+            MenuTarget::TableHandle { kind, .. } => table_handle_menu(*kind),
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
@@ -566,7 +607,10 @@ impl App {
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
         let context = match &target {
             MenuTarget::Tree(_) => Context::Tree,
-            MenuTarget::Editor(_) | MenuTarget::Diff(..) | MenuTarget::Markdown => Context::Editor,
+            MenuTarget::Editor(_)
+            | MenuTarget::Diff(..)
+            | MenuTarget::Markdown
+            | MenuTarget::TableHandle { .. } => Context::Editor,
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
             _ => Context::Other,
@@ -577,15 +621,16 @@ impl App {
         let right_aligned = matches!(
             target,
             MenuTarget::TabList
-                | MenuTarget::LightTheme
-                | MenuTarget::DarkTheme
                 | MenuTarget::BodyFont
                 | MenuTarget::CodeFont
                 | MenuTarget::LineHeight
+                | MenuTarget::LetterSpacing
                 | MenuTarget::ContentWidth
                 | MenuTarget::ParagraphSpacing
                 | MenuTarget::Whitespace
                 | MenuTarget::DropFolder
+                | MenuTarget::SettingsLanguage
+                | MenuTarget::OpenFolderMode
                 | MenuTarget::AutoSave
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
@@ -594,16 +639,17 @@ impl App {
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = match target {
-            MenuTarget::LightTheme => Some(Setting::LightTheme),
-            MenuTarget::DarkTheme => Some(Setting::DarkTheme),
             MenuTarget::BodyFont => Some(Setting::BodyFont),
             MenuTarget::CodeFont => Some(Setting::CodeFont),
             MenuTarget::LineHeight => Some(Setting::LineHeight),
+            MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
             MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::AutoSave => Some(Setting::AutoSave),
+            MenuTarget::SettingsLanguage => Some(Setting::Language),
+            MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
@@ -669,7 +715,14 @@ impl App {
                 right_aligned,
                 min_width: f64::from(min_width) * zoom,
             };
-            crate::macos::popup_menu(&window, &items, place);
+            let picked = crate::macos::popup_menu(&window, &items, place);
+            if !picked {
+                // 系统菜单被取消（Esc 或点击菜单外）时不会派发 `MenuCommand`，立即清理状态并刷新悬停。
+                self.overlays.context_menu = None;
+                self.overlays.menu_button = None;
+                self.refresh_pointer_hover();
+                self.request_redraw();
+            }
         }
     }
 
@@ -858,4 +911,54 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         MenuEntry::Item(MenuCommand::ToggleAttribution, true),
     ]
+}
+
+fn table_handle_menu(kind: TableMenuKind) -> Vec<MenuEntry> {
+    let item = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled);
+    match kind {
+        TableMenuKind::Table => vec![
+            item("copy-table", true),
+            item("select-table", true),
+            MenuEntry::Separator,
+            item("delete", true),
+        ],
+        TableMenuKind::Column { col, cols, .. } => vec![
+            item("sort-asc", true),
+            item("sort-desc", true),
+            MenuEntry::Separator,
+            item("copy-column", true),
+            MenuEntry::Separator,
+            item("column-left", true),
+            item("column", true),
+            MenuEntry::Separator,
+            item("move-col-left", col > 0),
+            item("move-col-right", col + 1 < cols),
+            MenuEntry::Separator,
+            MenuEntry::Submenu(
+                t!("menu-table-align").into(),
+                vec![
+                    item("left", true),
+                    item("center", true),
+                    item("right", true),
+                ],
+            ),
+            MenuEntry::Separator,
+            item("delete-column", cols > 1),
+        ],
+        TableMenuKind::Row { row, rows } => vec![
+            item("row-above", row > 0),
+            item("row", true),
+            MenuEntry::Separator,
+            item("move-row-up", row > 1),
+            item("move-row-down", row > 0 && row + 1 < rows),
+            MenuEntry::Separator,
+            item("copy-row", true),
+            MenuEntry::Separator,
+            item("delete-row", row > 0 && rows > 2),
+            MenuEntry::Separator,
+            item("copy-table", true),
+            item("select-table", true),
+            item("delete", true),
+        ],
+    }
 }

@@ -189,6 +189,8 @@ pub enum MenuCommand {
     /// 设置中「自动保存」菜单的一项，参数为
     /// [`AutoSave::ALL`](plinth_config::AutoSave::ALL) 中的序号（从 0 起）。
     AutoSave(usize),
+    SettingsLanguage(plinth_i18n::LocaleChoice),
+    OpenFolderMode(Option<bool>),
     /// 设置中「默认 Shell」菜单的一项：`None` 为系统默认，`Some(i)` 为检测到的第 `i` 个 shell
     /// （从 0 起）。
     DefaultShell(Option<usize>),
@@ -196,8 +198,12 @@ pub enum MenuCommand {
     DefaultShellCustom,
     /// [`TextWidth::ALL`](plinth_config::TextWidth::ALL) 中的序号（从 0 起）。
     TextWidth(usize),
-    /// 设置外观页中浅色/深色主题菜单的「默认」。
-    ThemeDefault,
+    /// 在系统文件管理器中打开自定义主题包目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    RevealTheme,
+    /// 从本机主题目录移除自定义主题包。
+    #[cfg(not(target_arch = "wasm32"))]
+    RemoveTheme,
     /// 设置外观页中「正文字体」菜单的「自动（跟随主题）」。
     BodyFontDefault,
     /// 设置外观页中「正文字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
@@ -208,6 +214,7 @@ pub enum MenuCommand {
     CodeFont(usize),
     /// 设置外观页中「行高」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     LineHeight(Option<usize>),
+    LetterSpacing(Option<usize>),
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
     /// 设置外观页中「段落间距」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
@@ -411,6 +418,16 @@ impl MenuCommand {
                 "row" => t!("menu-table-insert-row-below"),
                 "column-left" => t!("menu-table-insert-column-left"),
                 "column" => t!("menu-table-insert-column-right"),
+                "move-row-up" => t!("menu-table-move-row-up"),
+                "move-row-down" => t!("menu-table-move-row-down"),
+                "move-col-left" => t!("menu-table-move-col-left"),
+                "move-col-right" => t!("menu-table-move-col-right"),
+                "sort-asc" => t!("menu-table-sort-asc"),
+                "sort-desc" => t!("menu-table-sort-desc"),
+                "copy-row" => t!("menu-table-copy-row"),
+                "copy-column" => t!("menu-table-copy-column"),
+                "copy-table" => t!("menu-table-copy-table"),
+                "select-table" => t!("menu-table-select-table"),
                 "delete-row" => t!("preview-table-delete-row"),
                 "delete-column" => t!("preview-table-delete-column"),
                 "left" => t!("menu-table-align-left"),
@@ -425,17 +442,24 @@ impl MenuCommand {
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
+            MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
+            MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::AutoSave(i) => plinth_config::AutoSave::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::auto_save_label(choice)),
             MenuCommand::FontDefault => t!("settings-font-default"),
-            MenuCommand::ThemeDefault => t!("settings-theme-default"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::RevealTheme => t!("settings-theme-reveal"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
             | MenuCommand::LineHeight(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
+            MenuCommand::LetterSpacing(None) => t!("settings-letter-spacing-default"),
             MenuCommand::LineHeight(Some(_))
+            | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
             | MenuCommand::ParagraphSpacing(Some(_)) => "",
             MenuCommand::Font(i)
@@ -576,6 +600,21 @@ impl MenuCommand {
     }
 }
 
+/// 表格边缘悬停菜单的作用对象（整张表、某一行或某一列）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableMenuKind {
+    /// 整张表（左上角按钮触发）。
+    Table,
+    /// 第 `row` 行（共 `rows` 个视觉行，含表头）。
+    Row { row: usize, rows: usize },
+    /// 第 `col` 列（共 `cols` 列，当前对齐 `align`）。
+    Column {
+        col: usize,
+        cols: usize,
+        align: plinth_preview::markdown::Align,
+    },
+}
+
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
@@ -592,6 +631,12 @@ pub enum MenuTarget {
     Editor(DocumentId),
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区）。
     Markdown,
+    /// 实时表格边缘控件弹出的菜单。
+    TableHandle {
+        block: usize,
+        range: std::ops::Range<usize>,
+        kind: TableMenuKind,
+    },
     /// The document and revision the property menu belongs to, plus the row (if any).
     NoteProperty(crate::app::preview::markdown::properties::PropertyMenu),
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
@@ -604,16 +649,18 @@ pub enum MenuTarget {
     DropFolder,
     /// 设置的编辑器页中的「自动保存」。
     AutoSave,
-    /// 设置外观页中的「浅色主题」。
-    LightTheme,
-    /// 设置外观页中的「深色主题」。
-    DarkTheme,
+    SettingsLanguage,
+    OpenFolderMode,
+    /// 外观设置中右键自定义主题卡片弹出的操作菜单（索引指向 `ThemeRegistry::custom`）。
+    #[cfg(not(target_arch = "wasm32"))]
+    CustomTheme(usize),
     /// 设置外观页中的「正文字体」。
     BodyFont,
     /// 设置外观页中的「代码字体」。
     CodeFont,
     /// 设置外观页中的「行高」。
     LineHeight,
+    LetterSpacing,
     /// 设置外观页中的「内容宽度」。
     ContentWidth,
     /// 设置外观页中的「段落间距」。

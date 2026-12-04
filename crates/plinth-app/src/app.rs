@@ -45,7 +45,7 @@ pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupLevel, PopupMenu, PopupRow,
     folder_rows,
 };
-pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
+pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand, MenuTarget, TableMenuKind};
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
 use lifecycle::appearance::{forced_theme, unusable_font};
@@ -57,6 +57,7 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 use lifecycle::window::frame_interval;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
+pub(crate) use settings::themes::ThemeCardItem;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion};
@@ -120,6 +121,9 @@ use crate::view;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    /// 用户主题目录有变化。
+    #[cfg(not(target_arch = "wasm32"))]
+    ThemeFilesChanged,
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
@@ -134,12 +138,6 @@ pub enum UserEvent {
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenSettings,
-    /// 菜单栏的「更新日志」被触发。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OpenReleaseNotes,
-    /// 菜单栏的「安装 plinth 命令…」被触发。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    InstallShellCommand,
     /// macOS 上全屏过渡中红绿灯的位置发生变化（见 `crate::macos::TrafficLights`），
     /// 需要重新计算布局并重绘。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -168,6 +166,9 @@ pub enum UserEvent {
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
+    /// An action chosen from the macOS menu bar.
+    #[cfg(target_os = "macos")]
+    DesktopMenuAction(crate::keymap::Action),
     /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
     Delete(Vec<PathBuf>, bool),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
@@ -695,7 +696,13 @@ pub struct App {
 
     // 外观
     /// 当前主题的颜色。
-    pub palette: &'static Palette,
+    pub palette: Palette,
+    /// 当前已解析主题。
+    pub(crate) active_theme: std::sync::Arc<plinth_theme::Theme>,
+    /// 排版主题的修订号。
+    pub(crate) theme_rev: u64,
+    /// 当前可选择的主题。
+    pub(crate) themes: crate::theme::registry::ThemeRegistry,
     /// 界面字体和等宽字体的字体、字号。
     pub fonts: ViewFonts,
     /// 字体重载版本号，切换正文或代码字体时递增以失效排版缓存。

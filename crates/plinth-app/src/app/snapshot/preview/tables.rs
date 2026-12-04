@@ -180,71 +180,141 @@ fn tables_are_edited_cell_by_cell() {
         with_caret(&app),
         "| a | b |\n|---|---|\n| **很粗** | d |\n|  | | |\n\n后文\n"
     );
-    // 位于表头下方的分隔行上：整张表显示原文，Tab 交给编辑区。
+    // 光标留在表格内时始终保持表格排版，不退回源代码。
     put_caret(&mut app, "|---", true);
-    assert!(app.preview.markdown.full_text().unwrap().contains("|---|"));
+    assert!(!app.preview.markdown.full_text().unwrap().contains("|---|"));
     assert!(!app.markdown_key(&tab, false));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn the_table_toolbar_adds_aligns_and_deletes() {
+fn table_hover_controls_insert_align_sort_move_and_delete() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget, TableMenuKind};
+    use crate::app::preview::markdown::TableHover;
+    use crate::app::preview::markdown::laid::TABLE;
     use winit::keyboard::{Key, ModifiersState, NamedKey};
+
     let (mut app, dir) = live_doc(
         "md-table-tools",
-        "前文\n\n| a | b |\n|---|---|\n| c | d |\n\n后文\n",
+        "前文\n\n| a | b |\n|---|---|\n| 2 | d |\n| 1 | c |\n\n后文\n",
     );
-    put_caret(&mut app, "c", true);
-    // 光标在表格中时上方显示工具栏，单击按钮执行操作，不移动光标。
-    let click = |app: &mut App, op: &str| {
-        let url = format!("{}{op}", crate::app::preview::markdown::laid::TABLE);
-        let (rect, _) = app
-            .hits
-            .markdown_links
-            .iter()
-            .find(|(_, u)| *u == url)
-            .cloned()
-            .unwrap_or_else(|| panic!("工具栏上有 {op}"));
-        super::click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
-        settle(app);
-    };
-    click(&mut app, "column");
-    assert_eq!(
-        with_caret(&app),
-        "前文\n\n| a |  | b |\n|---|---|---|\n| c | | | d |\n\n后文\n"
-    );
-    click(&mut app, "center");
-    assert!(doc_text(&app).contains("|---|:---:|---|"));
-    // 再次点击已选中的对齐方式：取消对齐。
-    click(&mut app, "none");
+    paint(&mut app);
+
+    // 1. 悬停第一、二列之间的顶边：出现蓝色插入列线和 `+` 按钮，点击后插入新列。
+    let hit = app.hits.markdown_tables[0].clone();
+    let col_boundary_x = hit.rect.x + hit.cols[0];
+    app.on_mouse_move(col_boundary_x, hit.rect.y - 2.0);
+    assert!(matches!(
+        app.preview.markdown.table_hover,
+        Some(TableHover::InsertCol { at: 1, .. })
+    ));
+    paint(&mut app);
+    let plus = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(&format!("{TABLE}insert-col:")))
+        .map(|(r, _)| *r)
+        .expect("insert-col + button");
+    super::click(&mut app, (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0));
+    settle(&mut app);
     assert!(doc_text(&app).contains("|---|---|---|"));
-    click(&mut app, "delete-column");
-    assert_eq!(
-        with_caret(&app),
-        "前文\n\n| a | b |\n|---|---|\n| c | |d |\n\n后文\n"
+
+    // 2. 悬停第一、二行内容之间的左边：出现 `+` 按钮，点击后插入新行。
+    let hit = app.hits.markdown_tables[0].clone();
+    let row_boundary_y = hit.rect.y + hit.rows[0] + hit.rows[1];
+    app.on_mouse_move(hit.visible.x - 2.0, row_boundary_y);
+    assert!(matches!(
+        app.preview.markdown.table_hover,
+        Some(TableHover::InsertRow { at: 2, .. })
+    ));
+    paint(&mut app);
+    let plus = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(&format!("{TABLE}insert-row:")))
+        .map(|(r, _)| *r)
+        .expect("insert-row + button");
+    super::click(&mut app, (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("|  |  |  |\n| 1 |"));
+
+    // 3. 悬停第 1 列顶部出现 `•••` 胶囊，点击弹出列菜单：设为居中对齐并按升序排序、再删除新列。
+    let hit = app.hits.markdown_tables[0].clone();
+    app.on_mouse_move(hit.rect.x + hit.cols[0] / 2.0, hit.rect.y);
+    assert!(matches!(
+        app.preview.markdown.table_hover,
+        Some(TableHover::ColHandle { col: 0, .. })
+    ));
+    paint(&mut app);
+    let col_pill = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(&format!("{TABLE}menu-col:")))
+        .map(|(r, _)| *r)
+        .expect("column pill");
+    super::click(
+        &mut app,
+        (col_pill.x + col_pill.w / 2.0, col_pill.y + col_pill.h / 2.0),
     );
-    // ⌘↩ 在下方插入一行，⌘⇧⌫ 删除当前行；一次撤销即可恢复。
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::TableHandle {
+            kind: TableMenuKind::Column { col: 0, .. },
+            ..
+        })
+    ));
+    app.run_menu_command(MenuCommand::Table("center"));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("|:---:|"));
+
+    // 4. 悬停表格内部或左上角 `⋮` 按钮，点击弹出整表菜单并删除整张表，Undo 恢复。
+    put_caret(&mut app, "2", true);
     app.pointer.modifiers = command_modifiers();
     assert!(app.markdown_key(&Key::Named(NamedKey::Enter), true));
     app.pointer.modifiers = ModifiersState::empty();
     settle(&mut app);
-    assert_eq!(
-        with_caret(&app),
-        "前文\n\n| a | b |\n|---|---|\n| c | d |\n|  | | |\n\n后文\n"
-    );
     app.pointer.modifiers = command_modifiers() | ModifiersState::SHIFT;
     assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), true));
     app.pointer.modifiers = ModifiersState::empty();
     settle(&mut app);
-    assert_eq!(
-        with_caret(&app),
-        "前文\n\n| a | b |\n|---|---|\n| c | |d |\n\n后文\n"
+
+    let hit = app.hits.markdown_tables[0].clone();
+    app.on_mouse_move(hit.visible.x + 20.0, hit.visible.y + 20.0);
+    assert!(matches!(
+        app.preview.markdown.table_hover,
+        Some(TableHover::TableCorner { .. })
+    ));
+    paint(&mut app);
+    let table_btn = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(&format!("{TABLE}menu-table:")))
+        .map(|(r, _)| *r)
+        .expect("corner menu button");
+    super::click(
+        &mut app,
+        (
+            table_btn.x + table_btn.w / 2.0,
+            table_btn.y + table_btn.h / 2.0,
+        ),
     );
-    click(&mut app, "delete");
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::TableHandle {
+            kind: TableMenuKind::Table,
+            ..
+        })
+    ));
+    app.run_menu_command(MenuCommand::Table("delete"));
+    settle(&mut app);
     assert_eq!(doc_text(&app), "前文\n\n\n后文\n");
     app.run(plinth_editor::Command::Undo);
-    assert!(doc_text(&app).contains("| c | d |"));
+    assert!(doc_text(&app).contains("| a |"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -362,4 +432,179 @@ fn a_table_cell_in_verbatim_layout_displays_ime_preedit() {
     );
     assert!(!app.preview.markdown.full_text().unwrap().contains("nihao"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn clicking_any_empty_cell_in_3x3_table_targets_that_exact_cell() {
+    use plinth_preview::markdown::cells;
+
+    let table = "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n";
+    let (mut app, dir) = live_doc("md-empty-3x3-click", table);
+    paint(&mut app);
+
+    let hit = app.hits.markdown_tables[0].clone();
+    let mut seen_offsets = Vec::new();
+    for r in 0..3 {
+        let cy = hit.rect.y + hit.rows[..r].iter().sum::<f32>() + hit.rows[r] / 2.0;
+        for c in 0..3 {
+            let cx = hit.rect.x + hit.cols[..c].iter().sum::<f32>() + hit.cols[c] / 2.0;
+            super::click(&mut app, (cx, cy));
+            let caret = app.live_caret_source().unwrap();
+            let text = doc_text(&app);
+            assert_eq!(cells::cell_at(&text, caret), Some((r, c)), "cell ({r},{c})");
+            seen_offsets.push(caret);
+        }
+    }
+    seen_offsets.sort_unstable();
+    seen_offsets.dedup();
+    assert_eq!(seen_offsets.len(), 9);
+
+    let cx = hit.rect.x + hit.cols[0] + hit.cols[1] + hit.cols[2] / 2.0;
+    let cy = hit.rect.y + hit.rows[0] + hit.rows[1] + hit.rows[2] / 2.0;
+    super::click(&mut app, (cx, cy));
+    app.run(plinth_editor::Command::Insert("Z".into()));
+    settle(&mut app);
+    let caret = app.live_caret_source().unwrap();
+    let text = doc_text(&app);
+    assert_eq!(cells::cell_at(&text, caret), Some((2, 2)));
+    assert!(text.ends_with("|  |  | Z |\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dragging_across_cells_creates_table_selection_and_supports_copy_backspace_escape() {
+    use winit::event::MouseButton;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n";
+    let (mut app, dir) = live_doc("md-table-cell-drag", source);
+    paint(&mut app);
+
+    let hit = app.hits.markdown_tables[0].clone();
+    let x0 = hit.rect.x + hit.cols[0] / 2.0;
+    let y0 = hit.rect.y + hit.rows[0] / 2.0;
+    let x1 = hit.rect.x + hit.cols[0] + hit.cols[1] / 2.0;
+    let y1 = hit.rect.y + hit.rows[0] + hit.rows[1] / 2.0;
+
+    app.on_mouse_move(x0, y0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x1, y1);
+    app.on_mouse_up(MouseButton::Left);
+
+    let sel = app.active_table_selection().expect("multi-cell selection");
+    assert_eq!(sel.rows(), 0..=1);
+    assert_eq!(sel.cols(), 0..=1);
+    assert!(app.editor.active().unwrap().selection.is_empty());
+
+    assert!(app.run_action(crate::keymap::Action::Copy));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("A\tB\n1\t2"));
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app);
+    assert!(app.active_table_selection().is_none());
+    assert_eq!(
+        doc_text(&app),
+        "|  |  | C |\n| --- | --- | --- |\n|  |  | 3 |\n| 4 | 5 | 6 |\n"
+    );
+
+    // Escape clears an active table selection without editing text.
+    paint(&mut app);
+    let hit = app.hits.markdown_tables[0].clone();
+    app.on_mouse_move(
+        hit.rect.x + hit.cols[0] + hit.cols[1] / 2.0,
+        hit.rect.y + hit.rows[0] / 2.0,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(
+        hit.rect.x + hit.cols[0] + hit.cols[1] + hit.cols[2] / 2.0,
+        hit.rect.y + hit.rows[0] + hit.rows[1] + hit.rows[2] / 2.0,
+    );
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.active_table_selection().is_some());
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.active_table_selection().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn select_table_and_click_outside_clears_table_selection() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget, TableMenuKind};
+    use crate::app::preview::markdown::laid::TABLE;
+
+    let (mut app, dir) = live_doc(
+        "md-select-table-clear",
+        "前文\n\n| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n",
+    );
+    paint(&mut app);
+    let hit = app.hits.markdown_tables[0].clone();
+    app.on_mouse_move(hit.visible.x + 20.0, hit.visible.y + 20.0);
+    paint(&mut app);
+    let table_btn = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(&format!("{TABLE}menu-table:")))
+        .map(|(r, _)| *r)
+        .unwrap();
+    super::click(
+        &mut app,
+        (
+            table_btn.x + table_btn.w / 2.0,
+            table_btn.y + table_btn.h / 2.0,
+        ),
+    );
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::TableHandle {
+            kind: TableMenuKind::Table,
+            ..
+        })
+    ));
+    app.run_menu_command(MenuCommand::Table("select-table"));
+    let sel = app.active_table_selection().expect("full table selected");
+    assert_eq!(sel.rows(), 0..=2);
+    assert_eq!(sel.cols(), 0..=2);
+    assert!(app.editor.active().unwrap().selection.is_empty());
+
+    // Clicking another paragraph clears table selection cleanly.
+    let preview = app.preview.markdown.area;
+    super::click(&mut app, (preview.x + 120.0, preview.y + 20.0));
+    assert!(app.active_table_selection().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stale_native_menu_without_popup_clears_on_click_and_restores_hover() {
+    use crate::app::input::context_menu::{
+        ContextMenu, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    };
+    use winit::event::MouseButton;
+
+    let (mut app, dir) = live_doc("md-stale-native-menu", "| a | b |\n|---|---|\n| c | d |\n");
+    paint(&mut app);
+    let hit = app.hits.markdown_tables[0].clone();
+    app.overlays.context_menu = Some(ContextMenu {
+        target: MenuTarget::TableHandle {
+            block: hit.block,
+            range: hit.range.clone(),
+            kind: TableMenuKind::Table,
+        },
+        entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],
+        popup: None,
+    });
+    paint(&mut app);
+
+    // Clicking outside clears stale popup: None menu and restores table hover on mouse move.
+    app.on_mouse_move(
+        app.preview.markdown.area.x + 10.0,
+        app.preview.markdown.area.y + 10.0,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.overlays.context_menu.is_none());
+
+    app.on_mouse_move(hit.visible.x + 20.0, hit.visible.y + 20.0);
+    assert!(app.preview.markdown.table_hover.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
 }

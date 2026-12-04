@@ -18,6 +18,7 @@ fn rows_split_into_cells() {
     assert_eq!(contents("| ``a | ` | b`` | c |"), ["``a | ` | b``", "c"]);
     assert_eq!(contents("| a \\\\| b |"), ["a \\\\", "b"]);
     assert_eq!(cells("|  | x |")[0].content, 2..2);
+    assert_eq!(contents("|　| x |"), ["", "x"]);
     assert!(is_delimiter("|---|:-:|"));
     assert!(is_delimiter("--- | ---"));
     assert!(!is_delimiter("| a | b |"));
@@ -72,6 +73,26 @@ fn tab_and_enter_move_between_cells() {
         walk("| `a | b`^ | c |\n|---|---|\n| 1 | 2 |", Step::Next),
         "| `a | b` | [c] |\n|---|---|\n| 1 | 2 |"
     );
+}
+
+#[test]
+fn navigation_skips_empty_rows_and_appends_before_the_line_ending() {
+    let text = "| a | b |\n|---|---|\n|\n| 中 |\n";
+    let target = step(text, text.find('b').unwrap(), Step::Down).unwrap();
+    assert_eq!(&text[target.select], "中");
+    assert!(step(text, text.find("|\n| 中").unwrap(), Step::Next).is_none());
+    assert!(step(text, usize::MAX, Step::Next).is_none());
+    let caret = text.find('中').unwrap();
+    let previous = step(text, caret, Step::Previous).unwrap();
+    assert_eq!(&text[previous.select], "b");
+
+    for ending in ["\n", "\r\n"] {
+        let text = format!("a | b{ending}--- | ---{ending}c | d{ending}");
+        let caret = text.rfind('d').unwrap();
+        let target = step(&text, caret, Step::Next).unwrap();
+        let (at, _) = target.insert.unwrap();
+        assert_eq!(&text[at..], ending);
+    }
 }
 
 /// 在 `text` 的 `^` 处按 `how` 修改表格，返回修改后的文字，光标位置用 `^` 标出。
@@ -147,4 +168,82 @@ fn spreadsheet_cells_become_a_table() {
     assert_eq!(from_tsv("a\nb"), None);
     assert_eq!(from_tsv("a\tb\nc"), None);
     assert_eq!(from_tsv("\tgcc a.c\n\tstrip a.out"), None);
+}
+
+#[test]
+fn table_change_at_move_sort_insert_and_copy() {
+    let table = "| Name | Score |\n| --- | --- |\n| Bob | 20 |\n| alice | 10 |\n| Carol | 30 |";
+    // Insert row at boundaries 1 (right under header) and 4 (bottom).
+    let (inserted_top, caret) = change_at(table, 0, 1, Change::InsertRowAt(1)).unwrap();
+    assert_eq!(
+        inserted_top,
+        "| Name | Score |\n| --- | --- |\n|  |  |\n| Bob | 20 |\n| alice | 10 |\n| Carol | 30 |"
+    );
+    assert_eq!(caret, cell_caret(&inserted_top, 1, 1).unwrap());
+    assert!(change_at(table, 0, 0, Change::InsertRowAt(0)).is_none());
+
+    let (inserted_bottom, _) = change_at(table, 0, 0, Change::InsertRowAt(4)).unwrap();
+    assert!(inserted_bottom.ends_with("| Carol | 30 |\n|  |  |"));
+
+    // Insert column at boundary 0, 1, and 2.
+    let (col_mid, _) = change_at(table, 0, 0, Change::InsertColumnAt(1)).unwrap();
+    assert!(col_mid.starts_with("| Name |  | Score |\n| --- |---| --- |"));
+
+    // Move rows up/down (header and out-of-bounds blocked).
+    assert!(change_at(table, 0, 0, Change::MoveRowUp).is_none());
+    assert!(change_at(table, 1, 0, Change::MoveRowUp).is_none());
+    assert!(change_at(table, 3, 0, Change::MoveRowDown).is_none());
+    let (moved_up, _) = change_at(table, 2, 0, Change::MoveRowUp).unwrap();
+    assert!(moved_up.contains("| --- | --- |\n| alice | 10 |\n| Bob | 20 |"));
+
+    // Move columns left/right.
+    assert!(change_at(table, 0, 0, Change::MoveColumnLeft).is_none());
+    assert!(change_at(table, 0, 1, Change::MoveColumnRight).is_none());
+    let (moved_col, _) = change_at(table, 1, 0, Change::MoveColumnRight).unwrap();
+    assert_eq!(
+        moved_col,
+        "| Score | Name |\n| --- | --- |\n| 20 | Bob |\n| 10 | alice |\n| 30 | Carol |"
+    );
+
+    // Sort ascending / descending (case-insensitive, header preserved).
+    let (sorted_asc, _) = change_at(table, 0, 0, Change::SortColumn { ascending: true }).unwrap();
+    assert_eq!(
+        sorted_asc,
+        "| Name | Score |\n| --- | --- |\n| alice | 10 |\n| Bob | 20 |\n| Carol | 30 |"
+    );
+    let (sorted_desc, _) = change_at(table, 0, 1, Change::SortColumn { ascending: false }).unwrap();
+    assert_eq!(
+        sorted_desc,
+        "| Name | Score |\n| --- | --- |\n| Carol | 30 |\n| Bob | 20 |\n| alice | 10 |"
+    );
+
+    // Copy row & column.
+    assert_eq!(copy_row(table, 1).as_deref(), Some("Bob\t20"));
+    assert_eq!(
+        copy_column(table, 0).as_deref(),
+        Some("Name\nBob\nalice\nCarol")
+    );
+
+    // Cell bounds, copy_cells, clear_cells.
+    let bounds = cell_bounds(table, 1, 1).unwrap();
+    assert_eq!(table[bounds].trim(), "20");
+    assert_eq!(
+        copy_cells(table, 1..=2, 0..=1).as_deref(),
+        Some("Bob\t20\nalice\t10")
+    );
+    let (cleared, caret) = clear_cells(table, 1..=2, 0..=1).unwrap();
+    assert_eq!(
+        cleared,
+        "| Name | Score |\n| --- | --- |\n|  |  |\n|  |  |\n| Carol | 30 |"
+    );
+    assert_eq!(caret, cell_caret(&cleared, 1, 0).unwrap());
+}
+
+#[test]
+fn sorting_keeps_the_caret_on_a_utf8_boundary() {
+    let table = "| name |\n| --- |\n| aa^a |\n| a中 |";
+    assert_eq!(
+        edit(table, Change::SortColumn { ascending: false }).unwrap(),
+        "| name |\n| --- |\n| a^中 |\n| aaa |"
+    );
 }

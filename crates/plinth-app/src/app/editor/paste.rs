@@ -115,6 +115,9 @@ impl App {
 
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
     pub(super) fn paste_into_editor(&mut self) {
+        if let Some(sel) = self.active_table_selection() {
+            let _ = self.clear_table_selection(sel);
+        }
         let files = self.clipboard_files();
         if !files.is_empty() {
             self.paste_files(&files);
@@ -187,6 +190,11 @@ impl App {
                 .and_then(Path::parent)
                 .map(Path::to_path_buf)
         })
+    }
+
+    /// 从文件选择器选入单个文件 `path` 后，复用粘贴文件流程插入图片或附件链接。
+    pub(in crate::app) fn insert_picked_file(&mut self, path: &Path) {
+        self.paste_files(&[path.to_path_buf()]);
     }
 
     /// 把文件 `files` 粘贴到当前文档中。

@@ -7,6 +7,7 @@ mod adopt;
 mod card;
 mod formatters;
 pub(super) mod shortcuts;
+pub(crate) mod themes;
 
 use std::ops::RangeInclusive;
 
@@ -59,12 +60,8 @@ pub struct SettingsState {
     pub scroll: f32,
     /// 鼠标悬停的部件。
     pub hover: Option<SettingsPart>,
-    /// 分类栏顶部的搜索框：按设置项的名称和说明搜索，不为空白时正文换成搜索结果。
+    /// 分类栏顶部的搜索框：按设置项的分类、分组、名称和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
-    /// 「关于」页顶部的产品图标：渲染时的边长（物理像素）和 RGBA 像素；关闭浮层时释放。
-    ///
-    /// 渲染失败时像素为空，不再重试，图标不显示。
-    pub logo: Option<(u32, Vec<u8>)>,
     /// 快捷键页的搜索框：按命令名或按键搜索。
     pub keys_query: TextField,
     /// 是否正在录制按键：按下的键写入搜索框，不执行。
@@ -86,6 +83,8 @@ pub struct SettingsState {
     pub motion: Option<(bool, super::animation::Clock)>,
     /// 「外观」分段换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
     pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
+    /// 「跟随系统」外观下当前正在画廊里预览与选配的槽位（`false` = 浅色，`true` = 深色）。
+    pub theme_slot_dark: bool,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
@@ -181,6 +180,7 @@ impl App {
         self.settings.error = self.broken_font(SettingsPage::default());
         self.settings.keyboard = false;
         self.settings.hover = None;
+        self.settings.theme_slot_dark = self.palette.dark;
         #[cfg(all(target_os = "macos", not(test)))]
         {
             self.settings.default_markdown_status = crate::macos::default_markdown_status();
@@ -223,7 +223,6 @@ impl App {
         self.settings.error = None;
         self.settings.hover = None;
         self.settings.copied = None;
-        self.settings.logo = None;
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -262,6 +261,11 @@ impl App {
                 let area = self.settings_value_area(&layout, setting)?;
                 area.contains(x, y).then_some(part)
             }
+            SettingsPart::Action(Setting::WorkspaceConfig)
+                if self.settings_workspace_config().is_none() =>
+            {
+                None
+            }
             // 不支持应用内更新时不显示「检查更新」按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
             SettingsPart::Action(Setting::AgentInstallCli)
@@ -279,7 +283,7 @@ impl App {
         }
     }
 
-    /// 返回「关于」页中版本号或链接 `setting` 实际占的区域（悬停底色和点击范围）；不在布局
+    /// 返回「通用」页中版本号或链接 `setting` 实际占的区域（悬停底色和点击范围）；不在布局
     /// `layout` 中时返回 `None`。
     pub(in crate::app) fn settings_value_area(
         &self,
@@ -291,36 +295,18 @@ impl App {
             (self.frame.renderer.as_ref())
                 .map_or(0.0, |r| r.measure(FontKind::Ui, self.fonts.ui, text))
         };
-        Some(if setting == Setting::Version {
-            let text_w = measure(&crate::layout::version_line());
-            crate::layout::ProductParts::new(row.row).version_area(text_w)
-        } else {
-            let text = crate::layout::about_value(setting).unwrap_or_default();
-            let content = measure(&text) + crate::layout::LINK_ICON_W;
-            crate::layout::value_area(row.control, content)
-        })
+        let text = crate::layout::about_value(setting)?;
+        let content = measure(&text) + crate::layout::LINK_ICON_W;
+        Some(crate::layout::value_area(row.control, content))
     }
 
-    /// 返回边长 `size`（物理像素）的产品图标（RGBA），首次用到或缩放改变时从应用图标的 SVG
-    /// 渲染并留存。
-    pub(crate) fn product_logo(&mut self, size: u32) -> &[u8] {
-        const LOGO: &str = include_str!("../../assets/icon.svg");
-        if self.settings.logo.as_ref().is_none_or(|&(s, _)| s != size) {
-            let rgba = plinth_preview::image::load_svg(LOGO, None, None)
-                .map(|picture| picture.render(size, size).rgba)
-                .unwrap_or_default();
-            self.settings.logo = Some((size, rgba));
-        }
-        self.settings.logo.as_ref().map_or(&[], |(_, rgba)| rgba)
-    }
-
-    /// 是否支持应用内更新：不支持时「关于」页只写明原因，不显示「检查更新」按钮。
+    /// 是否支持应用内更新：不支持时「通用」页只写明原因，不显示「检查更新」按钮。
     pub(crate) fn updates_supported(&self) -> bool {
         use crate::plinth::UpdateState;
         !matches!(*self.link.shared.update_state.borrow(), UpdateState::Off)
     }
 
-    /// 打开「关于」页的链接 `setting`：更新日志在阅读标签中打开，其余的在浏览器中打开，打不开
+    /// 打开「通用」页的链接 `setting`：更新日志在阅读标签中打开，其余的在浏览器中打开，打不开
     /// 时在状态栏说明原因。
     pub(in crate::app) fn settings_open_link(&mut self, setting: Setting) {
         self.settings.selected = setting;
@@ -355,16 +341,19 @@ impl App {
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
-            custom_font_size: self.config.markdown_custom_font_size == Some(true),
+            custom_font_size: self.custom_markdown_size(),
             terminal: self
                 .motion
                 .module_fx
                 .terminal
                 .share(self.terminal_enabled()),
             agent: self.motion.module_fx.agent.share(self.agent_enabled()),
+            modules: self.settings_modules(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
+            theme_auto: self.theme_choice == ThemeChoice::Auto,
+            theme_card_count: self.theme_gallery_items().len(),
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
@@ -395,7 +384,7 @@ impl App {
 
     /// 返回键盘上下移动经过的设置项：搜索时为搜索结果，否则为各页的全部设置项。
     fn settings_items(&self) -> Vec<Setting> {
-        let custom_font_size = self.config.markdown_custom_font_size == Some(true);
+        let custom_font_size = self.custom_markdown_size();
         let modules = self.settings_modules();
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), custom_font_size, modules)
@@ -434,6 +423,15 @@ impl App {
         self.settings.selected = first;
         self.settings.keyboard = true;
         self.focus = Focus::Settings;
+        self.settings_scroll_into_view();
+        self.request_redraw();
+    }
+
+    pub(super) fn settings_open_result(&mut self, setting: Setting) {
+        let Some(page) = setting.page() else { return };
+        self.settings_show_page(page);
+        self.settings.selected = setting;
+        self.settings.keyboard = true;
         self.settings_scroll_into_view();
         self.request_redraw();
     }
@@ -579,7 +577,7 @@ impl App {
         }
         self.settings.selected = all[next];
         self.set_recording(false);
-        self.focus = if all[next] == Setting::KeySearch {
+        self.focus = if all[next] == Setting::KeySearch && !self.settings_searching() {
             Focus::KeySearch
         } else {
             Focus::Settings
@@ -591,17 +589,27 @@ impl App {
     /// 滚动设置页，使选中的设置项进入可见范围。
     fn settings_scroll_into_view(&mut self) {
         let layout = self.settings_layout();
-        let Some(row) = layout.row(self.settings.selected) else {
-            return;
+        let setting = self.settings.selected;
+        let (rect, max_scroll) = if layout.page == SettingsPage::Agent && !layout.searching {
+            let agent = self.agent_layout(layout.body);
+            let Some(&(rect, _)) = agent.parts.iter().find(|(_, part)| {
+                matches!(*part, SettingsPart::Copy(s) | SettingsPart::Action(s) | SettingsPart::Link(s) | SettingsPart::Switch(s) if s == setting)
+            }) else { return };
+            (rect, agent.max_scroll())
+        } else {
+            let Some(row) = layout.row(setting) else {
+                return;
+            };
+            (row.row, layout.max_scroll())
         };
 
         // 行的位置已减去滚动量，先换算回内容坐标再比较；上方多露出 `SETTINGS_GROUP_GAP`，
         // 使分组的上沿可见。
-        let top = row.row.y - layout.body.y + self.settings.scroll - SETTINGS_GROUP_GAP;
-        let bottom = row.row.bottom() - layout.body.y + self.settings.scroll;
+        let top = rect.y - layout.body.y + self.settings.scroll - SETTINGS_GROUP_GAP;
+        let bottom = rect.bottom() - layout.body.y + self.settings.scroll;
 
         let scroll = scroll_to_show(self.settings.scroll, top, bottom, layout.body.h);
-        self.settings.scroll = scroll.clamp(0.0, layout.max_scroll());
+        self.settings.scroll = scroll.clamp(0.0, max_scroll);
     }
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
@@ -660,17 +668,18 @@ impl App {
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
             SettingControl::Font
+            | SettingControl::Text
             | SettingControl::Command
             | SettingControl::Action
             | SettingControl::Choice
             | SettingControl::Search
-            | SettingControl::Product
+            | SettingControl::CopyValue
             | SettingControl::Link
             | SettingControl::Button => {}
         }
     }
 
-    /// 处理「关于」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台
+    /// 处理「通用」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台
     /// 检查更新，结果显示在该页和状态栏上。
     ///
     /// 当前版本不检查更新，或正在检查、下载时忽略本次点击。
@@ -712,13 +721,15 @@ impl App {
         let setting = self.settings.selected;
 
         match setting.control() {
-            SettingControl::Font | SettingControl::Number => self.settings_start_editing(setting),
+            SettingControl::Font | SettingControl::Number | SettingControl::Text => {
+                self.settings_start_editing(setting)
+            }
             SettingControl::Switch => self.settings_toggle(setting),
             SettingControl::Command
             | SettingControl::Action
             | SettingControl::Choice
             | SettingControl::Button => self.settings_open_menu(setting),
-            SettingControl::Product => self.settings_copy_value(setting),
+            SettingControl::CopyValue => self.settings_copy_value(setting),
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper | SettingControl::Themes => self.settings_step(true),
             SettingControl::Search => self.focus = Focus::KeySearch,
@@ -728,7 +739,12 @@ impl App {
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
-            Setting::CustomFontSize => self.config.markdown_custom_font_size == Some(true),
+            Setting::RestoreWindow => self.config.restore_window != Some(false),
+            Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::StatusBar => self.status_bar_shown(),
+            Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
+            Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
+            Setting::CustomFontSize => self.custom_markdown_size(),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
@@ -779,6 +795,14 @@ impl App {
             return;
         }
         match setting {
+            Setting::RestoreWindow => self.config.restore_window = Some(on),
+            Setting::RemoteImages => {
+                self.config.markdown_remote_images = Some(on);
+                self.preview.markdown.forget_images();
+            }
+            Setting::StatusBar => self.config.status_bar = Some(on),
+            Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
+            Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::CustomFontSize => {
                 self.config.markdown_custom_font_size = Some(on);
                 if on && self.config.markdown_font_size.is_none() {
@@ -819,7 +843,7 @@ impl App {
                     if self.settings.open
                         && self.settings.selected.page() == Some(SettingsPage::Agent)
                     {
-                        self.settings_show_page(SettingsPage::Appearance);
+                        self.settings_show_page(SettingsPage::General);
                     }
                 }
             }
@@ -866,7 +890,7 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap | Setting::LineNumbers | Setting::Outline
+            Setting::Minimap | Setting::LineNumbers | Setting::Outline | Setting::StatusBar
         ) {
             self.relayout();
         }
@@ -888,28 +912,35 @@ impl App {
             self.stop_terminal();
         }
         if setting == Setting::MarkdownFocus {
-            if on {
-                if self.panels.sidebar.visible {
-                    self.set_sidebar(false);
-                    self.panels.sidebar.focus_hidden = true;
-                }
-                if matches!(
-                    self.focus,
-                    Focus::Tree | Focus::Outline | Focus::GlobalQuery
-                ) {
-                    self.focus = Focus::Editor;
-                }
-            } else if self.panels.sidebar.focus_hidden {
-                self.panels.sidebar.focus_hidden = false;
-                if self.layout.window.w == 0.0 || self.layout.window.w >= SIDEBAR_AUTO_HIDE_WIDTH {
-                    self.set_sidebar(true);
-                } else {
-                    self.panels.sidebar.auto_hidden = true;
-                }
-            }
+            self.apply_markdown_focus(on);
         }
         self.save_config();
         self.request_redraw();
+    }
+
+    fn apply_markdown_focus(&mut self, on: bool) {
+        if self.settings.standalone {
+            return;
+        }
+        if on {
+            if self.panels.sidebar.visible {
+                self.set_sidebar(false);
+                self.panels.sidebar.focus_hidden = true;
+            }
+            if matches!(
+                self.focus,
+                Focus::Tree | Focus::Outline | Focus::GlobalQuery
+            ) {
+                self.focus = Focus::Editor;
+            }
+        } else if self.panels.sidebar.focus_hidden {
+            self.panels.sidebar.focus_hidden = false;
+            if self.layout.window.w == 0.0 || self.layout.window.w >= SIDEBAR_AUTO_HIDE_WIDTH {
+                self.set_sidebar(true);
+            } else {
+                self.panels.sidebar.auto_hidden = true;
+            }
+        }
     }
 
     /// 开始编辑字体名、数字或命令：输入框中是当前的设置并全选，直接键入即替换。
@@ -929,6 +960,8 @@ impl App {
                     .unwrap_or(Config::MARKDOWN_FONT_SIZE)
             )),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
+            Setting::ImageFolder => self.config.markdown_image_folder.clone(),
+            Setting::ImageName => self.config.markdown_image_name.clone(),
             _ => self.font_setting(setting).clone(),
         };
         let mut field = TextField::default();
@@ -1056,6 +1089,19 @@ impl App {
                 self.settings.editing_original = None;
                 self.settings.error = None;
                 self.focus = Focus::Settings;
+                self.request_redraw();
+            }
+            Setting::ImageFolder | Setting::ImageName => {
+                if setting == Setting::ImageFolder {
+                    self.config.markdown_image_folder = value;
+                } else {
+                    self.config.markdown_image_name = value;
+                }
+                self.settings.editing = None;
+                self.settings.editing_original = None;
+                self.settings.error = None;
+                self.focus = Focus::Settings;
+                self.save_config();
                 self.request_redraw();
             }
             Setting::TerminalShell => {
@@ -1209,6 +1255,14 @@ impl App {
 
     /// 返回数值设置当前的显示值，以及是否已到范围的下限、上限（到限的一侧按钮变淡）。
     pub(crate) fn setting_value(&self, setting: Setting) -> (String, bool, bool) {
+        if setting == Setting::UiZoom {
+            let zoom = self.config.ui_zoom.unwrap_or(100);
+            return (
+                format!("{zoom}%"),
+                zoom <= ZOOM_STEPS[0],
+                zoom >= ZOOM_STEPS[ZOOM_STEPS.len() - 1],
+            );
+        }
         let (value, range) = match setting {
             Setting::MarkdownFontSize => (
                 self.config
@@ -1241,6 +1295,7 @@ impl App {
     /// 对字号、Tab 宽度这类数值设置加一（`up` 为 `true`）或减一，并写回配置。
     pub(super) fn settings_adjust(&mut self, setting: Setting, up: bool) {
         match setting {
+            Setting::UiZoom => return self.step_zoom(Some(up)),
             Setting::MarkdownFontSize => {
                 let current = self
                     .config
@@ -1274,41 +1329,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 选中深色（`dark`）或浅色主题列表里的第 `index` 个并记住。
-    ///
-    /// 外观固定为另一种时切过去，选中后立刻生效；跟随系统时只换该外观的主题，当前不是那种外观时
-    /// 在状态栏说明它何时生效。
-    ///
-    /// # Panics
-    ///
-    /// `index` 超出该外观主题列表的范围时 panic。
-    pub(super) fn set_named_theme(&mut self, dark: bool, index: usize) {
-        let id = crate::theme::themes(dark)[index].id.to_owned();
-        if dark {
-            self.config.dark_theme = Some(id);
-        } else {
-            self.config.light_theme = Some(id);
-        }
-        let choice = match self.theme_choice {
-            ThemeChoice::Auto => ThemeChoice::Auto,
-            _ if dark => ThemeChoice::Dark,
-            _ => ThemeChoice::Light,
-        };
-        if choice != self.theme_choice {
-            self.config.theme = Some(choice);
-        }
-        self.apply_theme(choice);
-        if self.palette.dark != dark {
-            self.flash(if dark {
-                t!("settings-theme-used-when-dark")
-            } else {
-                t!("settings-theme-used-when-light")
-            });
-        }
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 切换主题并记住选择。
     pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         if choice != self.theme_choice {
@@ -1318,11 +1338,15 @@ impl App {
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);
+        self.settings.theme_slot_dark = match choice {
+            ThemeChoice::Light => false,
+            ThemeChoice::Dark => true,
+            ThemeChoice::Auto => self.palette.dark,
+        };
         self.save_config();
         self.request_redraw();
     }
 
-    /// 切换界面语言并记住选择。
     /// 把配置中修改过的项写回配置文件，再改用文件中的配置，使程序运行期间手动修改的项生效。
     ///
     /// 写入失败时提示原因，不影响继续使用，下次写回时再写入这些项。原文件无法解析或含有注释时，
