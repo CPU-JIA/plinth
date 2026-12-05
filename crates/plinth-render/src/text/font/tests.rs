@@ -654,3 +654,36 @@ fn theme_font_slots_load_local_files_and_fall_back() {
     assert_ne!(fallback, EMPHASIS);
     assert!(fonts.needs_oblique(FontKind::BodyEmphasis, fallback, false));
 }
+
+#[test]
+fn cjk_script_routing_prefers_cjk_slots_without_displacing_latin() {
+    let latin = FontSpec::Name("Helvetica Neue".into());
+    let Some(cjk_name) = crate::installed_fonts()
+        .iter()
+        .find(|f| {
+            matches!(
+                f.name.as_str(),
+                "PingFang SC" | "Songti SC" | "Hiragino Sans GB"
+            )
+        })
+        .map(|f| f.name.clone())
+    else {
+        return;
+    };
+    let cjk = FontSpec::Name(cjk_name);
+    let mut fonts = Fonts::load_set(
+        crate::FontSet {
+            body: std::slice::from_ref(&latin),
+            body_cjk: std::slice::from_ref(&cjk),
+            ..crate::FontSet::default()
+        },
+        400,
+    )
+    .unwrap();
+    let (latin_slot, _) = fonts.resolve(FontKind::Body, 'A');
+    assert_eq!(latin_slot, BODY);
+    let (cjk_slot, cjk_glyph) = fonts.resolve(FontKind::Body, '中');
+    assert_ne!(cjk_slot, BODY);
+    assert!(fonts.cjk_listed[0].contains(&cjk_slot));
+    assert_ne!(cjk_glyph, 0);
+}

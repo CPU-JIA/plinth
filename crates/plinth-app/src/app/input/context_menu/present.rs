@@ -73,12 +73,9 @@ impl App {
                     return;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                SettingsPart::ThemeCard(index) => {
-                    if let Some(custom_index) = self
-                        .theme_gallery_items()
-                        .get(index)
-                        .and_then(|item| item.custom_index)
-                    {
+                SettingsPart::Action(setting @ (Setting::LightTheme | Setting::DarkTheme)) => {
+                    let dark = setting == Setting::DarkTheme;
+                    if let Some(custom_index) = self.active_custom_theme_index(dark) {
                         self.open_context_menu(MenuTarget::CustomTheme(custom_index), (x, y));
                     }
                     return;
@@ -261,6 +258,23 @@ impl App {
                 MenuEntry::Item(MenuCommand::RevealTheme, true),
                 MenuEntry::Item(MenuCommand::RemoveTheme, true),
             ],
+            MenuTarget::LightTheme | MenuTarget::DarkTheme => {
+                let dark = matches!(target, MenuTarget::DarkTheme);
+                let mut entries: Vec<MenuEntry> = (0
+                    ..crate::theme::registry::ThemeRegistry::builtins(dark).len())
+                    .map(|i| MenuEntry::Item(MenuCommand::ThemeBuiltin(i), true))
+                    .collect();
+                let custom: Vec<_> = self
+                    .themes
+                    .custom_entries(dark)
+                    .map(|(index, _)| MenuEntry::Item(MenuCommand::ThemeCustom(index), true))
+                    .collect();
+                if !custom.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                    entries.extend(custom);
+                }
+                entries
+            }
             MenuTarget::BodyFont => body_font_menu(),
             MenuTarget::CodeFont => code_font_menu(self.config.editor_font.as_deref()),
             MenuTarget::LineHeight => line_height_menu(),
@@ -621,6 +635,8 @@ impl App {
         let right_aligned = matches!(
             target,
             MenuTarget::TabList
+                | MenuTarget::LightTheme
+                | MenuTarget::DarkTheme
                 | MenuTarget::BodyFont
                 | MenuTarget::CodeFont
                 | MenuTarget::LineHeight
@@ -639,6 +655,8 @@ impl App {
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = match target {
+            MenuTarget::LightTheme => Some(Setting::LightTheme),
+            MenuTarget::DarkTheme => Some(Setting::DarkTheme),
             MenuTarget::BodyFont => Some(Setting::BodyFont),
             MenuTarget::CodeFont => Some(Setting::CodeFont),
             MenuTarget::LineHeight => Some(Setting::LineHeight),

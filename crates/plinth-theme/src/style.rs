@@ -49,19 +49,35 @@ pub struct FontAsset {
 /// 各排版槽位的首选字体列表及随包字体。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThemeFonts {
-    /// 正文字体。
+    /// 正文字体（含西文与通用回退）。
     pub body: Vec<String>,
-    /// 标题字体。
+    /// 正文中日韩文字优先字体。
+    pub body_cjk: Vec<String>,
+    /// 标题字体（含西文与通用回退）。
     pub heading: Vec<String>,
-    /// 等宽字体。
+    /// 标题中日韩文字优先字体。
+    pub heading_cjk: Vec<String>,
+    /// 等宽字体（含西文与通用回退）。
     pub mono: Vec<String>,
+    /// 等宽中日韩文字优先字体。
+    pub mono_cjk: Vec<String>,
     /// 强调字体。
     pub emphasis: Vec<String>,
     /// 随包提供的字体。
     pub assets: Vec<FontAsset>,
 }
 
-/// 标题横线。
+/// 标题对齐方式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeadingAlign {
+    /// 左对齐。
+    #[default]
+    Left,
+    /// 居中对齐。
+    Center,
+}
+
+/// 标题横线或装饰。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadingRule {
     /// 无横线。
@@ -70,6 +86,8 @@ pub enum HeadingRule {
     Below,
     /// 标题下方画两条线。
     Double,
+    /// 左对齐时在标题左侧画竖色条；居中时在下方画短装饰条。
+    LeftBar,
 }
 
 /// 引用块的样式。
@@ -104,6 +122,20 @@ pub enum TableStyle {
     Horizontal,
     /// 交替行底色。
     Striped,
+    /// 网格线框同时保留交替行底色。
+    GridStriped,
+}
+
+/// 无序列表首层项目符号样式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListBullet {
+    /// 实心圆点。
+    #[default]
+    Disc,
+    /// 短横线。
+    Dash,
+    /// 实心方块。
+    Square,
 }
 
 /// 链接下划线的显示时机。
@@ -135,6 +167,8 @@ pub struct HeadingStyle {
     pub margin_bottom: Option<f32>,
     /// 标题下方横线。
     pub rule: HeadingRule,
+    /// 标题对齐方式。
+    pub align: HeadingAlign,
 }
 
 /// Markdown 元素的配色覆盖。空值使用解析后配色的派生色。
@@ -162,10 +196,16 @@ pub struct DocColors {
     pub code_border: Option<Rgba>,
     /// 表头背景。
     pub table_head: Option<Rgba>,
+    /// 表头文字。
+    pub table_head_text: Option<Rgba>,
+    /// 斑马纹交替行底色。
+    pub table_stripe: Option<Rgba>,
     /// 表格外框。
     pub table_border: Option<Rgba>,
     /// 表格内部分隔线。
     pub table_line: Option<Rgba>,
+    /// 列表项目符号与序号色。
+    pub list_marker: Option<Rgba>,
     /// 分割线。
     pub hr: Option<Rgba>,
     /// 链接文字。
@@ -189,6 +229,8 @@ pub struct TypesetStyle {
     pub font_size: Option<f32>,
     /// 正文行高倍数。
     pub line_height: f32,
+    /// 字间距（em）。
+    pub letter_spacing: f32,
     /// 段落间距（em）。
     pub paragraph_gap: f32,
     /// 正文最大宽度（逻辑像素）。
@@ -201,6 +243,10 @@ pub struct TypesetStyle {
     pub quote_bar_width: Option<f32>,
     /// 引用全文缩进（逻辑像素）；空值按正文比例。
     pub quote_indent: Option<f32>,
+    /// 引用背景圆角。
+    pub quote_radius: f32,
+    /// 行内代码字号比例。
+    pub inline_code_scale: f32,
     /// 行内代码圆角。
     pub inline_code_radius: f32,
     /// 代码块种类。
@@ -217,6 +263,12 @@ pub struct TypesetStyle {
     pub table_scale: f32,
     /// 表格圆角。
     pub table_radius: f32,
+    /// 列表首层项目符号样式。
+    pub list_bullet: ListBullet,
+    /// 列表缩进倍数（em）；空值使用引擎默认值 2.0。
+    pub list_indent: Option<f32>,
+    /// 列表项间距（em）；空值使用引擎默认值。
+    pub list_gap: Option<f32>,
     /// 分割线厚度。
     pub hr_height: f32,
     /// 分割线上下空白（em）；空值使用引擎默认值。
@@ -234,6 +286,7 @@ impl TypesetStyle {
     pub const BUILTIN: Self = Self {
         font_size: None,
         line_height: 1.5,
+        letter_spacing: 0.0,
         paragraph_gap: 1.0,
         content_width: None,
         headings: [
@@ -247,6 +300,8 @@ impl TypesetStyle {
         quote: QuoteStyle::Bar,
         quote_bar_width: None,
         quote_indent: None,
+        quote_radius: 4.0,
+        inline_code_scale: 0.85,
         inline_code_radius: 4.0,
         code: CodeStyle::Flat,
         code_scale: 0.85,
@@ -255,6 +310,9 @@ impl TypesetStyle {
         table: TableStyle::Grid,
         table_scale: 0.875,
         table_radius: 6.0,
+        list_bullet: ListBullet::Disc,
+        list_indent: None,
+        list_gap: None,
         hr_height: 2.0,
         hr_margin: None,
         link_underline: LinkUnderline::Default,
@@ -271,6 +329,7 @@ const fn heading(scale: f32, rule: HeadingRule) -> HeadingStyle {
         margin_top: None,
         margin_bottom: None,
         rule,
+        align: HeadingAlign::Left,
     }
 }
 

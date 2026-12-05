@@ -67,6 +67,25 @@ impl App {
                     tooltip: Some(full),
                 }
             }
+            MenuCommand::ThemeBuiltin(i) => {
+                let dark = matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::DarkTheme)
+                );
+                let title = crate::theme::registry::ThemeRegistry::builtins(dark)
+                    .get(i)
+                    .map(|t| t.meta.name.as_str())
+                    .unwrap_or_default();
+                MenuLabel::plain(title)
+            }
+            MenuCommand::ThemeCustom(index) => {
+                let title = self
+                    .themes
+                    .custom_by_index(index)
+                    .map(|t| t.meta.name.as_str())
+                    .unwrap_or_default();
+                MenuLabel::plain(title)
+            }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) => self.tab_list_label(i),

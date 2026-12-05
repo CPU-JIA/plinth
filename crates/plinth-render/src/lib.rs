@@ -257,6 +257,12 @@ pub struct FontSet<'a> {
     pub heading: &'a [FontSpec],
     /// Markdown 强调字体。
     pub emphasis: &'a [FontSpec],
+    /// 正文中日韩文字优先字体。
+    pub body_cjk: &'a [FontSpec],
+    /// 标题中日韩文字优先字体。
+    pub heading_cjk: &'a [FontSpec],
+    /// 等宽中日韩文字优先字体。
+    pub mono_cjk: &'a [FontSpec],
 }
 
 /// 渲染器：持有字体、字形缓存和呈现目标，负责整帧的绘制与呈现。

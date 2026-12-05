@@ -352,10 +352,12 @@ impl App {
             self.gutter_width(),
             status_height,
         );
-        if self.writing_workspace() && crate::layout::traffic_lights_end() > 0.0 {
-            // Keep one small gap from the native window buttons in both sidebar states.
+        let lights = crate::layout::traffic_lights_end();
+        if self.writing_workspace() && lights > 0.0 {
+            // Keep an 8 px outer margin from the native window buttons outside the button's
+            // inner padding in both sidebar states.
             let l = &mut self.layout;
-            l.sidebar_button.x -= LIGHTS_GAP - 8.0;
+            l.sidebar_button.x = lights + 8.0;
             let right = l.tabs.right();
             l.tabs.x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
             l.tabs.w = (right - l.tabs.x).max(0.0);

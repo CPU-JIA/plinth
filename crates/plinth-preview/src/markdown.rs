@@ -8,7 +8,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 
 pub(crate) use crate::markdown_options as options;
 
@@ -37,6 +39,63 @@ pub fn parse(text: &str) -> Markdown {
         builder.step(event, range);
     }
     builder.finish(text)
+}
+
+/// Preserve currency symbols when a potential closing dollar sign precedes a digit.
+pub(crate) fn source_events(
+    text: &str,
+    options: Options,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    Parser::new_ext(text, options)
+        .into_offset_iter()
+        .map(move |(event, range)| {
+            let event = if matches!(event, Event::InlineMath(_))
+                && text
+                    .as_bytes()
+                    .get(range.end)
+                    .is_some_and(u8::is_ascii_digit)
+            {
+                Event::Text(text[range.clone()].into())
+            } else {
+                event
+            };
+            (event, range)
+        })
+}
+
+/// Source extent, info string, and code content of one fenced block.
+pub struct CodeFence<'a> {
+    /// The range includes both fence lines when the closing fence is present.
+    pub source: Range<usize>,
+    /// The parser's language and attributes from the opening line.
+    pub info: pulldown_cmark::CowStr<'a>,
+    /// The source range covering the code lines, without the fence lines.
+    pub content: Option<Range<usize>>,
+}
+
+/// Find fenced code using the same block syntax as the preview.
+pub fn code_fences(text: &str) -> impl Iterator<Item = CodeFence<'_>> + '_ {
+    let mut fence: Option<CodeFence<'_>> = None;
+    Parser::new_ext(text, options())
+        .into_offset_iter()
+        .filter_map(move |(event, range)| match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                fence = Some(CodeFence {
+                    source: range,
+                    info,
+                    content: None,
+                });
+                None
+            }
+            Event::Text(_) => {
+                if let Some(fence) = &mut fence {
+                    fence.content.get_or_insert(range.clone()).end = range.end;
+                }
+                None
+            }
+            Event::End(TagEnd::CodeBlock) => fence.take(),
+            _ => None,
+        })
 }
 
 /// 正在收集行内文字的块。
@@ -488,6 +547,13 @@ impl Builder<'_> {
                         .take_while(|&b| matches!(b, b' ' | b'\t'))
                         .count();
                     range.end += spaces;
+                    // 松散列表的段落范围可能包含任务记号，复选框由列表项单独绘制。
+                    if let Some(Container::Item(Some((_, marker)), _)) = self.stack.last()
+                        && range.contains(marker)
+                        && let Some(body) = self.source.get(marker + "[ ]".len()..range.end)
+                    {
+                        range.start = range.end - body.trim_start_matches([' ', '\t']).len();
+                    }
                 }
                 if !inline.is_blank() || !inline.images.is_empty() {
                     self.push_block(Block::Paragraph(inline));

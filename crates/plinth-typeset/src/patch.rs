@@ -393,7 +393,8 @@ impl Cx<'_, '_> {
         }
 
         let base = self.base;
-        let indent = base * 2.0;
+        let indent = base * self.style.list_indent.unwrap_or(2.0);
+        let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
         let content_x = indent;
         let room = (width - indent).max(1.0);
         let inner = Env {
@@ -445,9 +446,13 @@ impl Cx<'_, '_> {
             }
             (None, Some(start)) => {
                 let marker = format!("{}.", start + k as u64);
-                item_out
-                    .items
-                    .push(self.marker(&marker, content_x, item_top, baseline, env.color));
+                item_out.items.push(self.marker(
+                    &marker,
+                    content_x,
+                    item_top,
+                    baseline,
+                    marker_color,
+                ));
             }
             (None, None) => self.bullet(content_x, item_top, baseline, env, &mut item_out.items),
         }

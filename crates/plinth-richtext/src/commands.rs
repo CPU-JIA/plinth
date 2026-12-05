@@ -260,6 +260,8 @@ impl TableStepPlan {
 pub struct EnterPlan {
     /// 需要替换的文档字符范围。
     pub replace: Range<usize>,
+    /// 空列表项退层并移动到父列表末尾时，原空项及换行的范围。
+    pub remove_before: Option<Range<usize>>,
     /// 替换文本：前 `generated_len` 字节为新生成的文本（需按文档行尾风格转换 `\n`），
     /// 之后的部分为后续列表重编号期间复制的原文（保持原有换行）。
     pub text: String,
@@ -288,13 +290,20 @@ impl EnterPlan {
         let ending = line_ending.as_str();
         let mut inserted = self.text[..self.generated_len].replace('\n', ending);
         inserted.push_str(&self.text[self.generated_len..]);
-        let change = Change {
+        let mut changes = vec![Change {
             start: self.replace.start,
             removed: rope.slice(self.replace.clone()).to_string(),
             inserted,
-        };
+        }];
+        if let Some(range) = self.remove_before {
+            changes.push(Change {
+                start: range.start,
+                removed: rope.slice(range).to_string(),
+                inserted: String::new(),
+            });
+        }
         Transaction::new(
-            vec![change],
+            changes,
             before,
             Selection::point(self.caret),
             EditKind::Other,
@@ -581,9 +590,59 @@ pub fn plan_table_line_break(
     leaf: Option<&LiveLeaf>,
     selection: Selection,
 ) -> Option<EditPlan> {
+    table_edit_context(rope, leaf, selection)?;
+    let from = selection.from();
+    Some(EditPlan {
+        replace: selection.range(),
+        insert: "<br>".to_owned(),
+        selection: Selection::point(from + 4),
+        paste: false,
+        slide: false,
+    })
+}
+
+/// Encode ordinary text pasted into a single table cell without changing its row or columns.
+pub fn plan_table_paste(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+    content: &str,
+) -> Option<String> {
+    let (line, from, to) = table_edit_context(rope, leaf, selection)?;
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    let mut encoded = String::with_capacity(content.len());
+    let mut escaped = line[..from]
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'\\')
+        .count()
+        % 2
+        != 0;
+    for ch in content.chars() {
+        match ch {
+            '\n' => encoded.push_str("<br>"),
+            '|' if !escaped => encoded.push_str("\\|"),
+            _ => encoded.push(ch),
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    if encoded.ends_with('\\') && line[to..].starts_with('|') {
+        // Keep a pasted backslash from escaping the existing cell separator.
+        encoded.push(' ');
+    }
+    Some(encoded)
+}
+
+fn table_edit_context(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+) -> Option<(String, usize, usize)> {
     let leaf = leaf.filter(|l| l.table)?;
-    let chars = rope.len_chars();
-    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let (from, to) = (selection.from(), selection.to());
+    if to > rope.len_chars() {
+        return None;
+    }
     let line = rope.char_to_line(from);
     if rope.char_to_line(to) != line {
         return None;
@@ -602,13 +661,7 @@ pub fn plan_table_line_break(
     cells::cells(&text)
         .into_iter()
         .find(|c| c.segment.start <= a && b <= c.segment.end)?;
-    Some(EditPlan {
-        replace: from..to,
-        insert: "<br>".to_owned(),
-        selection: Selection::point(from + 4),
-        paste: false,
-        slide: false,
-    })
+    Some((text, a, b))
 }
 
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。
@@ -656,24 +709,58 @@ pub fn plan_enter(
         enter::enter(&before, &after, next, above.iter().map(String::as_str))
     };
 
-    let a_byte = from - edit.before;
-    let b_byte = if edit.after > after.len() && to_line + 1 < rope.len_lines() {
-        rope.line_to_byte(to_line + 1)
+    // A promoted empty item belongs after its parent's remaining children.
+    let following = || (to_line + 1..rope.len_lines()).map(|line| line_text(rope, line));
+    let outdent = if !shift && selection.is_empty() && from == to && edit.before > 0 {
+        enter::outdent_continuation_lines(&before, &edit.text, &after, following())
     } else {
-        (to + edit.after).min(rope.len_bytes())
+        0
+    };
+    // Keep the existing task's indented blocks attached when opening a sibling.
+    let continuation = if !shift && selection.is_empty() && from == to && after.is_empty() {
+        enter::task_continuation_lines(&before, following())
+    } else {
+        0
+    };
+    let insert_line = to_line + continuation + outdent;
+    let remove_before =
+        (outdent > 0).then(|| rope.byte_to_char(start)..rope.line_to_char(to_line + 1));
+    let (from, to) = if insert_line > to_line {
+        let end = rope.char_to_byte(line_end(rope, insert_line));
+        (end, end)
+    } else {
+        (from, to)
+    };
+    let (a_byte, b_byte) = if remove_before.is_some() {
+        (from, to)
+    } else {
+        let b = if edit.after > after.len() && to_line + 1 < rope.len_lines() {
+            rope.line_to_byte(to_line + 1)
+        } else {
+            (to + edit.after).min(rope.len_bytes())
+        };
+        (from - edit.before, b)
     };
     let item = edit.text.rsplit('\n').next().unwrap_or_default();
-    let below = (to_line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-    let changes = if shift || !edit.text.contains('\n') {
+    let below = (insert_line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+    let changes = if shift || (outdent == 0 && !edit.text.contains('\n')) {
         Vec::new()
     } else {
         enter::renumber(item, below)
     };
-    let mut text = edit.text.clone();
+    let ending = line_ending.as_str();
+    let mut text = String::new();
+    if remove_before.is_some() {
+        text.push('\n');
+    }
+    text.push_str(&edit.text);
+    let primary_len = text.len();
+    let caret_len = text.replace('\n', ending).chars().count();
     text.push_str(trailing);
+    let generated_len = text.len();
     let mut end_byte = b_byte;
     for (i, range, number) in changes {
-        let line_start = rope.line_to_byte(to_line + 1 + i);
+        let line_start = rope.line_to_byte(insert_line + 1 + i);
         text.push_str(
             &rope
                 .byte_slice(end_byte..line_start + range.start)
@@ -685,15 +772,15 @@ pub fn plan_enter(
     let (a, b) = (rope.byte_to_char(a_byte), rope.byte_to_char(end_byte));
     let opens_empty_paragraph =
         a == b && selection.is_empty() && after.is_empty() && edit.text == "\n\n";
-    let ending = line_ending.as_str();
-    let caret = a + edit.text.replace('\n', ending).chars().count();
-    let generated_len = edit.text.len() + trailing.len();
-    let explicit_transaction = text.len() > edit.text.len() || op_range != selection.range();
+    let caret = a + caret_len - remove_before.as_ref().map_or(0, Range::len);
+    let explicit_transaction =
+        insert_line > to_line || text.len() > primary_len || op_range != selection.range();
     Some(EnterPlan {
         replace: a..b,
+        remove_before,
         text,
         generated_len,
-        primary_len: edit.text.len(),
+        primary_len,
         caret,
         opens_empty_paragraph,
         trailing_len: trailing.len(),
@@ -971,18 +1058,22 @@ pub fn plan_backspace(
     let start = rope.line_to_byte(line);
     let text = line_text(rope, line);
     let at = (caret - start).min(text.len());
-    let before = text[..at].to_owned();
-    if let Some(edit) = enter::backspace(&before) {
+    let (before, after) = text.split_at(at);
+    let task = enter::backspace_empty_task(before, after);
+    let keeps_indent = task.is_some();
+    if let Some(edit) = task.or_else(|| enter::backspace(before)) {
         let a_byte = caret - edit.before;
+        let b_byte = caret + edit.after;
         let a = rope.byte_to_char(a_byte);
-        let b = rope.byte_to_char(caret);
-        if text[at..].trim().is_empty() {
+        let b = rope.byte_to_char(b_byte);
+        if after.trim().is_empty() {
             let mut stripped = before[..before.len() - edit.before].to_owned();
             stripped.push_str(&edit.text);
             if enter::list_prefix(&stripped).is_none() {
-                if enter::list_prefix(&before).is_some() {
-                    let (_, indent_len) = enter::margins(&before);
-                    if indent_len > 0
+                if enter::list_prefix(before).is_some() {
+                    let (_, indent_len) = enter::margins(before);
+                    if !keeps_indent
+                        && indent_len > 0
                         && let Some(Some(plan)) =
                             plan_list_shift(rope, Selection::point(caret_char), leaf, true)
                     {
@@ -993,10 +1084,10 @@ pub fn plan_backspace(
                         });
                     }
                     let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-                    let changes = enter::renumber_after_removal(&before, below);
+                    let changes = enter::renumber_after_removal(before, below);
                     if !changes.is_empty() {
                         let mut combined = String::new();
-                        let mut end_byte = caret;
+                        let mut end_byte = b_byte;
                         for (i, range, number) in changes {
                             let line_start = rope.line_to_byte(line + 1 + i);
                             combined.push_str(
@@ -1021,10 +1112,10 @@ pub fn plan_backspace(
                     });
                 }
                 let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-                let changes = enter::renumber_after_removal(&before, below);
+                let changes = enter::renumber_after_removal(before, below);
                 if !changes.is_empty() {
                     let mut combined = edit.text.clone();
-                    let mut end_byte = caret;
+                    let mut end_byte = b_byte;
                     for (i, range, number) in changes {
                         let line_start = rope.line_to_byte(line + 1 + i);
                         combined.push_str(

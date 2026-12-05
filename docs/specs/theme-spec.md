@@ -44,12 +44,19 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 - 颜色支持 `#RRGGBB`、`#RRGGBBAA` 和 `rgba(r, g, b, a)`。
   界面、语法和元素颜色也可引用同一变体中的 `$frame`、`$card`、`$popup`、
   `$text`、`$text_muted`、`$text_dim`、`$accent`、`$accent_fill`、`$border`。
-- `[typography]` 设置正文、标题、等宽和强调字体候选，以及字号、行高、段距和最大正文宽度。
+- `[typography]` 设置正文、标题、等宽和强调字体候选，以及字号、行高、字间距
+  （`letter_spacing`，单位 em）、段距和最大正文宽度。除 `body_font` / `heading_font` /
+  `mono_font` 外，也可分别声明 `*_latin_font` 与 `*_cjk_font` 显式拆分西文和中日韩文字族；
   字族可以写成一个字符串或按优先级排列的数组。外部主题的默认字号、行高、段距和内容宽度
   分别为 16、1.5、1.0 em 和 720 逻辑像素。
-- `[elements]` 配置标题、引用、行内代码、代码块、表格、分割线、链接、加粗、强调、
-  高亮和提示块。`[elements.headings]` 提供各级标题的共同参数，`[elements.h1]`
-  至 `[elements.h6]` 可覆盖。明暗变体的 `elements` 只接受颜色字段。
+- `[elements]` 配置标题、引用、行内代码、代码块、表格、列表、分割线、链接、加粗、强调、
+  高亮和提示块。`[elements.headings]` 提供各级标题的共同参数（含 `align = "left" | "center"`），
+  `[elements.h1]` 至 `[elements.h6]` 可覆盖 `scale`、`weight`、`line_height`、`align`、
+  `rule = "none" | "below" | "double" | "left_bar"` 等。`[elements.table]` 支持
+  `style = "grid" | "horizontal" | "striped" | "grid_striped"`、`header_color`、
+  `stripe_bg`；`[elements.list]` 支持 `bullet = "disc" | "dash" | "square"`、`color`、
+  `indent`、`gap`；`[elements.inline_code]` 支持 `scale`；`[elements.blockquote]` 支持
+  `radius`。明暗变体的 `elements` 只接受颜色字段。
 - 每个 `[[fonts]]` 声明 `family` 和 `src`，可另外声明 `weight`、`style`、
   `license`。`src` 是包内 `.ttf`、`.otf` 或 `.ttc`，同名字族的随包字体优先，
   缺字时继续尝试后续候选和系统字体。`em.style = "font"` 使用强调字族，缺字时回退斜体。

@@ -505,6 +505,14 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         }
         SettingControl::Choice => {
             let (text, dim) = match row.setting {
+                Setting::LightTheme => (
+                    app.theme_dropdown_label(false),
+                    app.theme_choice == ThemeChoice::Dark,
+                ),
+                Setting::DarkTheme => (
+                    app.theme_dropdown_label(true),
+                    app.theme_choice == ThemeChoice::Light,
+                ),
                 Setting::Language => (
                     crate::layout::language_label(app.config.language.unwrap_or_default())
                         .to_owned(),
@@ -589,7 +597,15 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 }
                 _ => (String::new(), false),
             };
-            super::controls::popup_value(app, frame, row.control, &text, dim, hovered, clip);
+            super::controls::popup_value(
+                app,
+                frame,
+                row.control,
+                &text,
+                dim,
+                hovered && !dim,
+                clip,
+            );
             None
         }
         SettingControl::Switch => {

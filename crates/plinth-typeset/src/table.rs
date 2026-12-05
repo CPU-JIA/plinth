@@ -32,12 +32,13 @@ impl Cx<'_, '_> {
                 first_baseline: None,
             };
         }
+        let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             font: FontKind::Body,
             weight: None,
             size: base,
             bold: header,
-            color: env.color,
+            color: if header { head_text_color } else { env.color },
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
@@ -45,9 +46,7 @@ impl Cx<'_, '_> {
         let live = self.caret_cell();
         // 输入领先于异步解析时，将位于当前编辑单元格之后的静态单元格源码起点按当前长度差平移，
         // 避免刚输入的多字节字符（如中文）与下一列未平移的旧起点撞车导致光标跳列。
-        let live_delta = self.raw.as_ref().map_or(0isize, |raw| {
-            raw.leaf.end as isize - raw.parsed_end as isize
-        });
+        let live_delta = self.raw.as_ref().map_or(0, |raw| raw.source_delta);
         let has_images = rows.iter().flatten().any(|cell| !cell.images.is_empty());
         let (min, max, col_bounds) =
             self.column_bounds_cached(rows, cols, &live, pad_x, has_images, |r, c| {
@@ -122,7 +121,10 @@ impl Cx<'_, '_> {
                 radius: 0.0,
             });
         }
-        if self.style.table == plinth_theme::TableStyle::Grid {
+        if matches!(
+            self.style.table,
+            plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
+        ) {
             let mut col_x = x;
             for w in &widths[..widths.len().saturating_sub(1)] {
                 col_x += w;
@@ -220,12 +222,13 @@ impl Cx<'_, '_> {
         live_delta: isize,
         out: &mut Vec<Item>,
     ) -> (f32, Option<f32>) {
+        let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             font: FontKind::Body,
             weight: None,
             size: base,
             bold: header,
-            color: env.color,
+            color: if header { head_text_color } else { env.color },
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
@@ -312,12 +315,16 @@ impl Cx<'_, '_> {
                     radii: [self.style.table_radius, self.style.table_radius, 0.0, 0.0],
                 },
             );
-        } else if self.style.table == plinth_theme::TableStyle::Striped && r % 2 == 1 {
+        } else if matches!(
+            self.style.table,
+            plinth_theme::TableStyle::Striped | plinth_theme::TableStyle::GridStriped
+        ) && r % 2 == 1
+        {
             out.insert(
                 start,
                 Item::Fill {
                     rect: Rect::new(x, top, total, row_h),
-                    color: self.colors.table_head,
+                    color: self.colors.table_stripe,
                     radius: 0.0,
                 },
             );
@@ -350,13 +357,10 @@ impl Cx<'_, '_> {
         let cell = (!content.is_empty()).then(|| {
             let caret = raw.caret.saturating_sub(start).min(content.len());
             let preedit = raw.preedit.as_deref();
-            let mut block =
-                plinth_preview::markdown::reveal::reveal(content, Some(caret), preedit, false);
-            let (Block::Paragraph(inline) | Block::Heading(_, inline)) = &mut block else {
-                unreachable!("reveal 只排出段落、标题");
-            };
+            let mut inline =
+                plinth_preview::markdown::reveal::reveal_table_cell(content, caret, preedit);
             inline.source = start;
-            std::mem::take(inline)
+            inline
         });
         self.preedit |= cell.is_some() && raw.preedit.is_some();
         Some((r, c, start, cell))

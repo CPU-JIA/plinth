@@ -204,6 +204,10 @@ pub enum MenuCommand {
     /// 从本机主题目录移除自定义主题包。
     #[cfg(not(target_arch = "wasm32"))]
     RemoveTheme,
+    /// 设置外观页中「浅色/深色主题」菜单的一项内置主题。
+    ThemeBuiltin(usize),
+    /// 设置外观页中「浅色/深色主题」菜单的一项自定义主题。
+    ThemeCustom(usize),
     /// 设置外观页中「正文字体」菜单的「自动（跟随主题）」。
     BodyFontDefault,
     /// 设置外观页中「正文字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
@@ -452,6 +456,7 @@ impl MenuCommand {
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RemoveTheme => t!("settings-theme-remove"),
+            MenuCommand::ThemeBuiltin(_) | MenuCommand::ThemeCustom(_) => "",
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
             | MenuCommand::LineHeight(None)
@@ -651,9 +656,13 @@ pub enum MenuTarget {
     AutoSave,
     SettingsLanguage,
     OpenFolderMode,
-    /// 外观设置中右键自定义主题卡片弹出的操作菜单（索引指向 `ThemeRegistry::custom`）。
+    /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
     #[cfg(not(target_arch = "wasm32"))]
     CustomTheme(usize),
+    /// 设置外观页中的「浅色主题」。
+    LightTheme,
+    /// 设置外观页中的「深色主题」。
+    DarkTheme,
     /// 设置外观页中的「正文字体」。
     BodyFont,
     /// 设置外观页中的「代码字体」。

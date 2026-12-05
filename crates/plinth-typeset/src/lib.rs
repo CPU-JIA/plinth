@@ -889,7 +889,7 @@ impl Cx<'_, '_> {
             self.raw
                 .as_ref()
                 .filter(|r| r.done)
-                .map(|r| r.leaf.end as isize - r.parsed_end as isize)
+                .map(|r| r.source_delta)
                 .filter(|&d| d != 0)
         })
         .flatten();
@@ -1009,50 +1009,6 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 画无序列表项的记号：第一层实心圆点，第二层空心圆圈，更深的层实心方块。
-    ///
-    /// 记号画成图形而不是文字：符号字形的大小、位置随字体变化，中文字体中的 `•` 常常偏小、
-    /// 偏低。记号的中心与该项第一行文字的中部对齐，位于缩进的中间偏右。
-    fn bullet(
-        &mut self,
-        content_x: f32,
-        top: f32,
-        baseline: Option<f32>,
-        env: Env,
-        out: &mut Vec<Item>,
-    ) {
-        let base = self.base;
-        let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-        let cx = content_x - base * 0.75;
-        let color = env.color;
-        match env.depth {
-            0 => {
-                let r = base * 0.17;
-                out.push(Item::Fill {
-                    rect: Rect::new(cx - r, mid - r, r * 2.0, r * 2.0),
-                    color,
-                    radius: r,
-                });
-            }
-            1 => {
-                let r = base * 0.16;
-                out.push(Item::path(
-                    vec![Stroke::Circle(cx, mid, r)],
-                    (base * 0.08).max(1.0),
-                    color,
-                ));
-            }
-            _ => {
-                let side = base * 0.3;
-                out.push(Item::Fill {
-                    rect: Rect::new(cx - side / 2.0, mid - side / 2.0, side, side),
-                    color,
-                    radius: 1.0,
-                });
-            }
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
@@ -1065,7 +1021,9 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
-        let indent = base * 2.0;
+        let indent = base * self.style.list_indent.unwrap_or(2.0);
+        let list_gap = self.style.list_gap.unwrap_or(LIST_GAP);
+        let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
         let content_x = x + indent;
         let room = (width - indent).max(1.0);
         let inner = Env {
@@ -1087,7 +1045,7 @@ impl Cx<'_, '_> {
         let mut first_baseline = None;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                top += base * LIST_GAP;
+                top += base * list_gap;
             }
             let item_top = top;
             let item_start = out.items.len() as u32;
@@ -1126,7 +1084,7 @@ impl Cx<'_, '_> {
                 (None, Some(start)) => {
                     let marker = format!("{}.", start + i as u64);
                     out.items
-                        .push(self.marker(&marker, content_x, top, baseline, env.color));
+                        .push(self.marker(&marker, content_x, top, baseline, marker_color));
                 }
                 (None, None) => self.bullet(content_x, top, baseline, env, &mut out.items),
             }
@@ -1161,7 +1119,7 @@ impl Cx<'_, '_> {
                 .raw
                 .as_ref()
                 .filter(|r| r.done)
-                .map_or(0, |r| r.leaf.end as isize - r.parsed_end as isize);
+                .map_or(0, |r| r.source_delta);
             out.patch = Some(Box::new(block::PatchIndex::List(block::ListPatch {
                 start,
                 width,
@@ -1207,11 +1165,16 @@ impl Cx<'_, '_> {
                     .trim_end_matches('\r')
             })
             .unwrap_or("");
-        let chars: Vec<char> = line_text
+        let quote = self.raw.as_ref().and_then(|raw| {
+            let (row, prefix, _) = raw.active_quote_blank()?;
+            (row == source).then_some((prefix, raw.blank_quote_x.unwrap_or(x)))
+        });
+        let (prefix, x) = quote.unwrap_or((0, if line_text.is_empty() { 0.0 } else { x }));
+        let chars: Vec<char> = line_text[prefix..]
             .chars()
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
-        let source = u32::try_from(source).unwrap_or(0);
+        let source = u32::try_from(source + prefix).unwrap_or(0);
         let baseline = |top: f32| top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
         let base_top = y + gap;
         if chars.is_empty() {

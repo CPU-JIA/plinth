@@ -108,11 +108,7 @@ fn plinth_themes_are_comfortable_and_readable() {
             );
         }
     }
-    for entry in LIGHT_THEMES
-        .iter()
-        .chain(&DARK_THEMES)
-        .filter(|entry| entry.id != "plinth-day")
-    {
+    for entry in LIGHT_THEMES.iter().chain(&DARK_THEMES) {
         let report = validate(&Theme::builtin(entry));
         assert!(report.passed(), "{}: {:?}", entry.id, report.errors);
     }
@@ -314,4 +310,72 @@ fn builtin_themes_keep_clean_default_typography_and_aliases() {
     assert_eq!(theme_index(true, Some("dusk")), 1);
     assert_eq!(theme_index(true, Some("ink")), 2);
     assert_eq!(theme_index(true, Some("unknown-theme")), 0);
+}
+
+#[test]
+fn resolves_extended_fine_grained_typography_and_elements() {
+    let source = format!(
+        r##"{MINIMAL}
+[typography]
+body_latin_font = "Georgia"
+body_cjk_font = "Songti SC"
+heading_latin_font = ["Inter", "Helvetica Neue"]
+heading_cjk_font = "PingFang SC"
+mono_latin_font = "JetBrains Mono"
+mono_cjk_font = "PingFang SC"
+letter_spacing = 0.03
+
+[elements.headings]
+align = "left"
+
+[elements.h1]
+align = "center"
+rule = "left_bar"
+line_height = 1.15
+
+[elements.h2]
+rule = "left_bar"
+
+[elements.blockquote]
+radius = 8
+
+[elements.inline_code]
+scale = 0.9
+
+[elements.table]
+style = "grid_striped"
+header_color = "$accent"
+stripe_bg = "#f7f7f7"
+
+[elements.list]
+bullet = "dash"
+color = "$accent"
+indent = 2.4
+gap = 0.45
+"##
+    );
+    let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
+    assert_eq!(theme.fonts.body, vec!["Georgia"]);
+    assert_eq!(theme.fonts.body_cjk, vec!["Songti SC"]);
+    assert_eq!(theme.fonts.heading, vec!["Inter", "Helvetica Neue"]);
+    assert_eq!(theme.fonts.heading_cjk, vec!["PingFang SC"]);
+    assert_eq!(theme.fonts.mono, vec!["JetBrains Mono"]);
+    assert_eq!(theme.fonts.mono_cjk, vec!["PingFang SC"]);
+
+    let v = theme.variant(false).unwrap();
+    assert!((v.style.letter_spacing - 0.03).abs() < f32::EPSILON);
+    assert_eq!(v.style.headings[0].align, HeadingAlign::Center);
+    assert_eq!(v.style.headings[0].rule, HeadingRule::LeftBar);
+    assert!((v.style.headings[0].line_height - 1.15).abs() < f32::EPSILON);
+    assert_eq!(v.style.headings[1].align, HeadingAlign::Left);
+    assert_eq!(v.style.headings[1].rule, HeadingRule::LeftBar);
+    assert!((v.style.quote_radius - 8.0).abs() < f32::EPSILON);
+    assert!((v.style.inline_code_scale - 0.9).abs() < f32::EPSILON);
+    assert_eq!(v.style.table, TableStyle::GridStriped);
+    assert_eq!(v.colors.table_head_text, Some(v.palette.accent));
+    assert_eq!(v.colors.table_stripe, Some(Rgba::hex(0xf7f7f7)));
+    assert_eq!(v.style.list_bullet, ListBullet::Dash);
+    assert_eq!(v.colors.list_marker, Some(v.palette.accent));
+    assert_eq!(v.style.list_indent, Some(2.4));
+    assert_eq!(v.style.list_gap, Some(0.45));
 }

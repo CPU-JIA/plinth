@@ -1,97 +1,210 @@
-//! 外观页主题卡片画廊、插槽切换与自定义主题管理。
+//! 外观页主题选择、随机主题预览与自定义主题管理。
 
 use std::sync::Arc;
 
 use plinth_i18n::t;
-use plinth_theme::{Scheme, Theme};
+use plinth_theme::{Scheme, ThemeLocks, ThemeRecipe};
 
 use super::*;
 use crate::theme::registry::ThemeRegistry;
 
-/// 外观设置页中展示的一张主题卡片。
-#[derive(Debug, Clone)]
-pub(crate) struct ThemeCardItem {
-    pub id: String,
-    pub name: String,
-    pub theme: Arc<Theme>,
-    pub dark: bool,
-    pub custom: bool,
-    pub custom_index: Option<usize>,
-    pub selected: bool,
+/// 外观设置页「随机主题」的临时预览状态。
+#[derive(Debug, Default)]
+pub(crate) struct ThemeMixerState {
+    pub recipe: Option<ThemeRecipe>,
+    pub seed: u64,
 }
 
 impl App {
-    /// 当前主题画廊编辑的是深色槽位还是浅色槽位。
-    pub(crate) fn theme_gallery_dark(&self) -> bool {
-        match self.theme_choice {
-            ThemeChoice::Light => false,
-            ThemeChoice::Dark => true,
-            ThemeChoice::Auto => self.settings.theme_slot_dark,
+    /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
+    pub(crate) fn theme_dropdown_label(&self, dark: bool) -> String {
+        if let Some(recipe) = &self.settings.theme_mixer.recipe
+            && recipe.dark == dark
+        {
+            let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
+            let title = recipe.summary(zh).title;
+            return format!("{title} · {}", t!("settings-theme-mix-previewing"));
         }
+        self.themes
+            .select(self.configured_theme(dark), dark)
+            .meta
+            .name
+            .clone()
     }
 
-    /// 切换「跟随系统」模式下正在编辑的主题槽位（浅色或深色）。
-    pub(crate) fn set_theme_gallery_slot(&mut self, dark: bool) {
-        self.settings.theme_slot_dark = dark;
-        self.request_redraw();
-    }
-
-    /// 返回当前槽位下可供选择的全部主题卡片（3 个内置主题 + 已安装的匹配主题）。
-    pub(crate) fn theme_gallery_items(&self) -> Vec<ThemeCardItem> {
-        let dark = self.theme_gallery_dark();
+    /// 若当前槽位选用的是已安装的自定义主题，返回它在 `ThemeRegistry::custom` 中的索引。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn active_custom_theme_index(&self, dark: bool) -> Option<usize> {
         let active_id = self
             .themes
             .select(self.configured_theme(dark), dark)
             .meta
             .id
             .clone();
-        let builtins = ThemeRegistry::builtins(dark)
-            .iter()
-            .map(|theme| ThemeCardItem {
-                id: theme.meta.id.clone(),
-                name: theme.meta.name.clone(),
-                theme: Arc::clone(theme),
-                dark,
-                custom: false,
-                custom_index: None,
-                selected: theme.meta.id == active_id,
-            });
-        let custom = self
-            .themes
+        self.themes
             .custom_entries(dark)
-            .map(|(index, theme)| ThemeCardItem {
-                id: theme.meta.id.clone(),
-                name: theme.meta.name.clone(),
-                theme: Arc::clone(theme),
-                dark,
-                custom: true,
-                custom_index: Some(index),
-                selected: theme.meta.id == active_id,
-            });
-        builtins.chain(custom).collect()
+            .find(|(_, theme)| theme.meta.id == active_id)
+            .map(|(index, _)| index)
     }
 
-    /// 选中画廊里的第 `index` 张主题卡片，仅写入当前编辑槽位而不篡改外观模式。
-    pub(crate) fn select_theme_card(&mut self, index: usize) {
-        let Some(item) = self.theme_gallery_items().into_iter().nth(index) else {
+    /// 选择内建主题（`dark` 为槽位极性，`index` 为内置列表下标）。
+    pub(crate) fn select_builtin_theme(&mut self, dark: bool, index: usize) {
+        let Some(theme) = ThemeRegistry::builtins(dark).get(index) else {
             return;
         };
-        if item.dark {
-            self.config.dark_theme = Some(item.id);
+        self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme.meta.name.clone());
+    }
+
+    /// 选择自定义主题（`dark` 为槽位极性，`custom_index` 指向 `ThemeRegistry::custom`）。
+    pub(crate) fn select_custom_theme(&mut self, dark: bool, custom_index: usize) {
+        let Some(theme) = self.themes.custom_by_index(custom_index) else {
+            return;
+        };
+        self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme.meta.name.clone());
+    }
+
+    fn apply_selected_theme_id(&mut self, dark: bool, id: String, name: String) {
+        self.clear_theme_preview();
+        if dark {
+            self.config.dark_theme = Some(id);
         } else {
-            self.config.light_theme = Some(item.id);
+            self.config.light_theme = Some(id);
         }
         self.apply_theme(self.theme_choice);
         self.save_config();
-        if self.theme_choice == ThemeChoice::Auto && self.palette.dark != item.dark {
-            self.flash(if item.dark {
-                t!("settings-theme-used-when-dark", name = item.name)
+        if self.theme_choice == ThemeChoice::Auto && self.palette.dark != dark {
+            self.flash(if dark {
+                t!("settings-theme-used-when-dark", name = name)
             } else {
-                t!("settings-theme-used-when-light", name = item.name)
+                t!("settings-theme-used-when-light", name = name)
             });
         }
         self.request_redraw();
     }
+
+    /// 生成一套纯随机主题并实时预览，允许连续重复点击直接切换到下一套。
+    pub(crate) fn shuffle_theme_mix(&mut self) {
+        let dark = self.palette.dark;
+        let next_seed = self.next_theme_mix_seed();
+        let installed: Vec<&str> = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                plinth_render::installed_fonts()
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                Vec::new()
+            }
+        };
+        let recipe = plinth_theme::generator::randomize(
+            next_seed,
+            dark,
+            &ThemeLocks::default(),
+            self.settings.theme_mixer.recipe.as_ref(),
+            &installed,
+        );
+        let theme = Arc::new(recipe.build_theme());
+        self.settings.theme_mixer.recipe = Some(recipe);
+        self.theme_preview = Some(theme);
+        self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+        self.set_theme(if self.palette.dark {
+            winit::window::Theme::Dark
+        } else {
+            winit::window::Theme::Light
+        });
+        self.request_redraw();
+    }
+
+    /// 放弃随机主题草稿并还原到当前已保存的主题。
+    pub(crate) fn reset_theme_mix(&mut self) {
+        self.clear_theme_preview();
+        self.request_redraw();
+    }
+
+    /// 清除任何临时随机预览主题；若原本处于预览状态则恢复对应已选主题。
+    pub(crate) fn clear_theme_preview(&mut self) {
+        self.settings.theme_mixer.recipe = None;
+        if self.theme_preview.take().is_some() {
+            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+            self.apply_theme(self.theme_choice);
+        }
+    }
+
+    fn next_theme_mix_seed(&mut self) -> u64 {
+        let state = &mut self.settings.theme_mixer.seed;
+        if *state == 0 {
+            #[cfg(not(target_arch = "wasm32"))]
+            let entropy = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0x517C_C1B7_2722_0A95, |d| d.as_nanos() as u64);
+            #[cfg(target_arch = "wasm32")]
+            let entropy = 0x517C_C1B7_2722_0A95_u64;
+            *state = entropy ^ 0x9E37_79B9_7F4A_7C15;
+        } else {
+            *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        }
+        *state
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "themes live in the local application configuration directory"
+    )]
+    /// 将当前随机主题草稿导出为 `theme.toml` 并安装到本地主题目录。
+    pub(crate) fn save_theme_mix(&mut self) {
+        let Some(recipe) = self.settings.theme_mixer.recipe.clone() else {
+            return;
+        };
+        let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
+        let summary = recipe.summary(zh);
+        let result = crate::theme::registry::ensure_directory()
+            .map_err(|e| e.to_string())
+            .and_then(|root| {
+                let mut salt = (recipe.seed & 0xFFFF) as u32;
+                let id = loop {
+                    let candidate = format!("custom.mix-{salt:04x}");
+                    if !root.join(&candidate).exists() {
+                        break candidate;
+                    }
+                    salt = (salt + 1) & 0xFFFF;
+                };
+                let source = recipe.to_toml(&id, &summary.title);
+                crate::theme::install::from_toml(&id, &source, &root)
+            });
+        match result {
+            Ok(id) => {
+                self.settings.theme_mixer.recipe = None;
+                self.theme_preview = None;
+                self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+                self.reload_themes();
+                if recipe.dark {
+                    self.config.dark_theme = Some(id);
+                } else {
+                    self.config.light_theme = Some(id);
+                }
+                self.apply_theme(self.theme_choice);
+                self.save_config();
+                self.notify(
+                    NoticeKind::Done,
+                    t!("settings-theme-mix-saved", name = summary.title),
+                );
+            }
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("settings-theme-install-failed", error = error),
+                );
+            }
+        }
+        self.request_redraw();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn save_theme_mix(&mut self) {}
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn install_theme_file(&mut self, path: &std::path::Path) {
@@ -115,15 +228,9 @@ impl App {
                         }
                         Scheme::Light => {
                             self.config.light_theme = Some(id.clone());
-                            if self.theme_choice == ThemeChoice::Auto {
-                                self.settings.theme_slot_dark = false;
-                            }
                         }
                         Scheme::Dark => {
                             self.config.dark_theme = Some(id.clone());
-                            if self.theme_choice == ThemeChoice::Auto {
-                                self.settings.theme_slot_dark = true;
-                            }
                         }
                     }
                     self.apply_theme(self.theme_choice);

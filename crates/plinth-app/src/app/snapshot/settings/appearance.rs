@@ -306,6 +306,8 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         rows,
         [
             Setting::Theme,
+            Setting::LightTheme,
+            Setting::DarkTheme,
             Setting::InstallTheme,
             Setting::ThemesDirectory,
             Setting::BodyFont,
@@ -325,11 +327,8 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         Some("只影响编辑窗口，不影响导出的文件。")
     );
 
-    // 主题画廊默认展示当前槽位的 3 套精选内置主题，选中第 1 套默认主题。
-    let items = app.theme_gallery_items();
-    assert_eq!(items.len(), 3);
-    assert!(items[0].selected);
-    assert_eq!(layout.theme_gallery.cards.len(), 3);
+    assert_eq!(app.theme_dropdown_label(false), "Plinth Day");
+    assert_eq!(app.theme_dropdown_label(true), "Plinth Night");
 
     // 字体下拉菜单：正文字体列出全部本机字体，代码字体列出本机等宽字体，首项均为「自动（跟随主题）」。
     let installed = plinth_render::installed_fonts();
@@ -516,8 +515,8 @@ fn user_typography_overrides_the_active_theme() {
 }
 
 #[test]
-fn theme_gallery_lists_curated_builtins_and_switches_slots_independently() {
-    let dir = search_folder("theme-gallery-slots");
+fn theme_dropdowns_select_light_and_dark_themes_independently() {
+    let dir = search_folder("theme-dropdown-slots");
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
@@ -525,47 +524,42 @@ fn theme_gallery_lists_curated_builtins_and_switches_slots_independently() {
     assert!(!app.palette.dark);
     paint(&mut app);
 
-    let light_ids: Vec<_> = app
-        .theme_gallery_items()
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
-    assert_eq!(light_ids, ["plinth.day", "plinth.paper", "plinth.mist"]);
-
-    // 点击卡片仅写入浅色槽位，不会意外更改外观模式。
-    click_part(&mut app, SettingsPart::ThemeCard(1));
+    // 浅色主题下拉列出 3 套内置浅色主题，选中第 2 套后仅更新浅色槽位。
+    click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
+    let light_menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(light_menu.target, MenuTarget::LightTheme);
+    assert_eq!(light_menu.entries.len(), 3);
+    app.run_menu_command(MenuCommand::ThemeBuiltin(1));
     assert_eq!(app.theme_choice, ThemeChoice::Auto);
     assert_eq!(app.config.light_theme.as_deref(), Some("plinth.paper"));
     assert_eq!(app.active_theme.meta.id, "plinth.paper");
     assert!(!app.palette.dark);
 
-    // 在「跟随系统」模式下切到深色槽位，可独立为深色预选主题而不改变当前浅色显示。
-    click_part(&mut app, SettingsPart::ThemeSlot(true));
-    let dark_ids: Vec<_> = app
-        .theme_gallery_items()
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
-    assert_eq!(dark_ids, ["plinth.night", "plinth.slate", "plinth.ink"]);
-
-    click_part(&mut app, SettingsPart::ThemeCard(2));
+    // 在「跟随系统」模式下通过深色下拉预选深色主题，不改变当前浅色显示。
+    click_part(&mut app, SettingsPart::Action(Setting::DarkTheme));
+    let dark_menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(dark_menu.target, MenuTarget::DarkTheme);
+    assert_eq!(dark_menu.entries.len(), 3);
+    app.run_menu_command(MenuCommand::ThemeBuiltin(2));
     assert_eq!(app.theme_choice, ThemeChoice::Auto);
     assert_eq!(app.config.dark_theme.as_deref(), Some("plinth.ink"));
     assert_eq!(app.config.light_theme.as_deref(), Some("plinth.paper"));
     assert!(!app.palette.dark);
 
-    // 切到深色外观后立刻应用刚才配置好的深色主题。
+    // 切到固定深色后立即生效，且此时浅色主题下拉处于禁用状态。
     click_part(&mut app, SettingsPart::Theme(ThemeChoice::Dark));
     assert!(app.palette.dark);
     assert_eq!(app.active_theme.meta.id, "plinth.ink");
+    click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
+    assert!(app.overlays.context_menu.is_none());
     paint(&mut app);
 
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn custom_adaptive_and_light_themes_appear_in_matching_gallery_slots() {
-    let root = search_folder("theme-custom-gallery");
+fn custom_adaptive_and_light_themes_appear_in_matching_dropdowns() {
+    let root = search_folder("theme-custom-dropdowns");
     for (id, toml) in [
         (
             "plinth.ash",
@@ -585,45 +579,95 @@ fn custom_adaptive_and_light_themes_appear_in_matching_gallery_slots() {
     assert!(app.themes.scan(&root).is_empty());
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
-
-    let light_ids: Vec<_> = app
-        .theme_gallery_items()
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
-    assert_eq!(
-        light_ids,
-        [
-            "plinth.day",
-            "plinth.paper",
-            "plinth.mist",
-            "plinth.ash",
-            "plinth.han"
-        ]
-    );
     paint(&mut app);
 
-    let ash_index = light_ids.iter().position(|id| id == "plinth.ash").unwrap();
-    click_part(&mut app, SettingsPart::ThemeCard(ash_index));
+    // 浅色主题菜单包含 3 个内置主题 + 分隔线 + Ash、Han。
+    click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
+    let light_menu = app.overlays.context_menu.as_ref().unwrap().entries.clone();
+    assert_eq!(light_menu.len(), 6);
+    assert!(matches!(
+        light_menu[3],
+        crate::app::input::context_menu::MenuEntry::Separator
+    ));
+    let ash_cmd = light_menu
+        .iter()
+        .find_map(|entry| match entry {
+            crate::app::input::context_menu::MenuEntry::Item(
+                cmd @ MenuCommand::ThemeCustom(_),
+                true,
+            ) if app.menu_label(*cmd).title == "Ash" => Some(*cmd),
+            _ => None,
+        })
+        .unwrap();
+    app.run_menu_command(ash_cmd);
     assert_eq!(app.active_theme.meta.id, "plinth.ash");
     assert_eq!(app.config.light_theme.as_deref(), Some("plinth.ash"));
 
-    // 深色槽位只包含支持深色的自定义主题（plinth.ash），不包含仅浅色的 plinth.han。
-    click_part(&mut app, SettingsPart::ThemeSlot(true));
-    let dark_ids: Vec<_> = app
-        .theme_gallery_items()
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
-    assert_eq!(
-        dark_ids,
-        ["plinth.night", "plinth.slate", "plinth.ink", "plinth.ash"]
-    );
-    let dark_ash = dark_ids.iter().position(|id| id == "plinth.ash").unwrap();
-    click_part(&mut app, SettingsPart::ThemeCard(dark_ash));
+    // 深色槽位菜单只包含支持深色的自定义主题（Ash），不包含仅浅色的 Han。
+    click_part(&mut app, SettingsPart::Action(Setting::DarkTheme));
+    let dark_menu = app.overlays.context_menu.as_ref().unwrap().entries.clone();
+    assert_eq!(dark_menu.len(), 5);
+    let dark_ash = dark_menu
+        .iter()
+        .find_map(|entry| match entry {
+            crate::app::input::context_menu::MenuEntry::Item(
+                cmd @ MenuCommand::ThemeCustom(_),
+                true,
+            ) if app.menu_label(*cmd).title == "Ash" => Some(*cmd),
+            _ => None,
+        })
+        .unwrap();
+    app.run_menu_command(dark_ash);
     app.select_theme(true);
     assert_eq!(app.active_theme.meta.id, "plinth.ash");
     assert!(app.palette.dark);
 
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn random_theme_button_cycles_freely_and_resets_or_clears_on_close() {
+    let dir = search_folder("theme-mixer");
+    let mut app = app_with(&dir, false);
+    app.apply_theme(plinth_config::ThemeChoice::Light);
+    let baseline_id = app.active_theme.meta.id.clone();
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    // 连续三次点击「随机主题」，无需先点还原即可持续切到不同新配方。
+    let rev_before = app.theme_rev;
+    click_part(&mut app, SettingsPart::ThemeMixShuffle);
+    paint(&mut app);
+    assert!(app.theme_rev > rev_before);
+    assert!(app.theme_preview.is_some());
+    assert!(app.theme_dropdown_label(false).contains("预览"));
+    let first = app.settings.theme_mixer.recipe.clone().unwrap();
+    assert!(!first.dark);
+
+    click_part(&mut app, SettingsPart::ThemeMixShuffle);
+    paint(&mut app);
+    let second = app.settings.theme_mixer.recipe.clone().unwrap();
+    assert_ne!(second, first);
+
+    click_part(&mut app, SettingsPart::ThemeMixShuffle);
+    paint(&mut app);
+    let third = app.settings.theme_mixer.recipe.clone().unwrap();
+    assert_ne!(third, second);
+
+    // 还原按钮清除草稿并恢复原主题。
+    click_part(&mut app, SettingsPart::ThemeMixReset);
+    assert!(app.theme_preview.is_none());
+    assert!(app.settings.theme_mixer.recipe.is_none());
+    assert_eq!(app.active_theme.meta.id, baseline_id);
+
+    // 再次随机后直接关闭设置页，草稿预览同样被清理。
+    click_part(&mut app, SettingsPart::ThemeMixShuffle);
+    assert!(app.theme_preview.is_some());
+    app.close_settings();
+    assert!(app.theme_preview.is_none());
+    assert_eq!(app.active_theme.meta.id, baseline_id);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
