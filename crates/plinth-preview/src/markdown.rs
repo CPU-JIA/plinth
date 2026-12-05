@@ -1287,6 +1287,7 @@ mod autolink;
 mod source_map;
 pub use source_map::{BlankRows, SourceMap, slug};
 use source_map::{blank_rows, locate};
+pub mod blocks;
 pub mod cells;
 pub mod clipboard;
 mod emoji;

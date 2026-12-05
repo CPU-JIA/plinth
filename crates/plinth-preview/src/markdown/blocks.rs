@@ -1,0 +1,961 @@
+//! Pure-text Markdown block & list-item scanning, extraction, atomic drag-reorder, and deletion.
+//!
+//! All transformations operate directly on UTF-8 source bytes and return minimal atomic byte diff
+//! spans so undo/redo remains single-step and the `Rope` stays pure Markdown.
+
+use std::cmp::Reverse;
+use std::ops::Range;
+
+use super::{Block, Markdown};
+
+/// List marker syntax carried by a list item unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListMarker {
+    /// Unordered bullet (`-`, `*`, or `+`).
+    Bullet(char),
+    /// Ordered marker with delimiter (`.` or `)`).
+    Ordered(char),
+    /// Task item with bullet char (`-`, `*`, or `+`) and check state.
+    Task {
+        /// Leading bullet character (`-`, `*`, or `+`).
+        bullet: char,
+        /// Whether the checkbox is currently checked (`[x]`).
+        checked: bool,
+    },
+}
+
+/// Kind of structural unit surfaced to the left-gutter block handle and selection model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockUnitKind {
+    /// Top-level block (paragraph, heading, quote/callout, code block, table, math, rule, etc.).
+    TopBlock,
+    /// Individual list item (including its nested child subtree), with column indent & marker.
+    ListItem {
+        /// Leading indentation width in columns (tabs expanded to 4-column tab stops).
+        indent: usize,
+        /// Marker syntax at the start of the item's first line.
+        marker: ListMarker,
+    },
+}
+
+/// One structural block or list-item unit mapped cleanly to UTF-8 line boundaries in `source`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockUnit {
+    /// Index of the owning top-level block in [`Markdown::blocks`].
+    pub block_index: usize,
+    /// Byte range `[line_start .. trimmed_line_end]` (without trailing line ending).
+    pub range: Range<usize>,
+    /// Structural kind (`TopBlock` vs `ListItem`).
+    pub kind: BlockUnitKind,
+    /// List nesting depth (`0` for top-level blocks and outermost list items).
+    pub list_depth: usize,
+}
+
+/// Exact insertion boundary and surrounding list context for an atomic block/list-item move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropTarget {
+    /// Target byte offset in `source` (start of line or end of final block line).
+    pub insert_at: usize,
+    /// Target list indentation and marker to adopt when dropping inside a list.
+    pub list_context: Option<(usize, ListMarker)>,
+}
+
+/// Scan [`BlockUnit`] items for a single top-level block using only the UTF-8 line slice covering it.
+///
+/// `slice` starts at `slice_base` in the full document and must cover `block_range` including the
+/// start of its opening line.
+pub fn scan_block_units(
+    slice: &str,
+    slice_base: usize,
+    block_index: usize,
+    block: &Block,
+    block_range: &Range<usize>,
+) -> Vec<BlockUnit> {
+    if block_range.is_empty()
+        || block_range.start < slice_base
+        || block_range.end > slice_base + slice.len()
+    {
+        return Vec::new();
+    }
+    let rel_start = line_start(slice, block_range.start - slice_base);
+    let rel_end = trim_end_eol(slice, (block_range.end - slice_base).max(rel_start));
+    if rel_start >= rel_end {
+        return Vec::new();
+    }
+    if matches!(block, Block::List(..)) {
+        let mut items = scan_list_items(slice, block_index, rel_start..rel_end);
+        for item in &mut items {
+            item.range.start += slice_base;
+            item.range.end += slice_base;
+        }
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    vec![BlockUnit {
+        block_index,
+        range: (slice_base + rel_start)..(slice_base + rel_end),
+        kind: BlockUnitKind::TopBlock,
+        list_depth: 0,
+    }]
+}
+
+/// Scan visible body [`BlockUnit`] items in document order from `source` and `parsed`.
+pub fn scan_units(source: &str, parsed: &Markdown) -> Vec<BlockUnit> {
+    let mut out = Vec::new();
+    let skip_first = parsed.properties.is_some();
+    for (block_index, (block, range)) in parsed.blocks.iter().zip(&parsed.ranges).enumerate() {
+        if skip_first && block_index == 0 {
+            continue;
+        }
+        out.extend(scan_block_units(source, 0, block_index, block, range));
+    }
+    out
+}
+
+/// Sort byte ranges and strip nested child ranges already contained within a selected parent.
+pub fn normalize_ranges(ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut sorted: Vec<Range<usize>> =
+        ranges.iter().filter(|r| r.start < r.end).cloned().collect();
+    sorted.sort_by_key(|r| (r.start, Reverse(r.end)));
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(sorted.len());
+    for r in sorted {
+        if out.last().is_some_and(|prev| r.start < prev.end) {
+            // Contained or overlapping inside previously retained parent/earlier span.
+            continue;
+        }
+        out.push(r);
+    }
+    out
+}
+
+/// Join raw Markdown for the selected units, preserving tight list newlines and block blank lines.
+pub fn extract_units_markdown(source: &str, ranges: &[Range<usize>]) -> String {
+    let norm = normalize_ranges(ranges);
+    if norm.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for (idx, r) in norm.iter().enumerate() {
+        let end = r.end.min(source.len());
+        let start = r.start.min(end);
+        let chunk = source[start..end].replace("\r\n", "\n");
+        if idx > 0 {
+            let prev_end = norm[idx - 1].end.min(start);
+            let between = &source[prev_end..start];
+            let sep = if is_list_line(first_line(&chunk))
+                && is_list_line(last_line(&source[norm[idx - 1].start..prev_end]))
+                && !between.contains("\n\n")
+                && !between.contains("\r\n\r\n")
+            {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            out.push_str(sep);
+        }
+        out.push_str(&chunk);
+    }
+    out
+}
+
+/// Plan an atomic single-edit byte replacement moving `ranges` to `target`.
+///
+/// Returns `(replace_byte_range, replacement, new_caret_byte)`.
+pub fn plan_move_units(
+    source: &str,
+    parsed: &Markdown,
+    ranges: &[Range<usize>],
+    target: &DropTarget,
+    crlf: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let norm = normalize_ranges(ranges);
+    if norm.is_empty() || target.insert_at > source.len() {
+        return None;
+    }
+    if norm
+        .iter()
+        .any(|r| target.insert_at > r.start && target.insert_at < r.end)
+    {
+        return None;
+    }
+
+    let units = scan_units(source, parsed);
+    let front_end = parsed
+        .properties
+        .as_ref()
+        .map_or(0, |(e, _)| (*e).min(source.len()));
+    let prefix = &source[..front_end];
+    let body_raw = &source[front_end..];
+    let body_lf = body_raw.replace("\r\n", "\n");
+
+    let to_body_lf = |abs: usize| -> usize {
+        let clamped = abs.clamp(front_end, source.len());
+        let cr = source[front_end..clamped].matches("\r\n").count();
+        clamped - front_end - cr
+    };
+
+    type NormLf = (Range<usize>, Option<(usize, ListMarker)>);
+    let norm_lf: Vec<NormLf> = norm
+        .iter()
+        .map(|r| {
+            let unit_kind = units.iter().find(|u| u.range == *r).map(|u| u.kind);
+            let list_info = match unit_kind {
+                Some(BlockUnitKind::ListItem { indent, marker }) => Some((indent, marker)),
+                _ => None,
+            };
+            (to_body_lf(r.start)..to_body_lf(r.end), list_info)
+        })
+        .collect();
+
+    let insert_lf = to_body_lf(target.insert_at);
+    let mut adapted_parts: Vec<String> = Vec::with_capacity(norm_lf.len());
+    for (r, list_info) in &norm_lf {
+        let raw_chunk = &body_lf[r.start..r.end];
+        adapted_parts.push(adapt_unit_text(raw_chunk, *list_info, target.list_context));
+    }
+    let sep = if target.list_context.is_some() {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let adapted_chunk = adapted_parts.join(sep);
+
+    let cut_ranges: Vec<Range<usize>> = norm_lf.iter().map(|(r, _)| r.clone()).collect();
+    let (after_removal, removed_spans) = remove_spans_from_body(&body_lf, &cut_ranges);
+    let adjusted_ins = adjust_offset(insert_lf, &removed_spans).min(after_removal.len());
+
+    let had_trailing_nl = body_lf.ends_with('\n');
+    let (mut next_body, caret_in_body) = splice_chunk_into_body(
+        &after_removal,
+        adjusted_ins,
+        &adapted_chunk,
+        target.list_context.is_some(),
+        had_trailing_nl,
+    );
+
+    renumber_ordered_lists(&mut next_body, &[caret_in_body]);
+    let next_body = if crlf {
+        next_body.replace('\n', "\r\n")
+    } else {
+        next_body
+    };
+    let mut rebuilt = String::with_capacity(prefix.len() + next_body.len());
+    rebuilt.push_str(prefix);
+    rebuilt.push_str(&next_body);
+    if rebuilt == source {
+        return None;
+    }
+
+    let caret_abs = if crlf {
+        front_end
+            + caret_in_body
+            + next_body[..caret_to_crlf(&next_body, caret_in_body)]
+                .matches("\r\n")
+                .count()
+    } else {
+        front_end + caret_in_body
+    };
+    let (diff_range, replacement) = minimal_diff(source, &rebuilt);
+    Some((diff_range, replacement, caret_abs.min(rebuilt.len())))
+}
+
+/// Plan an atomic single-edit byte replacement deleting `ranges` cleanly.
+///
+/// Returns `(replace_byte_range, replacement, new_caret_byte)`.
+pub fn plan_delete_units(
+    source: &str,
+    parsed: &Markdown,
+    ranges: &[Range<usize>],
+    crlf: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let norm = normalize_ranges(ranges);
+    if norm.is_empty() {
+        return None;
+    }
+    let front_end = parsed
+        .properties
+        .as_ref()
+        .map_or(0, |(e, _)| (*e).min(source.len()));
+    let prefix = &source[..front_end];
+    let body_raw = &source[front_end..];
+    let body_lf = body_raw.replace("\r\n", "\n");
+    let to_body_lf = |abs: usize| -> usize {
+        let clamped = abs.clamp(front_end, source.len());
+        let cr = source[front_end..clamped].matches("\r\n").count();
+        clamped - front_end - cr
+    };
+
+    let cut_ranges: Vec<Range<usize>> = norm
+        .iter()
+        .map(|r| to_body_lf(r.start)..to_body_lf(r.end))
+        .collect();
+    let first_cut = cut_ranges[0].start;
+    let (mut next_body, removed_spans) = remove_spans_from_body(&body_lf, &cut_ranges);
+    let caret_in_body = adjust_offset(first_cut, &removed_spans).min(next_body.len());
+    renumber_ordered_lists(&mut next_body, &[caret_in_body]);
+    let next_body = if crlf {
+        next_body.replace('\n', "\r\n")
+    } else {
+        next_body
+    };
+    let mut rebuilt = String::with_capacity(prefix.len() + next_body.len());
+    rebuilt.push_str(prefix);
+    rebuilt.push_str(&next_body);
+    if rebuilt == source {
+        return None;
+    }
+    let caret_abs = if crlf {
+        let c = caret_in_body.min(next_body.len());
+        front_end + caret_to_crlf(&next_body, c)
+    } else {
+        front_end + caret_in_body
+    };
+    let (diff_range, replacement) = minimal_diff(source, &rebuilt);
+    Some((diff_range, replacement, caret_abs.min(rebuilt.len())))
+}
+
+fn caret_to_crlf(crlf_text: &str, lf_offset: usize) -> usize {
+    let mut lf_seen = 0usize;
+    let mut i = 0usize;
+    let bytes = crlf_text.as_bytes();
+    while i < bytes.len() && lf_seen < lf_offset {
+        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            i += 2;
+            lf_seen += 1;
+        } else {
+            let ch_len = crlf_text[i..].chars().next().map_or(1, char::len_utf8);
+            i += ch_len;
+            lf_seen += ch_len;
+        }
+    }
+    i
+}
+
+fn floor_char(source: &str, mut at: usize) -> usize {
+    at = at.min(source.len());
+    while at > 0 && !source.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn line_start(source: &str, at: usize) -> usize {
+    let at = floor_char(source, at);
+    source[..at].rfind('\n').map_or(0, |n| n + 1)
+}
+
+fn trim_end_eol(source: &str, end: usize) -> usize {
+    let mut end = floor_char(source, end);
+    while end > 0 && matches!(source.as_bytes()[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+    end
+}
+
+fn first_line(s: &str) -> &str {
+    s.split('\n').next().unwrap_or(s)
+}
+
+fn last_line(s: &str) -> &str {
+    s.rsplit('\n').next().unwrap_or(s)
+}
+
+fn is_list_line(line: &str) -> bool {
+    parse_list_marker_line(line.trim_end_matches('\r')).is_some()
+}
+
+struct ScannedLine<'a> {
+    abs_start: usize,
+    abs_end: usize,
+    text: &'a str,
+}
+
+fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<BlockUnit> {
+    let mut lines = Vec::new();
+    let mut pos = span.start;
+    for chunk in source[span.clone()].split_inclusive('\n') {
+        let abs_start = pos;
+        pos += chunk.len();
+        let text = chunk.trim_end_matches(['\n', '\r']);
+        lines.push(ScannedLine {
+            abs_start,
+            abs_end: abs_start + text.len(),
+            text,
+        });
+    }
+    if lines.is_empty() {
+        return Vec::new();
+    }
+
+    let mut markers: Vec<(usize, usize, ListMarker)> = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if let Some((fch, flen)) = fence {
+            let trimmed = line.text.trim();
+            if trimmed.starts_with(fch)
+                && trimmed.bytes().take_while(|&b| b == fch as u8).count() >= flen
+                && trimmed.trim_start_matches(fch).trim().is_empty()
+            {
+                fence = None;
+            }
+            continue;
+        }
+        let body = line.text.trim_start_matches([' ', '\t']);
+        if let Some(fch) = body.chars().next().filter(|&c| c == '`' || c == '~') {
+            let flen = body.bytes().take_while(|&b| b == fch as u8).count();
+            if flen >= 3 && (fch != '`' || !body[flen..].contains('`')) {
+                fence = Some((fch, flen));
+                continue;
+            }
+        }
+        if let Some((indent, marker, _)) = parse_list_marker_line(line.text) {
+            markers.push((idx, indent, marker));
+        }
+    }
+
+    if markers.is_empty() {
+        return Vec::new();
+    }
+
+    let mut stack: Vec<usize> = Vec::new();
+    let mut units = Vec::with_capacity(markers.len());
+    for (m_pos, &(line_idx, indent, marker)) in markers.iter().enumerate() {
+        while stack.last().is_some_and(|&top| top >= indent) {
+            stack.pop();
+        }
+        let list_depth = stack.len();
+        stack.push(indent);
+
+        let next_boundary = markers[m_pos + 1..]
+            .iter()
+            .find(|&&(_, other_indent, _)| other_indent <= indent)
+            .map_or(lines.len(), |&(next_line, _, _)| next_line);
+        let mut last_line = line_idx;
+        for i in (line_idx..next_boundary).rev() {
+            if !lines[i].text.trim().is_empty() {
+                last_line = i;
+                break;
+            }
+        }
+        units.push(BlockUnit {
+            block_index,
+            range: lines[line_idx].abs_start..lines[last_line].abs_end,
+            kind: BlockUnitKind::ListItem { indent, marker },
+            list_depth,
+        });
+    }
+    units
+}
+
+fn indent_cols(prefix: &str) -> usize {
+    let mut cols = 0;
+    for b in prefix.bytes() {
+        match b {
+            b'\t' => cols += 4 - (cols % 4),
+            _ => cols += 1,
+        }
+    }
+    cols
+}
+
+fn parse_list_marker_line(line: &str) -> Option<(usize, ListMarker, usize)> {
+    let indent_bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let indent = indent_cols(&line[..indent_bytes]);
+    let rest = &line[indent_bytes..];
+    let bytes = rest.as_bytes();
+    if let Some(&b) = bytes.first()
+        && matches!(b, b'-' | b'*' | b'+')
+        && bytes.get(1).is_some_and(|&ws| ws == b' ' || ws == b'\t')
+    {
+        let bullet = b as char;
+        let after_ws = 2;
+        if rest[after_ws..].starts_with("[ ] ") || rest[after_ws..].starts_with("[ ]\t") {
+            return Some((
+                indent,
+                ListMarker::Task {
+                    bullet,
+                    checked: false,
+                },
+                indent_bytes + after_ws + 4,
+            ));
+        }
+        if rest[after_ws..].starts_with("[x] ")
+            || rest[after_ws..].starts_with("[X] ")
+            || rest[after_ws..].starts_with("[x]\t")
+            || rest[after_ws..].starts_with("[X]\t")
+        {
+            return Some((
+                indent,
+                ListMarker::Task {
+                    bullet,
+                    checked: true,
+                },
+                indent_bytes + after_ws + 4,
+            ));
+        }
+        return Some((indent, ListMarker::Bullet(bullet), indent_bytes + after_ws));
+    }
+
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=9).contains(&digits)
+        && let Some(&delim) = bytes.get(digits)
+        && matches!(delim, b'.' | b')')
+        && bytes
+            .get(digits + 1)
+            .is_some_and(|&ws| ws == b' ' || ws == b'\t')
+    {
+        return Some((
+            indent,
+            ListMarker::Ordered(delim as char),
+            indent_bytes + digits + 2,
+        ));
+    }
+    None
+}
+
+fn adapt_unit_text(
+    chunk: &str,
+    src_list: Option<(usize, ListMarker)>,
+    dst_list: Option<(usize, ListMarker)>,
+) -> String {
+    let shift_line = |line: &str, delta: isize| -> String {
+        if line.trim().is_empty() {
+            return String::new();
+        }
+        let ws = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let cols = indent_cols(&line[..ws]);
+        let new_cols = (cols as isize + delta).max(0) as usize;
+        format!("{}{}", " ".repeat(new_cols), &line[ws..])
+    };
+
+    match (src_list, dst_list) {
+        (Some((src_indent, src_marker)), Some((dst_indent, dst_marker))) => {
+            let delta = dst_indent as isize - src_indent as isize;
+            let mut lines = chunk.split('\n');
+            let first = lines.next().unwrap_or("");
+            let content = parse_list_marker_line(first)
+                .map_or(first.trim_start_matches([' ', '\t']), |(_, _, c_start)| {
+                    &first[c_start..]
+                });
+            let prefix = format_adapted_marker(src_marker, dst_marker);
+            let mut out = format!("{}{}{}", " ".repeat(dst_indent), prefix, content);
+            for line in lines {
+                out.push('\n');
+                out.push_str(&shift_line(line, delta));
+            }
+            out
+        }
+        (Some((src_indent, _)), None) => {
+            let delta = -(src_indent as isize);
+            chunk
+                .split('\n')
+                .map(|l| shift_line(l, delta))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        (None, Some((dst_indent, dst_marker))) => {
+            let prefix = format_new_marker(dst_marker);
+            let cont_indent = " ".repeat(dst_indent + 2);
+            let mut lines = chunk.split('\n');
+            let first = lines.next().unwrap_or("");
+            let mut out = format!("{}{}{}", " ".repeat(dst_indent), prefix, first);
+            for line in lines {
+                out.push('\n');
+                if !line.trim().is_empty() {
+                    out.push_str(&cont_indent);
+                    out.push_str(line);
+                }
+            }
+            out
+        }
+        (None, None) => chunk.to_owned(),
+    }
+}
+
+fn format_new_marker(dst: ListMarker) -> String {
+    match dst {
+        ListMarker::Bullet(c) => format!("{c} "),
+        ListMarker::Ordered(d) => format!("1{d} "),
+        ListMarker::Task { bullet, .. } => format!("{bullet} [ ] "),
+    }
+}
+
+fn format_adapted_marker(src: ListMarker, dst: ListMarker) -> String {
+    match (src, dst) {
+        (
+            ListMarker::Task { checked, .. },
+            ListMarker::Bullet(b) | ListMarker::Task { bullet: b, .. },
+        ) => {
+            let check = if checked { 'x' } else { ' ' };
+            format!("{b} [{check}] ")
+        }
+        (ListMarker::Task { checked, .. }, ListMarker::Ordered(d)) => {
+            let check = if checked { 'x' } else { ' ' };
+            format!("1{d} [{check}] ")
+        }
+        (_, other) => format_new_marker(other),
+    }
+}
+
+fn remove_spans_from_body(body: &str, spans: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
+    let mut cut_spans: Vec<Range<usize>> = Vec::with_capacity(spans.len());
+    for r in spans {
+        let mut start = r.start.min(body.len());
+        let mut end = r.end.min(body.len());
+        if body.as_bytes().get(end) == Some(&b'\n') {
+            end += 1;
+        }
+        let before_double_nl = start == 0 || body[..start].ends_with("\n\n");
+        if body[end..].starts_with('\n') && before_double_nl {
+            end += 1;
+        } else if end == body.len() && body[..start].ends_with("\n\n") {
+            start -= 1;
+        } else if start > 0 && end == body.len() && body.as_bytes()[start - 1] == b'\n' {
+            // For items at EOF without a trailing `\n`, drop the preceding newline separator.
+            start -= 1;
+        }
+        if let Some(prev) = cut_spans.last_mut()
+            && start <= prev.end
+        {
+            prev.end = prev.end.max(end);
+        } else {
+            cut_spans.push(start..end);
+        }
+    }
+
+    let mut out = String::with_capacity(body.len());
+    let mut cursor = 0usize;
+    for cut in &cut_spans {
+        if cursor < cut.start {
+            out.push_str(&body[cursor..cut.start]);
+        }
+        cursor = cut.end;
+    }
+    if cursor < body.len() {
+        out.push_str(&body[cursor..]);
+    }
+    // Collapse accidental triple newlines created by removing adjacent blocks.
+    while out.contains("\n\n\n") {
+        out = out.replace("\n\n\n", "\n\n");
+    }
+    (out, cut_spans)
+}
+
+fn adjust_offset(pos: usize, cuts: &[Range<usize>]) -> usize {
+    let mut delta = 0usize;
+    for cut in cuts {
+        if pos <= cut.start {
+            break;
+        }
+        let overlap_end = pos.min(cut.end);
+        delta += overlap_end - cut.start;
+    }
+    pos.saturating_sub(delta)
+}
+
+fn splice_chunk_into_body(
+    body: &str,
+    ins: usize,
+    chunk: &str,
+    in_list: bool,
+    had_trailing_nl: bool,
+) -> (String, usize) {
+    let ins = ins.min(body.len());
+    let before = &body[..ins];
+    let after = &body[ins..];
+    let trimmed_chunk = chunk.trim_end_matches('\n');
+    if trimmed_chunk.is_empty() {
+        return (body.to_owned(), ins);
+    }
+
+    let (lead, after_rest, trail) = if in_list {
+        let lead = if before.is_empty() || before.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let trail = if after.is_empty() {
+            if had_trailing_nl { "\n" } else { "" }
+        } else if after.starts_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        (lead, after, trail)
+    } else {
+        let only_leading_nl = before.chars().all(|c| c == '\n');
+        let lead =
+            if before.is_empty() || (only_leading_nl && before == "\n") || before.ends_with("\n\n")
+            {
+                ""
+            } else if before.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            };
+        let stripped_after = after.trim_start_matches('\n');
+        let trail = if stripped_after.is_empty() {
+            if had_trailing_nl || !after.is_empty() {
+                "\n"
+            } else {
+                ""
+            }
+        } else {
+            "\n\n"
+        };
+        (lead, stripped_after, trail)
+    };
+
+    let mut out = String::with_capacity(
+        before.len() + lead.len() + trimmed_chunk.len() + trail.len() + after_rest.len(),
+    );
+    out.push_str(before);
+    out.push_str(lead);
+    let caret = out.len();
+    out.push_str(trimmed_chunk);
+    out.push_str(trail);
+    out.push_str(after_rest);
+    (out, caret)
+}
+
+fn renumber_ordered_lists(body: &mut String, targets: &[usize]) {
+    let line_ranges: Vec<(Range<usize>, &str)> = {
+        let mut pos = 0usize;
+        body.split_inclusive('\n')
+            .map(|l| {
+                let s = pos;
+                pos += l.len();
+                let txt = l.trim_end_matches(['\n', '\r']);
+                (s..s + txt.len(), txt)
+            })
+            .collect()
+    };
+
+    #[derive(Clone)]
+    struct OrdRun {
+        indent: usize,
+        delim: char,
+        lines: Vec<(Range<usize>, usize, usize)>, // (full line text range, digit_start_rel, digit_end_rel)
+    }
+
+    let mut runs: Vec<OrdRun> = Vec::new();
+    let mut active: Vec<OrdRun> = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut saw_blank = false;
+
+    let flush_all = |active: &mut Vec<OrdRun>, runs: &mut Vec<OrdRun>| {
+        runs.append(active);
+    };
+
+    for (lr, txt) in &line_ranges {
+        if let Some((fch, flen)) = fence {
+            let trimmed = txt.trim();
+            if trimmed.starts_with(fch)
+                && trimmed.bytes().take_while(|&b| b == fch as u8).count() >= flen
+                && trimmed.trim_start_matches(fch).trim().is_empty()
+            {
+                fence = None;
+            }
+            continue;
+        }
+        let body_trim = txt.trim_start_matches([' ', '\t']);
+        if let Some(fch) = body_trim.chars().next().filter(|&c| c == '`' || c == '~') {
+            let flen = body_trim.bytes().take_while(|&b| b == fch as u8).count();
+            if flen >= 3 && (fch != '`' || !body_trim[flen..].contains('`')) {
+                fence = Some((fch, flen));
+                continue;
+            }
+        }
+        if txt.trim().is_empty() {
+            saw_blank = true;
+            continue;
+        }
+        if let Some((indent, marker, _)) = parse_list_marker_line(txt) {
+            saw_blank = false;
+            while active.last().is_some_and(|r| r.indent > indent) {
+                if let Some(done) = active.pop() {
+                    runs.push(done);
+                }
+            }
+            match marker {
+                ListMarker::Ordered(delim) => {
+                    let ws = txt.len() - txt.trim_start_matches([' ', '\t']).len();
+                    let digits = txt[ws..].bytes().take_while(|b| b.is_ascii_digit()).count();
+                    if let Some(top) = active
+                        .last_mut()
+                        .filter(|r| r.indent == indent && r.delim == delim)
+                    {
+                        top.lines.push((lr.clone(), ws, ws + digits));
+                    } else {
+                        if active.last().is_some_and(|r| r.indent == indent)
+                            && let Some(done) = active.pop()
+                        {
+                            runs.push(done);
+                        }
+                        active.push(OrdRun {
+                            indent,
+                            delim,
+                            lines: vec![(lr.clone(), ws, ws + digits)],
+                        });
+                    }
+                }
+                _ => {
+                    if active.last().is_some_and(|r| r.indent == indent)
+                        && let Some(done) = active.pop()
+                    {
+                        runs.push(done);
+                    }
+                }
+            }
+        } else {
+            let indent = indent_cols(&txt[..txt.len() - body_trim.len()]);
+            while active
+                .last()
+                .is_some_and(|r| r.indent >= indent || saw_blank && indent == 0)
+            {
+                if let Some(done) = active.pop() {
+                    runs.push(done);
+                }
+            }
+            if active.is_empty() || (saw_blank && indent == 0) {
+                flush_all(&mut active, &mut runs);
+            }
+            saw_blank = false;
+        }
+    }
+    flush_all(&mut active, &mut runs);
+
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for run in runs {
+        let min_s = run.lines.first().map_or(0, |l| l.0.start);
+        let max_e = run.lines.last().map_or(0, |l| l.0.end);
+        let touches = targets
+            .iter()
+            .any(|&t| t >= min_s.saturating_sub(2) && t <= max_e + 2);
+        if !touches {
+            continue;
+        }
+        for (idx, (lr, d_start, d_end)) in run.lines.into_iter().enumerate() {
+            let expected = (idx + 1).to_string();
+            let span = (lr.start + d_start)..(lr.start + d_end);
+            if body[span.clone()] != expected {
+                edits.push((span, expected));
+            }
+        }
+    }
+    for (span, rep) in edits.into_iter().rev() {
+        body.replace_range(span, &rep);
+    }
+}
+
+fn minimal_diff(old: &str, new: &str) -> (Range<usize>, String) {
+    let prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut prefix = prefix;
+    while prefix > 0 && (!old.is_char_boundary(prefix) || !new.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+
+    let old_tail = &old[prefix..];
+    let new_tail = &new[prefix..];
+    let suffix = old_tail
+        .bytes()
+        .rev()
+        .zip(new_tail.bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut old_end = old.len() - suffix;
+    let mut new_end = new.len() - suffix;
+    while old_end < old.len() && (!old.is_char_boundary(old_end) || !new.is_char_boundary(new_end))
+    {
+        old_end += 1;
+        new_end += 1;
+    }
+    (prefix..old_end, new[prefix..new_end].to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::parse;
+
+    fn apply_plan(source: &str, range: Range<usize>, rep: &str) -> String {
+        let mut out = source.to_owned();
+        out.replace_range(range, rep);
+        out
+    }
+
+    #[test]
+    fn reorders_top_level_blocks_preserving_frontmatter_and_spacing() {
+        let doc = "---\ntitle: Demo\n---\n\n# First\n\nSecond paragraph\n\n> [!TIP]\n> Callout\n";
+        let parsed = parse(doc);
+        let units = scan_units(doc, &parsed);
+        assert_eq!(units.len(), 3);
+        let target = DropTarget {
+            insert_at: units[0].range.start,
+            list_context: None,
+        };
+        let (r, rep, _) =
+            plan_move_units(doc, &parsed, &[units[2].range.clone()], &target, false).unwrap();
+        let next = apply_plan(doc, r, &rep);
+        assert_eq!(
+            next,
+            "---\ntitle: Demo\n---\n\n> [!TIP]\n> Callout\n\n# First\n\nSecond paragraph\n"
+        );
+    }
+
+    #[test]
+    fn moves_list_item_with_children_and_adapts_target_marker() {
+        let doc = "- parent\n  - child\n- second\n\n* target 1\n* target 2\n";
+        let parsed = parse(doc);
+        let units = scan_units(doc, &parsed);
+        assert_eq!(units[0].list_depth, 0);
+        assert_eq!(units[1].list_depth, 1);
+        let target = DropTarget {
+            insert_at: units[3].range.end,
+            list_context: Some((0, ListMarker::Bullet('*'))),
+        };
+        let (r, rep, _) =
+            plan_move_units(doc, &parsed, &[units[0].range.clone()], &target, false).unwrap();
+        let next = apply_plan(doc, r, &rep);
+        assert_eq!(
+            next,
+            "- second\n\n* target 1\n* parent\n  - child\n* target 2\n"
+        );
+    }
+
+    #[test]
+    fn renumbers_ordered_list_and_preserves_task_check_when_moving() {
+        let doc = "- [x] Done task\n\n1. One\n2. Two\n";
+        let parsed = parse(doc);
+        let units = scan_units(doc, &parsed);
+        let target = DropTarget {
+            insert_at: units[1].range.start,
+            list_context: Some((0, ListMarker::Ordered('.'))),
+        };
+        let (r, rep, _) =
+            plan_move_units(doc, &parsed, &[units[0].range.clone()], &target, false).unwrap();
+        let next = apply_plan(doc, r, &rep);
+        assert_eq!(next, "1. [x] Done task\n2. One\n3. Two\n");
+    }
+
+    #[test]
+    fn deletes_multiple_blocks_atomically_and_supports_crlf() {
+        let doc = "First\r\n\r\nSecond\r\n\r\nThird\r\n";
+        let parsed = parse(doc);
+        let units = scan_units(doc, &parsed);
+        let (r, rep, _) = plan_delete_units(
+            doc,
+            &parsed,
+            &[units[0].range.clone(), units[1].range.clone()],
+            true,
+        )
+        .unwrap();
+        let next = apply_plan(doc, r, &rep);
+        assert_eq!(next, "Third\r\n");
+    }
+}
