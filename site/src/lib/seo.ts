@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { RELEASES_URL, REPO_URL, type Locale } from "@/lib/content";
 
 export const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://plinth-six-smoky.vercel.app"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://plinthwrite.vercel.app"
 ).replace(/\/$/, "");
 
 export function buildMetadata(locale: Locale): Metadata {
