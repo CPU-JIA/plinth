@@ -1,6 +1,6 @@
 # `.plinth/` 工作区规范
 
-> 类型：现行规范（长期维护）｜上位架构设计见 [docs/architecture/ai-attribution.md](../architecture/ai-attribution.md)；已完成实施记录见 [docs/plans/archive/workspace-and-attribution-m1-m4.md](../plans/archive/workspace-and-attribution-m1-m4.md)。
+> 类型：现行规范（长期维护）｜上位架构设计见 [docs/architecture/ai-attribution.md](../architecture/ai-attribution.md)。
 
 本文定义工作区元数据目录 `.plinth/` 的文件布局、边界约定、安全规则、AI 归属 Schema 及外部 Agent 协作协议。
 

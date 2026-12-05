@@ -5,8 +5,10 @@ samples/
 release/out/
 /docs/local/
 .idea/
+.vscode/
 .plinth/
 /references/
+/promo-video/
 site/node_modules/
 site/.next/
 site/out/

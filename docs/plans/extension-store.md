@@ -2,9 +2,9 @@
 
 > 类型：实施计划（待启动）
 >
-> 前置依赖：[`docs/plans/theme-system.md`](./theme-system.md)（T1–T4）、[`docs/plans/extension-system.md`](./extension-system.md)（E1–E4）
+> 前置依赖：[`docs/specs/theme-spec.md`](../specs/theme-spec.md)、[`docs/plans/extension-system.md`](./extension-system.md)（E1–E4）
 >
-> 参考规范：[`docs/README.md`](../README.md)｜目标契约落点（结项时沉淀）：`docs/specs/store-spec.md`｜归档落点：`docs/plans/archive/extension-store.md`
+> 参考规范：[`docs/README.md`](../README.md)｜目标契约落点（结项时沉淀）：`docs/specs/store-spec.md`
 >
 > 本文档定义 Plinth 社区主题与扩展的 **「Git 仓库即商店」零后端分发体系**、自动化反垃圾与权限 Diff 审核门禁、客户端安全安装/更新/吊销引擎，以及为远期 L2 插件预留的接入边界，按 **S1 → S4** 顺序推进。
 
@@ -175,7 +175,7 @@
      - **沙盒运行时预留**：若未来引入进程内脚本扩展，统一选型为 **`wasmtime` + Component Model（WIT）**，所有外部能力（文档读写、网络、配置读取）通过 Host Capability 注入，无缝复用既有 `[permissions]` 白名单；
      - **视图协议预留**：L2 若需提供侧栏面板或内嵌交互视图，必须通过基于 `plinth-cpui` 的受限声明式组件 JSON/WIT 协议（列表、卡片、指标、表格、触发按钮）由宿主原生绘制，严禁绕回 HTML/WebView 破坏主题一致性和冷启动耗时。
   3. **文档收口（遵循 [`docs/README.md`](../README.md) 规范）**：
-     - 沉淀稳定协议至 `docs/specs/store-spec.md`，更新 [`docs/README.md`](../README.md) 索引，并将本实施计划移入 `docs/plans/archive/extension-store.md` 冻结归档。
+     - 沉淀稳定协议至 `docs/specs/store-spec.md`，更新 [`docs/README.md`](../README.md) 索引。
 - **验收标准**：
   - 从「`plinth-cli init` → 本地校验 → 本地测试服务器安装 → 模拟 PR 门禁通过 → 吊销生效」全链路演练无阻塞点；
   - 文档体系完成归档闭环。

@@ -19,16 +19,15 @@
 
 | 目录 | 定位 | 内容准则 | 现存文档 |
 | :--- | :--- | :--- | :--- |
-| **`docs/architecture/`** | 架构蓝图（长期维护） | 只写目标形态、核心原则与架构边界；**不写排期与完成进度** | [`richtext-editor.md`](./architecture/richtext-editor.md)、[`ai-attribution.md`](./architecture/ai-attribution.md) |
+| **`docs/architecture/`** | 架构蓝图（长期维护） | 只写目标形态、核心原则与架构边界；**不写排期与完成进度** | [`ai-attribution.md`](./architecture/ai-attribution.md)、[`desktop-menus-and-settings.md`](./architecture/desktop-menus-and-settings.md) |
 | **`docs/specs/`** | 现行规范与契约（长期维护） | 代码与测试必须遵守的事实标准（格式、协议、行为矩阵）；行为变化时同步更新 | [`workspace-spec.md`](./specs/workspace-spec.md)、[`richtext-matrix.md`](./specs/richtext-matrix.md)、[`theme-spec.md`](./specs/theme-spec.md) |
-| **`docs/plans/`** | 进行中的实施计划 | 阶段拆分、改造步骤、验收标准与产品待拍板项；会随推进动态修改 | [`richtext-r6-r8.md`](./plans/richtext-r6-r8.md)、[`settings-roadmap.md`](./plans/settings-roadmap.md) |
-| **`docs/plans/archive/`** | 已完结实施归档（冻结） | 已落地的历史路线、实测基线与结项报告；归档后不再更新 | [`workspace-and-attribution-m1-m4.md`](./plans/archive/workspace-and-attribution-m1-m4.md)、[`richtext-r1-r5.md`](./plans/archive/richtext-r1-r5.md)、[`theme-system.md`](./plans/archive/theme-system.md) |
+| **`docs/plans/`** | 进行中的实施计划 | 阶段拆分、改造步骤、验收标准与产品待拍板项；会随推进动态修改 | [`settings-roadmap.md`](./plans/settings-roadmap.md)、[`extension-system.md`](./plans/extension-system.md)、[`extension-store.md`](./plans/extension-store.md) |
 | **`docs/local/`** | 本地草稿区（已 gitignore） | 个人草稿、临时笔记与本机实验记录，永不提交到公开仓库 | — |
 
 ---
 
 ## 三条防耦合规则
 
-1. **蓝图/规范与实施物理隔离**：修改某阶段的排期或进度只改 `plans/`，不要污染 `architecture/` 与 `specs/`。
+1. **蓝图/规范与实施物理隔离**：修改某阶段的排期或进度只改 `plans/` 或 `docs/local/`，不要污染 `architecture/` 与 `specs/`。
 2. **单向依赖**：`plans/` 引用 `architecture/` 与 `specs/`；蓝图不反向绑定具体某份实施计划。
-3. **计划结项即归档**：当一份 `plans/` 计划全部落地后，把新增的行为契约沉淀进 `specs/`，随后将原计划移入 `plans/archive/` 冻结。
+3. **契约同步**：当阶段改造落地后，将新增或变更的行为契约沉淀进 `specs/`，过时的阶段计划直接清理。
