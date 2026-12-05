@@ -140,18 +140,56 @@ pub(super) fn square_routes(
     // 出发的线上。
     if ports == Ports::Shared {
         for (&(node, _), ends) in &sides {
-            let Some(&(out, ..)) = ends.iter().find(|end| !end.1) else {
+            let Some(&(out, _, outward)) = ends.iter().find(|end| !end.1) else {
                 continue;
             };
             let center = plan.centers[node].0;
+            let backwards = routes[out]
+                .is_some_and(|route| route.points[0].1 > route.points[route.points.len() - 1].1);
             for &(k, _, far) in ends.iter().filter(|end| end.1) {
                 let by = slack(node).min(across(node) / 2.0);
+                if backwards {
+                    let at = if outward < head[k] {
+                        head[k] - by
+                    } else {
+                        head[k] + by
+                    };
+                    tail[out] = at.clamp(center - slack(node), center + slack(node));
+                    break;
+                }
                 let at = if far < tail[out] {
                     tail[out] - by
                 } else {
                     tail[out] + by
                 };
                 head[k] = at.clamp(center - slack(node), center + slack(node));
+            }
+        }
+        // Opposite edges between adjacent ranks need the same lane at both of their ends.
+        let mut parallel: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+            Default::default();
+        for (k, edge) in flow.edges.iter().enumerate() {
+            if routes[k].is_some_and(|route| route.points.len() == 3) {
+                let pair = (edge.from.min(edge.to), edge.from.max(edge.to));
+                parallel.entry(pair).or_default().push(k);
+            }
+        }
+        for ((a, b), edges) in parallel {
+            if !edges.iter().any(|&k| flow.edges[k].from == a)
+                || !edges.iter().any(|&k| flow.edges[k].from == b)
+            {
+                continue;
+            }
+            let center = (plan.centers[a].0 + plan.centers[b].0) / 2.0;
+            for (i, &k) in edges.iter().enumerate() {
+                let fraction = (i as f32 + 0.5) / edges.len() as f32 * 2.0 - 1.0;
+                let port = |node: usize| {
+                    let x = plan.centers[node].0;
+                    let reach = slack(node);
+                    center.clamp(x - reach / 2.0, x + reach / 2.0) + fraction * reach / 2.0
+                };
+                tail[k] = port(flow.edges[k].from);
+                head[k] = port(flow.edges[k].to);
             }
         }
     }
