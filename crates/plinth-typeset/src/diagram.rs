@@ -421,6 +421,7 @@ impl Cx<'_, '_> {
             weight: None,
             size,
             bold,
+            strike: false,
             color,
             line: 1.35,
             align: Align::Center,

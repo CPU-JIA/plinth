@@ -399,6 +399,7 @@ impl Cx<'_, '_> {
         let room = (width - indent).max(1.0);
         let inner = Env {
             depth: env.depth + 1,
+            strike: false,
             ..env
         };
         let item = &list_items[k];
@@ -411,8 +412,9 @@ impl Cx<'_, '_> {
 
         let mut item_out = Out::default();
         self.raw = Some(raw.clone());
-        let flow = self.blocks(
+        let flow = self.list_item_blocks(
             &item.blocks,
+            item.task == Some(true),
             item_x,
             item_top,
             item_room,
@@ -600,6 +602,7 @@ impl Cx<'_, '_> {
             weight: None,
             size: base,
             bold: header,
+            strike: false,
             color: env.color,
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),

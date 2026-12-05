@@ -153,7 +153,11 @@ impl Cx<'_, '_> {
                 }
                 color
             },
-            flags: style.flags,
+            flags: if para.strike && !style.has(Style::SYNTAX) {
+                style.flags | Style::STRIKE
+            } else {
+                style.flags
+            },
             link: style.link,
             rise: if note || sup {
                 para.size * 0.35

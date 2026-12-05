@@ -23,7 +23,7 @@ mod widgets;
 
 use blanks::BlankGaps;
 pub use motion::{Before, Fading, Leaving, Moves};
-pub use plinth_typeset::{DETAILS, Memo};
+pub use plinth_typeset::{CALLOUT, DETAILS, Memo};
 use query::Hit;
 pub use types::{
     BASE_RATIO, CODE_LANG, COPY, EXPAND, Key, LAYOUT_BUDGET, Later, LayoutInput, MAX_WIDTH,
@@ -126,6 +126,7 @@ impl Laid {
         let env = Env {
             color: cx.colors.text,
             depth: 0,
+            strike: false,
         };
         let mut blocks: Vec<(u64, Arc<LaidBlock>)> = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());
@@ -488,6 +489,7 @@ impl Laid {
             let env = Env {
                 color: cx.colors.text,
                 depth: 0,
+                strike: false,
             };
             for range in &new_ranges {
                 for i in range.clone() {
@@ -657,6 +659,7 @@ impl Laid {
             let env = Env {
                 color: cx.colors.text,
                 depth: 0,
+                strike: false,
             };
             // 超大单块（长代码/长列表/长表格）原位修补快路径：若当前独占该块且仅改动单个子项，
             // 直接原位修补 `LaidBlock`，跳过整块数万项的重建与空间索引排序。

@@ -51,8 +51,9 @@ mod raw;
 mod table;
 
 use block::is_fence;
-pub use block::{LaidBlock, Scroller};
+pub use block::{CALLOUT, LaidBlock, Scroller};
 pub use colors::Colors;
+pub use math::{MathBox, layout_inline_math};
 pub use memo::Memo;
 pub use memo::key as memo_key;
 use raw::{LiveCell, RawState, blanks};
@@ -708,6 +709,8 @@ pub struct Env {
     pub color: Color,
     /// 嵌套深度（列表、引用各算一层），决定项目符号的形状和块引用里外边距是否紧凑。
     pub depth: usize,
+    /// 已勾选任务项的首段文字是否附加删除线。
+    pub strike: bool,
 }
 
 /// 一段行内文字的样式。
@@ -719,6 +722,8 @@ struct Para {
     size: f32,
     /// 是否加粗（行内代码不加粗）。
     bold: bool,
+    /// 是否附加删除线（如已勾选任务项自身文字）。
+    strike: bool,
     color: Color,
     /// 行高与字号之比。
     line: f32,
@@ -787,6 +792,52 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn list_item_blocks(
+        &mut self,
+        blocks: &[Block],
+        checked: bool,
+        x: f32,
+        y: f32,
+        width: f32,
+        env: Env,
+        out: &mut Out,
+    ) -> Flow {
+        if !checked || !matches!(blocks.first(), Some(Block::Paragraph(_))) {
+            return self.blocks(blocks, x, y, width, env, out);
+        }
+        let own_env = Env {
+            color: self.colors.muted,
+            strike: true,
+            ..env
+        };
+        if blocks.len() == 1 {
+            return self.blocks(blocks, x, y, width, own_env, out);
+        }
+        let first = self.blocks(&blocks[..1], x, y, width, own_env, out);
+        let (_, below) = themed_margins(
+            &blocks[0],
+            self.base,
+            self.paragraph_gap,
+            env.depth > 0,
+            self.style,
+        );
+        let (next_top, _) = themed_margins(
+            &blocks[1],
+            self.base,
+            self.paragraph_gap,
+            env.depth > 0,
+            self.style,
+        );
+        let gap = below.max(next_top);
+        let rest_y = y + first.height + gap;
+        let rest = self.blocks(&blocks[1..], x, rest_y, width, env, out);
+        Flow {
+            height: first.height + gap + rest.height,
+            first_baseline: first.first_baseline.or(rest.first_baseline),
         }
     }
 
@@ -945,6 +996,7 @@ impl Cx<'_, '_> {
             Block::Footnote(label, blocks) => {
                 let env = Env {
                     color: self.colors.muted,
+                    strike: false,
                     ..env
                 };
                 let indent = base * 2.0;
@@ -1028,6 +1080,7 @@ impl Cx<'_, '_> {
         let room = (width - indent).max(1.0);
         let inner = Env {
             depth: env.depth + 1,
+            strike: false,
             ..env
         };
         let record = env.depth == 0
@@ -1058,7 +1111,15 @@ impl Cx<'_, '_> {
             } else {
                 (content_x, room)
             };
-            let flow = self.blocks(&item.blocks, item_x, top, item_room, inner, out);
+            let flow = self.list_item_blocks(
+                &item.blocks,
+                item.task == Some(true),
+                item_x,
+                top,
+                item_room,
+                inner,
+                out,
+            );
             let now_done = self.raw.as_ref().is_some_and(|r| r.done);
             if !was_done && now_done {
                 live_item = Some(i);

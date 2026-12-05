@@ -110,6 +110,7 @@ fn draw_typeset(
             Env {
                 color: TEXT,
                 depth: 0,
+                strike: false,
             },
         );
     });
@@ -245,6 +246,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
             let env = Env {
                 color: TEXT,
                 depth: 0,
+                strike: false,
             };
             let mut out = Out::default();
             cx.block(&parsed.blocks[0], 0.0, 0.0, 600.0, env, &mut out);
@@ -652,6 +654,56 @@ fn themed_heading_rules_and_emphasis_are_laid_out() {
     );
     assert!(laid[2].0.items.iter().any(|item| matches!(item,
         Item::Text { font: FontKind::BodyEmphasis, faux, .. } if !faux.italic)));
+}
+
+#[test]
+fn builtin_headings_have_no_bottom_rule() {
+    let laid = lay("# H1\n\n## H2\n", 500.0);
+    for block in &laid {
+        assert_eq!(
+            block
+                .0
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Fill { .. }))
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn checked_task_item_mutes_and_strikes_first_paragraph_only() {
+    let laid = lay("- [x] Done\n  - Nested\n- [ ] Open\n", 500.0);
+    let muted = Color::hex(0x808080);
+    let text_color = |needle: &str| {
+        laid[0].0.items.iter().find_map(|item| match item {
+            Item::Text { text, color, .. } if text.contains(needle) => Some(*color),
+            _ => None,
+        })
+    };
+    let baseline_of = |needle: &str| {
+        laid[0].0.items.iter().find_map(|item| match item {
+            Item::Text { text, baseline, .. } if text.contains(needle) => Some(*baseline),
+            _ => None,
+        })
+    };
+    assert_eq!(text_color("Done"), Some(muted));
+    assert_eq!(text_color("Nested"), Some(TEXT));
+    assert_eq!(text_color("Open"), Some(TEXT));
+
+    let done_base = baseline_of("Done").unwrap();
+    let open_base = baseline_of("Open").unwrap();
+    let has_strike_near = |base: f32, color: Color| {
+        laid[0].0.items.iter().any(|item| match item {
+            Item::Fill { rect, color: c, .. } => {
+                *c == color && rect.y < base && (base - rect.y) < 10.0 && rect.h <= 2.0
+            }
+            _ => false,
+        })
+    };
+    assert!(has_strike_near(done_base, muted));
+    assert!(!has_strike_near(open_base, TEXT));
 }
 
 #[test]

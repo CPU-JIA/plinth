@@ -20,7 +20,7 @@ pub mod session;
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
     BackspaceAction, DeleteAction, EditPlan, EnterPlan, LiveKey, LiveKeyAction, LiveKeyModifiers,
-    TableStepPlan, WritingCommand, plan_table_line_break, plan_table_paste,
+    TableStepPlan, WritingCommand, plan_select_all, plan_table_line_break, plan_table_paste,
 };
 pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,
@@ -28,9 +28,9 @@ pub use decorations::{
 };
 pub use input_rules::{FenceEnterRule, InputRulePlan};
 pub use layout::{
-    BASE_RATIO, Before, COPY, DETAILS, EXPAND, Fading, Key, LAYOUT_BUDGET, Laid, LaidWidget, Later,
-    LayoutInput, Leaving, MAX_WIDTH, Memo, Moves, NEAR_BLOCKS, Near, PAD, PAD_NARROW, Point,
-    SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, WIDGET_GAP, interpolate, line_box,
+    BASE_RATIO, Before, CALLOUT, COPY, DETAILS, EXPAND, Fading, Key, LAYOUT_BUDGET, Laid,
+    LaidWidget, Later, LayoutInput, Leaving, MAX_WIDTH, Memo, Moves, NEAR_BLOCKS, Near, PAD,
+    PAD_NARROW, Point, SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, WIDGET_GAP, interpolate, line_box,
 };
 pub use mapping::{
     Assoc, ChangeMap, ChangeSeq, Fenced, LiveKey as LayoutLiveKey, LiveLeaf, SourceBridge,
