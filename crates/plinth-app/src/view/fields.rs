@@ -356,6 +356,33 @@ pub(super) fn draw_bar_field(
     placeholder: &str,
     focused: bool,
 ) -> Option<Rect> {
+    let size = app.fonts.ui;
+    let baseline = ui_baseline(app, area, size);
+    draw_bar_field_styled(
+        app,
+        frame,
+        area,
+        field,
+        placeholder,
+        focused,
+        FontKind::Ui,
+        size,
+        baseline,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_bar_field_styled(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    focused: bool,
+    font: FontKind,
+    size: f32,
+    baseline: f32,
+) -> Option<Rect> {
     let p = &app.palette;
     let preedit = if focused {
         app.ime.field_preedit.as_str()
@@ -370,7 +397,6 @@ pub(super) fn draw_bar_field(
     // 逐个字素量出的宽度之和与整段文本的宽度相同。文字和字号都没变时沿用上一帧量好的结果
     // （`FieldView::measured`）：输入框每帧都画，文字很长时逐个量是主要开销。
     let mut stops = std::mem::take(&mut field.view.stops);
-    let size = app.fonts.ui;
     let fresh = field
         .view
         .measured
@@ -384,7 +410,7 @@ pub(super) fn draw_bar_field(
             width += if masked {
                 MASK_W
             } else {
-                frame.measure(FontKind::Ui, size, grapheme)
+                frame.measure(font, size, grapheme)
             };
             stops.push((start + grapheme.len(), width));
         }
@@ -397,7 +423,7 @@ pub(super) fn draw_bar_field(
     let preedit_w = if masked {
         count(preedit) as f32 * MASK_W
     } else {
-        frame.measure(FontKind::Ui, app.fonts.ui, preedit)
+        frame.measure(font, size, preedit)
     };
     let room = area.w - 4.0;
     let mut scroll = field.view.scroll;
@@ -427,15 +453,22 @@ pub(super) fn draw_bar_field(
         ..FieldView::default()
     };
 
-    let text = field.text();
-    let caret_rect = |x: f32| Rect::new(x, area.y + (area.h - 16.0) / 2.0, 2.0, 16.0);
+    let caret_h = 16.0_f32.min(area.h.max(1.0));
+    let caret_y = area.y + (area.h - caret_h) / 2.0;
+    let caret_rect = |x: f32| Rect::new(x, caret_y, 2.0, caret_h);
+    let draw_caret = |frame: &mut Frame<'_>, x: f32| {
+        let clip = area.inset(-3.0, 0.0);
+        let cx = (x - CARET_W / 2.0).min(clip.right() - CARET_W);
+        frame.rect_clipped(Rect::new(cx, caret_y, CARET_W, caret_h), p.caret, 0.0, clip);
+    };
 
+    let text = field.text();
     if text.is_empty() && preedit.is_empty() {
-        ui_text(frame, app, area.x, area, placeholder, p.text_dim, area);
+        frame.text(font, size, area.x, baseline, placeholder, p.text_dim, area);
 
         // 没有文本时，光标绘制在占位文本左侧，不覆盖占位文本的第一个字符。
         if focused && app.blink.visible {
-            draw_field_caret(frame, p, area.x - 3.0, area, area.inset(-3.0, 0.0));
+            draw_caret(frame, area.x - 3.0);
         }
 
         return focused.then(|| caret_rect(area.x));
@@ -445,7 +478,9 @@ pub(super) fn draw_bar_field(
 
     if from != to {
         let (x0, x1) = (origin + field.view.x_of(from), origin + field.view.x_of(to));
-        let rect = Rect::new(x0, area.y + (area.h - 20.0) / 2.0, x1 - x0, 20.0);
+        let sel_h = (caret_h + 4.0).min(area.h);
+        let sel_y = (caret_y - 2.0).max(area.y);
+        let rect = Rect::new(x0, sel_y, x1 - x0, sel_h);
         let color = if focused {
             p.selection
         } else {
@@ -460,7 +495,7 @@ pub(super) fn draw_bar_field(
     let mut x = if masked {
         draw_mask(frame, origin, area, count(before), color)
     } else {
-        ui_text(frame, app, origin, area, before, color, area)
+        frame.text(font, size, origin, baseline, before, color, area)
     };
 
     if !preedit.is_empty() {
@@ -468,21 +503,26 @@ pub(super) fn draw_bar_field(
         x = if masked {
             draw_mask(frame, x, area, count(preedit), p.text)
         } else {
-            ui_text(frame, app, x, area, preedit, p.text, area)
+            frame.text(font, size, x, baseline, preedit, p.text, area)
         };
-        let underline = Rect::new(start, area.y + area.h / 2.0 + 8.0, x - start, 1.0);
+        let underline = Rect::new(
+            start,
+            (baseline + 2.0).min(area.bottom() - 1.0),
+            x - start,
+            1.0,
+        );
         frame.rect_clipped(underline, p.accent, 0.0, area);
     }
 
     if masked {
         draw_mask(frame, x, area, count(after), color);
     } else {
-        ui_text(frame, app, x, area, after, color, area);
+        frame.text(font, size, x, baseline, after, color, area);
     }
 
     // 有选区时不显示光标，选区本身已指示位置。
     if focused && app.blink.visible && from == to {
-        draw_field_caret(frame, p, x, area, area.inset(-3.0, 0.0));
+        draw_caret(frame, x);
     }
 
     focused.then(|| caret_rect(x))

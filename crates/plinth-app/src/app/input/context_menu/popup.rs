@@ -413,6 +413,9 @@ impl App {
                         rows: children,
                     });
                 }
+                MenuEntry::Heading(title) => {
+                    rows.push(PopupRow::Heading(title.clone()));
+                }
                 MenuEntry::Separator => {
                     // 开头、结尾和连着的分隔线不画。
                     if rows.last().is_some_and(|r| *r != PopupRow::Separator) {
@@ -693,14 +696,24 @@ impl App {
         if command == MenuCommand::NotebookShowHidden {
             return self.panels.sidebar.show_hidden_files;
         }
-        if let MenuCommand::PropertyOption(i) = command
-            && let Some(MenuTarget::NoteProperty(menu)) =
-                self.overlays.context_menu.as_ref().map(|m| &m.target)
+        if let Some(MenuTarget::NoteProperty(menu)) =
+            self.overlays.context_menu.as_ref().map(|m| &m.target)
         {
-            return menu
-                .options
-                .get(i)
-                .is_some_and(|option| menu.chosen.contains(option));
+            match command {
+                MenuCommand::PropertyOption(i) => {
+                    return menu
+                        .options
+                        .get(i)
+                        .is_some_and(|option| menu.chosen.contains(option));
+                }
+                MenuCommand::PropertyNestedType(kind) => {
+                    return menu.value_kind == Some(kind);
+                }
+                MenuCommand::PropertyNestedToggleFlow => {
+                    return menu.flow_active;
+                }
+                _ => {}
+            }
         }
         if let MenuCommand::ShowTab(i) = command {
             return self.editor.active == Some(i);

@@ -106,6 +106,7 @@ impl App {
                         self.run_property_menu(doc.id, doc.revision, None, command);
                     }
                 }
+                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
                 }

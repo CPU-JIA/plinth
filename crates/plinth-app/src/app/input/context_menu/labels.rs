@@ -35,6 +35,16 @@ impl App {
                 };
                 MenuLabel::plain(value)
             }
+            MenuCommand::PropertyToggleListStyle => {
+                let label = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::NoteProperty(menu)) if menu.block_list => {
+                        t!("properties-list-to-inline")
+                    }
+                    Some(MenuTarget::NoteProperty(_)) => t!("properties-list-to-block"),
+                    _ => t!("properties-toggle-list-style"),
+                };
+                MenuLabel::plain(label)
+            }
             MenuCommand::SwitchNotebookWorkspace(i) => {
                 let Some(MenuTarget::NotebookWorkspaces { roots, .. }) =
                     self.overlays.context_menu.as_ref().map(|menu| &menu.target)

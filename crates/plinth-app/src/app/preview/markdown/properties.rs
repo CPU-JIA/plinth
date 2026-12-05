@@ -16,6 +16,7 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
 use crate::field::TextField;
 use crate::layout::DialogPart;
 
+pub(crate) mod nested;
 pub(crate) mod popup;
 
 const OBSIDIAN_TYPES: &str = ".obsidian/types.json";
@@ -44,6 +45,12 @@ pub struct PropertyMenu {
     pub(crate) index: Option<usize>,
     pub(crate) options: Vec<String>,
     pub(crate) chosen: Vec<String>,
+    pub(crate) block_list: bool,
+    pub(crate) nested_path: Vec<properties::path::PathStep>,
+    pub(crate) value_kind: Option<properties::path::ValueKind>,
+    pub(crate) can_toggle_flow: bool,
+    pub(crate) flow_active: bool,
+    pub(crate) sibling_pos: Option<(usize, usize)>,
 }
 
 impl PropertyEdit {
@@ -313,6 +320,16 @@ impl App {
             self.preview.markdown.property_source.insert(id);
             self.open_property_source(anchor);
         } else {
+            if self
+                .overlays
+                .picker
+                .property
+                .as_ref()
+                .is_some_and(|p| p.input == popup::PropertyInput::Source)
+                && !self.finish_property_picker()
+            {
+                return;
+            }
             self.preview.markdown.property_source.remove(&id);
         }
         self.invalidate_property_panel();
@@ -427,11 +444,18 @@ impl App {
         };
         let mut options = Vec::new();
         let mut chosen = Vec::new();
+        let mut block_list = false;
         if let Some(field) = index
             .and_then(|i| self.property_field(i))
             .filter(|f| f.editable)
         {
             let kind = self.property_kind(&field);
+            if matches!(kind, Kind::List | Kind::MultiSelect)
+                && let Some(prefix) = self.property_prefix()
+            {
+                block_list = properties::field_list_style(&prefix, &field.name)
+                    == Some(properties::ListStyle::Block);
+            }
             if kind.is_choice() {
                 options = self.property_options(&field.name);
                 if let Some((_, values)) = properties::input_value(kind, &field.input) {
@@ -445,6 +469,13 @@ impl App {
                 options.truncate(30);
             }
         }
+        if let Some(index) = index
+            && let Some(field) = self.property_field(index)
+            && let Some(menu) = self.complex_top_menu(&field.name, index)
+        {
+            self.open_context_menu(MenuTarget::NoteProperty(menu), at);
+            return;
+        }
         self.open_context_menu(
             MenuTarget::NoteProperty(PropertyMenu {
                 doc: doc.id,
@@ -452,37 +483,92 @@ impl App {
                 index,
                 options,
                 chosen,
+                block_list,
+                nested_path: Vec::new(),
+                value_kind: None,
+                can_toggle_flow: false,
+                flow_active: false,
+                sibling_pos: None,
             }),
             at,
         );
     }
 
     pub(in crate::app) fn property_menu(&self, index: Option<usize>) -> Vec<MenuEntry> {
-        let kinds = Kind::ALL
-            .map(|kind| MenuEntry::Item(MenuCommand::PropertyType(kind), true))
-            .to_vec();
+        let total = match self.property_prefix().as_deref().map(properties::header) {
+            Some(Header::Valid { fields, .. }) => fields.len(),
+            _ => 0,
+        };
         match index {
-            None => kinds,
+            None => properties::path::ValueKind::ALL
+                .into_iter()
+                .map(|kind| MenuEntry::Item(MenuCommand::PropertyAddKind(kind), true))
+                .collect(),
             Some(index) => {
                 let Some(field) = self.property_field(index) else {
                     return Vec::new();
                 };
+                if let Some(menu) = self.complex_top_menu(&field.name, index) {
+                    return self.nested_property_menu(&menu);
+                }
+                let kinds = Kind::ALL
+                    .map(|kind| MenuEntry::Item(MenuCommand::PropertyType(kind), true))
+                    .to_vec();
                 let mut menu = vec![MenuEntry::Item(MenuCommand::EditProperty, field.editable)];
                 if field.editable {
                     menu.push(MenuEntry::Submenu(t!("properties-type").into(), kinds));
-                    if self.property_kind(&field) == Kind::Checkbox {
+                    let kind = self.property_kind(&field);
+                    if kind == Kind::Checkbox {
                         menu.extend([
                             MenuEntry::Item(MenuCommand::PropertyCheck(true), true),
                             MenuEntry::Item(MenuCommand::PropertyCheck(false), true),
                         ]);
                     }
+                    if matches!(kind, Kind::List | Kind::MultiSelect) {
+                        menu.push(MenuEntry::Item(MenuCommand::PropertyToggleListStyle, true));
+                    }
                 }
+                menu.push(MenuEntry::Separator);
+                menu.push(MenuEntry::Item(MenuCommand::PropertyMoveUp, index > 0));
+                menu.push(MenuEntry::Item(
+                    MenuCommand::PropertyMoveDown,
+                    index + 1 < total,
+                ));
                 menu
             }
         }
     }
 
+    pub(in crate::app) fn start_add_property_kind(&mut self, kind: properties::path::ValueKind) {
+        let anchor = self
+            .hits
+            .markdown_links
+            .iter()
+            .find(|(_, url)| url == properties::ADD)
+            .map_or_else(
+                || {
+                    plinth_render::Rect::new(
+                        self.pointer.mouse.0,
+                        self.pointer.mouse.1,
+                        120.0,
+                        24.0,
+                    )
+                },
+                |(r, _)| *r,
+            );
+        let root = nested::encode_root_path();
+        self.open_nested_property_input(&root, anchor, popup::PropertyInput::NestedAddTop(kind));
+    }
+
     pub(in crate::app) fn select_property_menu(&mut self, menu: PropertyMenu, cmd: MenuCommand) {
+        if !menu.nested_path.is_empty() {
+            self.run_nested_property_menu(menu, cmd);
+            return;
+        }
+        if let MenuCommand::PropertyAddKind(kind) = cmd {
+            self.start_add_property_kind(kind);
+            return;
+        }
         if let MenuCommand::PropertyOption(i) = cmd {
             let Some((field, option)) = menu
                 .index
@@ -535,6 +621,29 @@ impl App {
         {
             return;
         }
+        if matches!(
+            cmd,
+            MenuCommand::PropertyMoveUp | MenuCommand::PropertyMoveDown
+        ) {
+            let Some(index) = index else {
+                return;
+            };
+            let delta = if cmd == MenuCommand::PropertyMoveUp {
+                -1
+            } else {
+                1
+            };
+            let Some((span, replacement)) = self
+                .property_prefix()
+                .and_then(|prefix| properties::move_patch(&prefix, index, delta))
+            else {
+                return;
+            };
+            if !self.apply_property_patch(span, replacement) {
+                self.flash(t!("properties-cannot-edit"));
+            }
+            return;
+        }
         let field = match index {
             None => None,
             Some(i) => match self.property_field(i).filter(|field| field.editable) {
@@ -542,8 +651,62 @@ impl App {
                 None => return,
             },
         };
+        if cmd == MenuCommand::PropertyToggleListStyle {
+            let Some(field) = field else {
+                return;
+            };
+            let Some(prefix) = self.property_prefix() else {
+                return;
+            };
+            let current = properties::field_list_style(&prefix, &field.name)
+                .unwrap_or(properties::ListStyle::Inline);
+            let next = match current {
+                properties::ListStyle::Inline => properties::ListStyle::Block,
+                properties::ListStyle::Block => properties::ListStyle::Inline,
+            };
+            let Some((span, replacement)) =
+                properties::list_style_patch(&prefix, &field.name, next)
+            else {
+                self.flash(t!("properties-cannot-edit"));
+                return;
+            };
+            if !self.apply_property_patch(span, replacement) {
+                self.flash(t!("properties-cannot-edit"));
+            }
+            return;
+        }
+        let mut reset_warning = false;
+        let mut prefilled_override: Option<String> = None;
         let kind = match cmd {
-            MenuCommand::PropertyType(kind) => kind,
+            MenuCommand::PropertyType(kind) => {
+                if let Some(ref f) = field {
+                    let from = self.property_kind(f);
+                    let options = if kind.is_choice() {
+                        option_text(&self.property_options(&f.name))
+                    } else {
+                        String::new()
+                    };
+                    let edit = PropertyEdit {
+                        doc,
+                        revision,
+                        field: Some(f.name.clone()),
+                        kind,
+                    };
+                    match properties::convert_value(from, kind, &f.input) {
+                        properties::Conversion::Lossless(val) => {
+                            if !self.apply_property(&edit, &f.name, &val, &options) {
+                                self.flash(t!("properties-cannot-edit"));
+                            }
+                            return;
+                        }
+                        properties::Conversion::Reset(val) => {
+                            reset_warning = true;
+                            prefilled_override = Some(val);
+                        }
+                    }
+                }
+                kind
+            }
             MenuCommand::EditProperty => {
                 field.as_ref().map_or(Kind::Text, |f| self.property_kind(f))
             }
@@ -575,7 +738,8 @@ impl App {
         let mut first = TextField::default();
         let mut second = TextField::default();
         if let Some(field) = field {
-            first.set_text(&field.input);
+            let initial = prefilled_override.as_deref().unwrap_or(&field.input);
+            first.set_text(initial);
             first.select_all();
             if kind.is_choice() {
                 second.set_text(&option_text(&self.property_options(&field.name)));
@@ -584,6 +748,9 @@ impl App {
         self.show_form_dialog(FormKind::Property(edit), first, DialogPart::Branch);
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.second = second;
+            if reset_warning {
+                dialog.error = Some(t!("properties-reset-warning").into());
+            }
         }
     }
 
@@ -684,6 +851,18 @@ impl App {
         // A type-only edit can change the row without changing the Markdown revision.
         self.invalidate_property_panel();
         true
+    }
+
+    pub(super) fn clear_property_schema(&mut self, name: &str) {
+        let scope = self.property_scope();
+        if scope.is_empty() {
+            return;
+        }
+        self.update_state(|state| {
+            if let Some(Json::Object(fields)) = state.note_property_schema.get_mut(&scope) {
+                fields.remove(name);
+            }
+        });
     }
 
     fn apply_property_patch(&mut self, span: std::ops::Range<usize>, replacement: String) -> bool {

@@ -393,15 +393,19 @@ impl App {
                 menu
             }
             MenuTarget::NoteProperty(menu) => {
-                let mut entries = self.property_menu(menu.index);
-                if !menu.options.is_empty() {
-                    entries.push(MenuEntry::Separator);
-                    entries.extend(
-                        (0..menu.options.len())
-                            .map(|i| MenuEntry::Item(MenuCommand::PropertyOption(i), true)),
-                    );
+                if !menu.nested_path.is_empty() {
+                    self.nested_property_menu(menu)
+                } else {
+                    let mut entries = self.property_menu(menu.index);
+                    if !menu.options.is_empty() {
+                        entries.push(MenuEntry::Separator);
+                        entries.extend(
+                            (0..menu.options.len())
+                                .map(|i| MenuEntry::Item(MenuCommand::PropertyOption(i), true)),
+                        );
+                    }
+                    entries
                 }
-                entries
             }
             // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。
             MenuTarget::Markdown if self.markdown_live() => {
@@ -789,6 +793,17 @@ impl App {
                     alternate: false,
                     tag: 0,
                     children: self.prepare_menu(items, context, numbered),
+                }),
+                MenuEntry::Heading(title) => Some(Prepared {
+                    label: MenuLabel::plain(title),
+                    key: Default::default(),
+                    icon: None,
+                    icon_size: MENU_ICON,
+                    enabled: false,
+                    checked: false,
+                    alternate: false,
+                    tag: 0,
+                    children: Vec::new(),
                 }),
                 MenuEntry::Separator => None,
             })

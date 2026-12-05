@@ -2,7 +2,8 @@
 //! 1. `[[WikiLink]]` 即时检索补全；
 //! 2. Callout `[!` 补全、点击图标切换、转普通引用及标题 Backspace 退回；
 //! 3. 表格手柄拖拽重排、剪切行/列、多格 TSV 粘贴与末行全空 Enter 退表；
-//! 4. 块级 `$$` 与行内 `$...$` 实时同步公式预览。
+//! 4. YAML 属性面板无损/重置转换、上下移动、行内↔块列表切换与源码校验不丢草稿；
+//! 5. 块级 `$$` 与行内 `$...$` 实时同步公式预览。
 
 use winit::keyboard::{Key, NamedKey};
 
@@ -205,6 +206,123 @@ fn table_handle_drag_cut_tsv_paste_and_empty_last_row_exit() {
 }
 
 #[test]
+fn yaml_properties_type_conversion_reorder_list_toggle_and_source_guard() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::preview::markdown::properties::popup::PropertyInput;
+    use plinth_preview::markdown::properties::{Kind, PROPERTY, RAW};
+
+    let source = "---\ncount: \"42\"\ntags: [\"rust\", \"md\"]\nflag: \"maybe\"\n---\n\n正文\n";
+    let (mut app, dir) = live_doc("stage3-yaml", source);
+    let doc_id = app.editor.active().unwrap().id;
+    let rev = app.editor.active().unwrap().revision;
+
+    // 无损转换：第 0 行文本 `"42"` -> Number（立即生效，不弹窗）。
+    app.run_property_menu(
+        doc_id,
+        rev,
+        Some(0),
+        MenuCommand::PropertyType(Kind::Number),
+    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(doc_text(&app).contains("count: 42"));
+
+    // 有损重置：第 2 行 `"maybe"` -> Number（弹窗并给出重置提示）。
+    let rev = app.editor.active().unwrap().revision;
+    app.run_property_menu(
+        doc_id,
+        rev,
+        Some(2),
+        MenuCommand::PropertyType(Kind::Number),
+    );
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert!(dialog.error.is_some());
+    app.close_form_dialog();
+
+    // 下移属性与行内↔块列表切换。
+    let rev = app.editor.active().unwrap().revision;
+    app.run_property_menu(doc_id, rev, Some(0), MenuCommand::PropertyMoveDown);
+    settle(&mut app);
+    let rev = app.editor.active().unwrap().revision;
+    app.run_property_menu(doc_id, rev, Some(0), MenuCommand::PropertyToggleListStyle);
+    settle(&mut app);
+    assert!(doc_text(&app).contains("tags:\n  - rust\n  - md"));
+
+    // 源码模式：非法 YAML 阻止退出并保留用户草稿与 `source_error`。
+    app.show_property_source(true, plinth_render::Rect::new(0.0, 0.0, 200.0, 80.0));
+    settle(&mut app);
+    let raw_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == RAW)
+        .unwrap();
+    app.open_markdown_link(raw_idx);
+    app.overlays.picker.input.set_text("broken: [");
+    app.refresh_property_picker();
+    assert!(!app.finish_property_picker());
+    let popup = app.overlays.picker.property.as_ref().unwrap();
+    assert!(matches!(popup.input, PropertyInput::Source));
+    assert!(popup.source_error.is_some());
+    assert_eq!(app.overlays.picker.input.text(), "broken: [");
+
+    // 点击切回字段模式同样被拦住，防止丢失未修正的源码草稿。
+    let fields_anchor = plinth_render::Rect::default();
+    app.show_property_source(false, fields_anchor);
+    assert_eq!(app.overlays.picker.input.text(), "broken: [");
+    let _ = PROPERTY;
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_yaml_properties_render_structured_labels_and_open_source_on_click() {
+    use plinth_preview::markdown::properties::SOURCE;
+
+    let source = "---\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  exports:\n    targets: [browser, node]\nlinks:\n  - label: GitHub\n    url: https://example.com/repo\n---\n\n正文\n";
+    let (mut app, dir) = live_doc("stage3-nested-yaml", source);
+    settle(&mut app);
+
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let texts: Vec<&str> = laid
+        .block_at(0)
+        .unwrap()
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            plinth_typeset::Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("levels")) && texts.iter().any(|t| t.contains("GitHub")),
+        "missing expected nested labels in {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .all(|t| !t.contains("复杂 YAML") && !t.contains("Complex YAML")),
+        "unexpected unsupported fallback in {texts:?}"
+    );
+
+    let idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == SOURCE)
+        .unwrap();
+    app.open_markdown_link(idx);
+    settle(&mut app);
+    assert!(
+        app.preview
+            .markdown
+            .property_source
+            .contains(&app.editor.active().unwrap().id)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn math_blocks_and_inline_math_preview_update_synchronously() {
     let (mut app, dir) = live_doc("stage3-math", "$$\nx^2\n$$\n\n行内 $E=mc^2$ 测试\n");
     settle(&mut app);
@@ -247,6 +365,195 @@ fn math_blocks_and_inline_math_preview_update_synchronously() {
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(pos);
     settle(&mut app);
     assert!(doc_text(&app).contains("$E=mc^2$"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_yaml_properties_support_full_interactive_editing_and_source_cancel() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use plinth_preview::markdown::properties::path::{PathStep, encode_path, node_at_path};
+    use plinth_preview::markdown::properties::{
+        CANCEL, NESTED_ADD_ITEM, NESTED_ADD_KEY, NESTED_BOOL, NESTED_VAL, PROPERTY, SOURCE,
+        YamlNode,
+    };
+
+    let source = "---\n# keep comment\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  license: MIT\nlinks:\n  - label: GitHub\n    url: https://example.com/repo\n---\n\n正文\n";
+    let (mut app, dir) = live_doc("stage3-nested-yaml-edit", source);
+    settle(&mut app);
+
+    let find_link = |app: &App, target: &str| {
+        app.hits
+            .markdown_links
+            .iter()
+            .position(|(_, url)| url == target)
+            .unwrap_or_else(|| {
+                let urls: Vec<&str> = app
+                    .hits
+                    .markdown_links
+                    .iter()
+                    .map(|(_, u)| u.as_str())
+                    .collect();
+                panic!("missing link {target:?} in {urls:?}");
+            })
+    };
+
+    // 1. 1-click nested bool toggle on `toc.numbered` + Undo restores false.
+    let numbered_path = vec![
+        PathStep::Key("toc".into()),
+        PathStep::Key("numbered".into()),
+    ];
+    let idx = find_link(
+        &app,
+        &format!("{NESTED_BOOL}{}", encode_path(&numbered_path)),
+    );
+    app.open_markdown_link(idx);
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(&doc_text(&app), &numbered_path),
+        Some(YamlNode::Bool(true))
+    );
+    assert!(doc_text(&app).contains("# keep comment"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(&doc_text(&app), &numbered_path),
+        Some(YamlNode::Bool(false))
+    );
+
+    // 2. Inline scalar edits on `package.name` and `links[0].label`.
+    let pkg_name_path = vec![
+        PathStep::Key("package".into()),
+        PathStep::Key("name".into()),
+    ];
+    let idx = find_link(
+        &app,
+        &format!("{NESTED_VAL}{}", encode_path(&pkg_name_path)),
+    );
+    app.open_markdown_link(idx);
+    app.overlays.picker.input.set_text("plinth-md");
+    app.refresh_property_picker();
+    assert!(app.finish_property_picker());
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(&doc_text(&app), &pkg_name_path),
+        Some(YamlNode::Text("plinth-md".into()))
+    );
+
+    let link_label_path = vec![
+        PathStep::Key("links".into()),
+        PathStep::Index(0),
+        PathStep::Key("label".into()),
+    ];
+    let idx = find_link(
+        &app,
+        &format!("{NESTED_VAL}{}", encode_path(&link_label_path)),
+    );
+    app.open_markdown_link(idx);
+    app.overlays.picker.input.set_text("Homepage");
+    app.refresh_property_picker();
+    assert!(app.finish_property_picker());
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(&doc_text(&app), &link_label_path),
+        Some(YamlNode::Text("Homepage".into()))
+    );
+
+    // 3. Append scalar item to `toc.levels`.
+    let levels_path = vec![PathStep::Key("toc".into()), PathStep::Key("levels".into())];
+    let idx = find_link(
+        &app,
+        &format!("{NESTED_ADD_ITEM}{}", encode_path(&levels_path)),
+    );
+    app.open_markdown_link(idx);
+    app.overlays.picker.input.set_text("4");
+    app.refresh_property_picker();
+    assert!(app.finish_property_picker());
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(
+            &doc_text(&app),
+            &[
+                PathStep::Key("toc".into()),
+                PathStep::Key("levels".into()),
+                PathStep::Index(2),
+            ],
+        ),
+        Some(YamlNode::Number("4".into()))
+    );
+
+    // 4. Append object item directly to object-array `links` (`NESTED_ADD_ITEM`).
+    let links_path = vec![PathStep::Key("links".into())];
+    let idx = find_link(
+        &app,
+        &format!("{NESTED_ADD_ITEM}{}", encode_path(&links_path)),
+    );
+    app.open_markdown_link(idx);
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(
+            &doc_text(&app),
+            &[
+                PathStep::Key("links".into()),
+                PathStep::Index(1),
+                PathStep::Key("label".into()),
+            ],
+        ),
+        Some(YamlNode::Text(String::new()))
+    );
+
+    // 5. Add nested key under `package`.
+    let pkg_path = vec![PathStep::Key("package".into())];
+    let idx = find_link(&app, &format!("{NESTED_ADD_KEY}{}", encode_path(&pkg_path)));
+    app.open_markdown_link(idx);
+    app.overlays.picker.input.set_text("private");
+    app.refresh_property_picker();
+    assert!(app.finish_property_picker());
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(
+            &doc_text(&app),
+            &[
+                PathStep::Key("package".into()),
+                PathStep::Key("private".into())
+            ],
+        ),
+        Some(YamlNode::Text(String::new()))
+    );
+
+    // 6. Toggle flow <-> block layout via context menu on top-level `toc` type icon.
+    let toc_path = vec![PathStep::Key("toc".into())];
+    let idx = find_link(&app, &format!("{PROPERTY}type:0"));
+    app.open_markdown_link(idx);
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::NoteProperty(menu)) if menu.nested_path == toc_path && menu.can_toggle_flow
+    ));
+    app.run_menu_command(MenuCommand::PropertyNestedToggleFlow);
+    settle(&mut app);
+    assert!(matches!(
+        node_at_path(&doc_text(&app), &toc_path),
+        Some(YamlNode::Map { flow: true, .. })
+    ));
+
+    // 7. Source mode: type broken YAML, then click CANCEL to discard draft and exit source mode.
+    let before_source = doc_text(&app);
+    let source_idx = find_link(&app, SOURCE);
+    app.open_markdown_link(source_idx);
+    settle(&mut app);
+    app.overlays.picker.input.set_text("broken: [");
+    app.refresh_property_picker();
+    let cancel_idx = find_link(&app, CANCEL);
+    app.open_markdown_link(cancel_idx);
+    settle(&mut app);
+    assert!(app.overlays.picker.property.is_none());
+    assert!(
+        !app.preview
+            .markdown
+            .property_source
+            .contains(&app.editor.active().unwrap().id)
+    );
+    assert_eq!(doc_text(&app), before_source);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

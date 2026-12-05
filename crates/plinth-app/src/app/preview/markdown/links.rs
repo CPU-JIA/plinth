@@ -179,6 +179,7 @@ impl App {
                 "add" => self.open_property_menu(None, self.pointer.mouse),
                 "collapse" => self.toggle_property_panel(),
                 "fields" => self.show_property_source(false, rect),
+                "cancel" => self.cancel_property_source(),
                 "source" => self.show_property_source(true, rect),
                 "raw" => self.open_property_source(rect),
                 _ => {
@@ -188,6 +189,32 @@ impl App {
                             && let (Ok(row), Ok(item)) = (row.parse(), item.parse())
                         {
                             self.remove_property_item(row, item);
+                        }
+                    } else if matches!(
+                        action,
+                        "nbool" | "nval" | "nkey" | "ntype" | "naddk" | "naddi" | "ndel"
+                    ) {
+                        match action {
+                            "nbool" => self.toggle_nested_property_bool(index),
+                            "nval" => self.open_nested_property_input(
+                                index,
+                                rect,
+                                PropertyInput::NestedValue,
+                            ),
+                            "nkey" => self.open_nested_property_input(
+                                index,
+                                rect,
+                                PropertyInput::NestedKey,
+                            ),
+                            "ntype" => self.open_nested_property_menu(index, self.pointer.mouse),
+                            "naddk" => self.open_nested_property_input(
+                                index,
+                                rect,
+                                PropertyInput::NestedAddKey,
+                            ),
+                            "naddi" => self.press_nested_add_item(index, rect),
+                            "ndel" => self.remove_nested_property(index),
+                            _ => {}
                         }
                     } else if let Ok(index) = index.parse() {
                         match action {
@@ -323,7 +350,7 @@ impl App {
         }
     }
 
-    fn open_markdown_link_target(&mut self, url: &str) {
+    pub(super) fn open_markdown_link_target(&mut self, url: &str) {
         if let Some(target) = url.strip_prefix(WIKI_TARGET) {
             self.open_wiki(target);
             return;

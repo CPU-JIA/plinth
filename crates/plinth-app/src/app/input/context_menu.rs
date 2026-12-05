@@ -308,6 +308,15 @@ pub enum MenuCommand {
     CopyMarkdown,
     EditProperty,
     PropertyType(plinth_preview::markdown::properties::Kind),
+    PropertyAddKind(plinth_preview::markdown::properties::path::ValueKind),
+    PropertyNestedType(plinth_preview::markdown::properties::path::ValueKind),
+    PropertyNestedToggleFlow,
+    PropertyNestedInsert(i8),
+    PropertyNestedMove(i8),
+    PropertyNestedDelete,
+    PropertyMoveUp,
+    PropertyMoveDown,
+    PropertyToggleListStyle,
     PropertyCheck(bool),
     PropertyOption(usize),
     /// 在新标签中打开右键点击的本地图片。
@@ -485,6 +494,17 @@ impl MenuCommand {
             MenuCommand::ToggleAttribution => t!("menu-toggle-attribution"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::PropertyType(kind) => kind.label(),
+            MenuCommand::PropertyAddKind(kind) => kind.label(),
+            MenuCommand::PropertyNestedType(kind) => kind.label(),
+            MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
+            MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
+            MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),
+            MenuCommand::PropertyNestedMove(delta) if delta < 0 => t!("properties-move-up"),
+            MenuCommand::PropertyNestedMove(_) => t!("properties-move-down"),
+            MenuCommand::PropertyNestedDelete => t!("properties-delete-field"),
+            MenuCommand::PropertyMoveUp => t!("properties-move-up"),
+            MenuCommand::PropertyMoveDown => t!("properties-move-down"),
+            MenuCommand::PropertyToggleListStyle => t!("properties-toggle-list-style"),
             MenuCommand::PropertyCheck(true) => t!("properties-check"),
             MenuCommand::PropertyCheck(false) => t!("properties-uncheck"),
             MenuCommand::PropertyOption(_) => t!("properties-options"),
@@ -720,6 +740,8 @@ pub enum MenuTarget {
 /// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
+    /// 分组小标题（不可点击）。
+    Heading(String),
     /// 一条命令，布尔值表示是否可用。
     Item(MenuCommand, bool),
     /// 按住 `⌥` 时代替前一项显示的命令（系统菜单的备选项），布尔值表示是否可用。
@@ -752,7 +774,7 @@ impl MenuEntry {
                             return Some(command);
                         }
                     }
-                    MenuEntry::Separator => {}
+                    MenuEntry::Separator | MenuEntry::Heading(_) => {}
                 }
             }
             None
@@ -767,7 +789,7 @@ impl MenuEntry {
                 *c == command && *enabled
             }
             MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
-            MenuEntry::Separator => false,
+            MenuEntry::Separator | MenuEntry::Heading(_) => false,
         })
     }
 }
