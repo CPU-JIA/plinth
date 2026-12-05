@@ -23,6 +23,30 @@ pub const FIELDS: &str = "\u{1}property:fields";
 pub const SOURCE: &str = "\u{1}property:source";
 /// Focus the source editor.
 pub const RAW: &str = "\u{1}property:raw";
+/// Discard unsaved YAML source edits and return to structured fields view.
+pub const CANCEL: &str = "\u{1}property:cancel";
+/// Internal marker prefix carrying encoded [`YamlNode`] data for non-scalar or structured fields.
+pub const YAML_NODE: &str = "\u{1}yaml:";
+/// Stable type token passed for mapping fields in [`panel`].
+pub const KIND_MAP: &str = "map";
+/// Stable type token passed for non-scalar sequence fields in [`panel`].
+pub const KIND_SEQ: &str = "seq";
+/// Edit a scalar value at an encoded nested [`path::PathStep`] chain.
+pub const NESTED_VAL: &str = "\u{1}property:nval:";
+/// Rename a mapping key at an encoded nested [`path::PathStep`] chain.
+pub const NESTED_KEY: &str = "\u{1}property:nkey:";
+/// Toggle a boolean checkbox at an encoded nested [`path::PathStep`] chain.
+pub const NESTED_BOOL: &str = "\u{1}property:nbool:";
+/// Open the type/layout/move menu for a nested [`path::PathStep`] entry.
+pub const NESTED_TYPE: &str = "\u{1}property:ntype:";
+/// Add a key inside an encoded [`path::PathStep`] mapping.
+pub const NESTED_ADD_KEY: &str = "\u{1}property:naddk:";
+/// Append an item inside an encoded [`path::PathStep`] sequence.
+pub const NESTED_ADD_ITEM: &str = "\u{1}property:naddi:";
+/// Delete a key or sequence item at an encoded nested [`path::PathStep`] chain.
+pub const NESTED_DEL: &str = "\u{1}property:ndel:";
+
+pub mod path;
 
 /// Presentation and validation of a note property, independent of its YAML value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +61,8 @@ pub enum Kind {
     Date,
     /// An HTTP or HTTPS address.
     Url,
+    /// A Markdown `[[WikiLink]]` note reference.
+    Link,
     /// Ordered array of strings.
     List,
     /// One string from a set of labels.
@@ -66,6 +92,7 @@ impl Kind {
             Self::Checkbox => "checkbox",
             Self::Date => "date",
             Self::Url => "url",
+            Self::Link => "link",
             Self::List => "list",
             Self::Select => "select",
             Self::MultiSelect => "multiselect",
@@ -76,6 +103,7 @@ impl Kind {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "tags" | "aliases" | "multitext" => Some(Self::List),
+            "link" => Some(Self::Link),
             _ => Self::ALL.into_iter().find(|kind| kind.id() == id),
         }
     }
@@ -89,6 +117,7 @@ impl Kind {
             Self::Checkbox => t!("properties-checkbox"),
             Self::Date => t!("properties-date"),
             Self::Url => t!("properties-url"),
+            Self::Link => t!("properties-link"),
             Self::List => t!("properties-list"),
             Self::Select => t!("properties-select"),
             Self::MultiSelect => t!("properties-multi-select"),
@@ -102,6 +131,7 @@ impl Kind {
             Self::Date => "YYYY-MM-DD",
             Self::Number => "42",
             Self::Url => "https://example.com",
+            Self::Link => "[[Note]]",
             Self::List | Self::MultiSelect => "[\"A\", \"B\"]",
             _ => "",
         }
@@ -110,6 +140,269 @@ impl Kind {
     /// Whether this type keeps a separate list of options.
     pub fn is_choice(self) -> bool {
         matches!(self, Self::Select | Self::MultiSelect)
+    }
+}
+
+/// Structured YAML value tree for rendering nested mappings and sequences.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum YamlNode {
+    /// Empty or `null` scalar.
+    Null,
+    /// Boolean scalar.
+    Bool(bool),
+    /// Numeric scalar in canonical text form.
+    Number(String),
+    /// Text scalar.
+    Text(String),
+    /// Ordered sequence of YAML nodes, along with flow (`[…]`) vs block (`- …`) presentation flag.
+    Seq {
+        /// Elements of the sequence in document order.
+        items: Vec<YamlNode>,
+        /// Whether rendered inline (`true`) or indented block tree (`false`).
+        flow: bool,
+    },
+    /// Ordered mapping of keys to YAML nodes, along with flow (`{…}`) vs block presentation flag.
+    Map {
+        /// Key/value pairs in document order.
+        entries: Vec<(String, YamlNode)>,
+        /// Whether rendered inline (`true`) or indented block tree (`false`).
+        flow: bool,
+    },
+}
+
+impl YamlNode {
+    /// Construct a sequence node with explicit `flow` layout.
+    pub fn seq(items: Vec<YamlNode>, flow: bool) -> Self {
+        Self::Seq { items, flow }
+    }
+
+    /// Construct a mapping node with explicit `flow` layout.
+    pub fn map(entries: Vec<(String, YamlNode)>, flow: bool) -> Self {
+        Self::Map { entries, flow }
+    }
+
+    /// Return `true` when this node is a scalar value (not a mapping or sequence).
+    pub fn is_scalar(&self) -> bool {
+        !matches!(self, Self::Seq { .. } | Self::Map { .. })
+    }
+
+    /// Return whether a collection uses inline flow capsule presentation.
+    pub fn is_flow(&self) -> bool {
+        matches!(
+            self,
+            Self::Seq { flow: true, .. } | Self::Map { flow: true, .. }
+        )
+    }
+
+    /// Convert a parsed `serde_yaml::Value` recursively into [`YamlNode`] using heuristics for flow layout.
+    pub fn from_yaml(value: &Value) -> Self {
+        match value {
+            Value::Null => Self::Null,
+            Value::Bool(b) => Self::Bool(*b),
+            Value::Number(n) => Self::Number(n.to_string()),
+            Value::String(s) => Self::Text(s.clone()),
+            Value::Sequence(items) => {
+                let children: Vec<Self> = items.iter().map(Self::from_yaml).collect();
+                let flow = children.iter().all(Self::is_scalar);
+                Self::Seq {
+                    items: children,
+                    flow,
+                }
+            }
+            Value::Mapping(map) => {
+                let entries: Vec<(String, Self)> = map
+                    .iter()
+                    .map(|(k, v)| {
+                        let key = k.as_str().map(str::to_owned).unwrap_or_else(|| {
+                            serde_yaml::to_string(k)
+                                .unwrap_or_default()
+                                .trim()
+                                .to_owned()
+                        });
+                        (key, Self::from_yaml(v))
+                    })
+                    .collect();
+                let flow = entries.len() <= 4
+                    && entries.iter().all(|(_, v)| {
+                        v.is_scalar()
+                            || matches!(v, Self::Seq { items, .. } if items.len() <= 4 && items.iter().all(Self::is_scalar))
+                    });
+                Self::Map { entries, flow }
+            }
+            Value::Tagged(tagged) => Self::from_yaml(&tagged.value),
+        }
+    }
+
+    /// Convert `value` recursively while forcing every collection node to `flow`.
+    pub fn from_yaml_flow(value: &Value, flow: bool) -> Self {
+        match value {
+            Value::Sequence(items) => Self::Seq {
+                items: items
+                    .iter()
+                    .map(|i| Self::from_yaml_flow(i, flow))
+                    .collect(),
+                flow,
+            },
+            Value::Mapping(map) => Self::Map {
+                entries: map
+                    .iter()
+                    .map(|(k, v)| {
+                        let key = k.as_str().map(str::to_owned).unwrap_or_default();
+                        (key, Self::from_yaml_flow(v, flow))
+                    })
+                    .collect(),
+                flow,
+            },
+            _ => Self::from_yaml(value),
+        }
+    }
+
+    /// Build a root mapping tree detecting each nested collection's flow vs block style from `raw`.
+    pub fn from_mapping_with_raw(map: &Mapping, raw: &str) -> Self {
+        let mut entries = Vec::with_capacity(map.len());
+        for (k, v) in map {
+            let key = k.as_str().unwrap_or_default().to_owned();
+            let step = path::PathStep::Key(key.clone());
+            let mut node = Self::from_yaml(v);
+            Self::apply_source_flow(raw, map, std::slice::from_ref(&step), &mut node);
+            entries.push((key, node));
+        }
+        Self::Map {
+            entries,
+            flow: false,
+        }
+    }
+
+    fn apply_source_flow(
+        raw: &str,
+        root: &Mapping,
+        path_buf: &[path::PathStep],
+        node: &mut YamlNode,
+    ) {
+        if let Some(detected) = path::collection_is_flow(raw, root, path_buf) {
+            match node {
+                YamlNode::Seq { flow, .. } | YamlNode::Map { flow, .. } => *flow = detected,
+                _ => {}
+            }
+        }
+        match node {
+            YamlNode::Seq { items, .. } => {
+                for (i, item) in items.iter_mut().enumerate() {
+                    let mut next = path_buf.to_vec();
+                    next.push(path::PathStep::Index(i));
+                    Self::apply_source_flow(raw, root, &next, item);
+                }
+            }
+            YamlNode::Map { entries, .. } => {
+                for (k, val) in entries.iter_mut() {
+                    let mut next = path_buf.to_vec();
+                    next.push(path::PathStep::Key(k.clone()));
+                    Self::apply_source_flow(raw, root, &next, val);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Encode this YAML value tree into a compact lossless wire string.
+    pub fn encode(&self) -> String {
+        let mut out = String::new();
+        self.write_encoded(&mut out);
+        out
+    }
+
+    fn write_encoded(&self, out: &mut String) {
+        use std::fmt::Write;
+        match self {
+            Self::Null => out.push('n'),
+            Self::Bool(true) => out.push('t'),
+            Self::Bool(false) => out.push('f'),
+            Self::Number(num) => {
+                let _ = write!(out, "d{}:{}", num.len(), num);
+            }
+            Self::Text(text) => {
+                let _ = write!(out, "s{}:{}", text.len(), text);
+            }
+            Self::Seq { items, flow } => {
+                let tag = if *flow { 'A' } else { 'a' };
+                let _ = write!(out, "{tag}{}:", items.len());
+                for item in items {
+                    item.write_encoded(out);
+                }
+            }
+            Self::Map { entries, flow } => {
+                let tag = if *flow { 'M' } else { 'm' };
+                let _ = write!(out, "{tag}{}:", entries.len());
+                for (k, v) in entries {
+                    let _ = write!(out, "{}:{}", k.len(), k);
+                    v.write_encoded(out);
+                }
+            }
+        }
+    }
+
+    /// Decode a wire string produced by [`YamlNode::encode`].
+    pub fn decode(raw: &str) -> Option<Self> {
+        let (node, rest) = Self::read_encoded(raw)?;
+        rest.is_empty().then_some(node)
+    }
+
+    fn read_len_prefix(input: &str) -> Option<(usize, &str)> {
+        let (digits, tail) = input.split_once(':')?;
+        let count = digits.parse::<usize>().ok()?;
+        Some((count, tail))
+    }
+
+    fn read_str(input: &str) -> Option<(String, &str)> {
+        let (len, tail) = Self::read_len_prefix(input)?;
+        if tail.len() < len || !tail.is_char_boundary(len) {
+            return None;
+        }
+        let (head, rest) = tail.split_at(len);
+        Some((head.to_owned(), rest))
+    }
+
+    fn read_encoded(input: &str) -> Option<(Self, &str)> {
+        let mut chars = input.chars();
+        let tag = chars.next()?;
+        let rest = chars.as_str();
+        match tag {
+            'n' => Some((Self::Null, rest)),
+            't' => Some((Self::Bool(true), rest)),
+            'f' => Some((Self::Bool(false), rest)),
+            'd' => {
+                let (num, tail) = Self::read_str(rest)?;
+                Some((Self::Number(num), tail))
+            }
+            's' => {
+                let (text, tail) = Self::read_str(rest)?;
+                Some((Self::Text(text), tail))
+            }
+            'a' | 'A' => {
+                let flow = tag == 'A';
+                let (count, mut tail) = Self::read_len_prefix(rest)?;
+                let mut items = Vec::with_capacity(count.min(256));
+                for _ in 0..count {
+                    let (item, next) = Self::read_encoded(tail)?;
+                    items.push(item);
+                    tail = next;
+                }
+                Some((Self::Seq { items, flow }, tail))
+            }
+            'm' | 'M' => {
+                let flow = tag == 'M';
+                let (count, mut tail) = Self::read_len_prefix(rest)?;
+                let mut entries = Vec::with_capacity(count.min(256));
+                for _ in 0..count {
+                    let (key, next) = Self::read_str(tail)?;
+                    let (val, after) = Self::read_encoded(next)?;
+                    entries.push((key, val));
+                    tail = after;
+                }
+                Some((Self::Map { entries, flow }, tail))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -126,6 +419,8 @@ pub struct Field {
     pub kind: Kind,
     /// Whether the value's shape can be edited by the panel.
     pub editable: bool,
+    /// Structured YAML value tree used to render nested maps and sequences.
+    pub value: YamlNode,
 }
 
 /// Result of reading front matter without altering the source.
@@ -155,12 +450,22 @@ pub fn header(source: &str) -> Header {
     let Some(map) = mapping(raw) else {
         return Header::Unsupported;
     };
+    let root_tree = YamlNode::from_mapping_with_raw(&map, raw);
+    let tree_entries = match root_tree {
+        YamlNode::Map { entries, .. } => entries,
+        _ => Vec::new(),
+    };
     let fields = map
         .iter()
-        .map(|(key, value)| {
+        .enumerate()
+        .map(|(idx, (key, value))| {
             let name = key.as_str().unwrap_or_default().to_owned();
             let kind = infer(value);
             let editable = supported(value);
+            let node_val = tree_entries
+                .get(idx)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| YamlNode::from_yaml(value));
             let input = match value {
                 Value::Sequence(items) => list_literal(items),
                 Value::String(s) => s.clone(),
@@ -183,6 +488,7 @@ pub fn header(source: &str) -> Header {
                 input,
                 kind,
                 editable,
+                value: node_val,
             }
         })
         .collect();
@@ -338,10 +644,55 @@ fn infer(value: &Value) -> Kind {
         Value::Bool(_) => Kind::Checkbox,
         Value::Number(_) => Kind::Number,
         Value::Sequence(_) => Kind::List,
-        Value::String(s) if date(s) => Kind::Date,
+        Value::String(s) if date(s) || datetime_parts(s).is_some() => Kind::Date,
+        Value::String(s) if wikilink_target(s).is_some() => Kind::Link,
         Value::String(s) if url(s) => Kind::Url,
         _ => Kind::Text,
     }
+}
+
+/// Extract inner target text from a `[[Note]]` / `[[Note|Alias]]` property value.
+pub fn wikilink_target(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    let inner = trimmed.strip_prefix("[[")?.strip_suffix("]]")?.trim();
+    if inner.is_empty() || inner.contains(['\r', '\n']) || inner.contains("[[") {
+        return None;
+    }
+    Some(inner)
+}
+
+/// Parse an ISO-8601 date-time string (`YYYY-MM-DD HH:MM` or `YYYY-MM-DDTHH:MM[:SS][Z|±HH:MM]`).
+pub fn datetime_parts(text: &str) -> Option<((i32, u32, u32), &str)> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 16 || !matches!(bytes[10], b' ' | b'T') || bytes[13] != b':' {
+        return None;
+    }
+    let date = date_parts(&text[..10])?;
+    let hh: u32 = text[11..13].parse().ok()?;
+    let mm: u32 = text[14..16].parse().ok()?;
+    if hh > 23 || mm > 59 {
+        return None;
+    }
+    let mut rest = &text[16..];
+    if let Some(after_colon) = rest.strip_prefix(':') {
+        let secs = after_colon.get(..2)?;
+        let ss: u32 = secs.parse().ok()?;
+        if ss > 59 {
+            return None;
+        }
+        rest = &after_colon[2..];
+    }
+    let tz_ok = if rest.is_empty() || rest == "Z" {
+        true
+    } else if let Some(tz) = rest.strip_prefix(['+', '-']) {
+        tz.len() == 5
+            && tz.as_bytes()[2] == b':'
+            && tz[..2].parse::<u32>().is_ok_and(|h| h <= 23)
+            && tz[3..].parse::<u32>().is_ok_and(|m| m <= 59)
+    } else {
+        false
+    };
+    tz_ok.then_some((date, &text[10..]))
 }
 
 fn url(text: &str) -> bool {
@@ -398,10 +749,12 @@ pub fn input_value(kind: Kind, input: &str) -> Option<(String, Vec<String>)> {
         return None;
     }
     match kind {
-        Kind::Text => Some((quoted(input), Vec::new())),
+        Kind::Text | Kind::Link => Some((quoted(input), Vec::new())),
         Kind::Select => Some((quoted(input), vec![input.to_owned()])),
         Kind::Url if url(input) => Some((quoted(input), Vec::new())),
-        Kind::Date if date(input) => Some((quoted(input), Vec::new())),
+        Kind::Date if date(input) || datetime_parts(input).is_some() => {
+            Some((quoted(input), Vec::new()))
+        }
         Kind::Checkbox => input
             .parse::<bool>()
             .ok()
@@ -596,16 +949,37 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
             let mut name = Inline::default();
             name.push(&f.name, Style::default());
             // The layout recognizes PANEL and consumes these as metadata, not hyperlinks.
-            name.links.push(f.kind.id().to_owned());
+            let kind_token = if f.editable {
+                f.kind.id()
+            } else {
+                match &f.value {
+                    YamlNode::Map { .. } => KIND_MAP,
+                    YamlNode::Seq { .. } => KIND_SEQ,
+                    _ => f.kind.id(),
+                }
+            };
+            name.links.push(kind_token.to_owned());
             let display = match f.kind {
-                Kind::Date => date_parts(&f.input).map(|(year, month, day)| {
-                    t!(
-                        "properties-date-display",
-                        year = format!("{year:04}"),
-                        month = format!("{month:02}"),
-                        day = format!("{day:02}")
-                    )
-                }),
+                Kind::Date => date_parts(&f.input)
+                    .map(|(year, month, day)| {
+                        t!(
+                            "properties-date-display",
+                            year = format!("{year:04}"),
+                            month = format!("{month:02}"),
+                            day = format!("{day:02}")
+                        )
+                    })
+                    .or_else(|| {
+                        datetime_parts(&f.input).map(|((year, month, day), suffix)| {
+                            let d = t!(
+                                "properties-date-display",
+                                year = format!("{year:04}"),
+                                month = format!("{month:02}"),
+                                day = format!("{day:02}")
+                            );
+                            format!("{d}{suffix}")
+                        })
+                    }),
                 _ => None,
             };
             let display = display.as_deref().unwrap_or(&f.display);
@@ -621,22 +995,36 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
                 {
                     value.links.extend(labels);
                 }
+            } else {
+                value.links.push(format!("{YAML_NODE}{}", f.value.encode()));
+                value.links.push(format!("{PROPERTY}complex:{i}"));
             }
             value.push(display, Style::default());
             vec![name, value]
         })
         .collect::<Vec<_>>();
     let blocks = if let Some(text) = source {
-        vec![Block::Code {
-            lang: "yaml".into(),
-            text,
-            map: Default::default(),
-            fence: None,
-        }]
+        let mut toggle = link(t!("properties-source-done"), FIELDS.into());
+        toggle.links.push(t!("properties-source-cancel").into());
+        toggle.links.push(t!("properties-empty-value").into());
+        vec![
+            Block::Code {
+                lang: "yaml".into(),
+                text,
+                map: Default::default(),
+                fence: None,
+            },
+            Block::Paragraph(toggle),
+        ]
     } else {
+        let mut toggle = link(t!("properties-view-source"), SOURCE.into());
+        toggle.links.push(t!("properties-empty-value").into());
+        toggle.links.push(t!("properties-add").into());
+        toggle.links.push(t!("properties-add-item").into());
         vec![
             Block::Table(vec![super::Align::None; 2], rows, false),
             Block::Paragraph(link(t!("properties-add"), ADD.into())),
+            Block::Paragraph(toggle),
         ]
     };
     Block::Details {
@@ -670,6 +1058,246 @@ pub fn list_input(items: &[String]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+/// 格式化的 YAML 列表展示形式（行内流式 `[…]` 或多行块列表 `- …`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListStyle {
+    /// 行内方括号列表，例如 `["A", "B"]`。
+    Inline,
+    /// 多行缩进短横列表，例如 `\n  - A\n  - B`。
+    Block,
+}
+
+/// 属性行切换类型时的值转换结果：可无损保留时为 [`Conversion::Lossless`]，无法转换需要重置时为
+/// [`Conversion::Reset`]。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Conversion {
+    /// 可无损（直接保留或等价表达）转为目标类型的新输入值。
+    Lossless(String),
+    /// 无法无损转换，建议重置为目标类型的默认值。
+    Reset(String),
+}
+
+/// 将属性行当前输入值 `input` 从 `from` 转换到目标类型 `to`。
+pub fn convert_value(from: Kind, to: Kind, input: &str) -> Conversion {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || from == to {
+        return Conversion::Lossless(input.to_owned());
+    }
+    let from_multi = matches!(from, Kind::List | Kind::MultiSelect);
+    match to {
+        Kind::Text | Kind::Link => {
+            if from_multi && let Some(items) = list_items(trimmed) {
+                Conversion::Lossless(items.join(", "))
+            } else {
+                Conversion::Lossless(trimmed.to_owned())
+            }
+        }
+        Kind::Select => {
+            if from_multi && let Some(items) = list_items(trimmed) {
+                match items.as_slice() {
+                    [] => Conversion::Lossless(String::new()),
+                    [only] => Conversion::Lossless(only.clone()),
+                    [first, ..] => Conversion::Reset(first.clone()),
+                }
+            } else {
+                Conversion::Lossless(trimmed.to_owned())
+            }
+        }
+        Kind::List | Kind::MultiSelect => {
+            if from_multi {
+                Conversion::Lossless(trimmed.to_owned())
+            } else {
+                Conversion::Lossless(list_input(&[trimmed.to_owned()]))
+            }
+        }
+        Kind::Number => {
+            if input_value(Kind::Number, trimmed).is_some() {
+                Conversion::Lossless(trimmed.to_owned())
+            } else {
+                Conversion::Reset(String::new())
+            }
+        }
+        Kind::Checkbox => {
+            if trimmed.eq_ignore_ascii_case("true") {
+                Conversion::Lossless("true".into())
+            } else if trimmed.eq_ignore_ascii_case("false") {
+                Conversion::Lossless("false".into())
+            } else {
+                Conversion::Reset("false".into())
+            }
+        }
+        Kind::Date => {
+            if date_parts(trimmed).is_some() || datetime_parts(trimmed).is_some() {
+                Conversion::Lossless(trimmed.to_owned())
+            } else {
+                Conversion::Reset(String::new())
+            }
+        }
+        Kind::Url => {
+            if input_value(Kind::Url, trimmed).is_some() {
+                Conversion::Lossless(trimmed.to_owned())
+            } else {
+                Conversion::Reset(String::new())
+            }
+        }
+    }
+}
+
+/// 校验 YAML 源码编辑草稿并返回可读错误信息（供面板源码模式保留草稿并提示）。
+///
+/// # Errors
+///
+/// 当源码包含独立的 `---`/`...` 分隔符、YAML 语法解析失败或根节点不是以文本为键的映射时返回错误说明。
+pub fn validate_source(raw: &str) -> Result<(), String> {
+    if raw
+        .lines()
+        .any(|line| matches!(line.trim_end_matches('\r'), "---" | "..."))
+    {
+        return Err("Front matter cannot contain a standalone `---` or `...` delimiter.".into());
+    }
+    let candidate = if raw.is_empty() || raw.ends_with('\n') {
+        raw.to_owned()
+    } else {
+        format!("{raw}\n")
+    };
+    let value = serde_yaml::from_str::<Value>(&candidate).map_err(|err| err.to_string())?;
+    match value {
+        Value::Null
+            if raw
+                .lines()
+                .all(|l| l.trim().is_empty() || l.trim_start().starts_with('#')) =>
+        {
+            Ok(())
+        }
+        Value::Mapping(map) if map.keys().all(|k| k.as_str().is_some()) => Ok(()),
+        _ => Err("Front matter must be a YAML mapping with text keys.".into()),
+    }
+}
+
+/// 读取现有列表字段在原文中使用的是行内方括号形式还是多行块列表形式。
+pub fn field_list_style(source: &str, name: &str) -> Option<ListStyle> {
+    let body = source_range(source)?;
+    let raw = &source[body];
+    let expected = mapping(raw)?;
+    let val @ Value::Sequence(_) = expected.get(name)? else {
+        return None;
+    };
+    let span = field_span(raw, name, val)?;
+    if raw[span.value].trim_start().starts_with('[') {
+        Some(ListStyle::Inline)
+    } else {
+        Some(ListStyle::Block)
+    }
+}
+
+fn yaml_block_scalar(item: &str) -> String {
+    let safe_plain = !item.is_empty()
+        && !item.contains(['\r', '\n', '#', ':'])
+        && !item.starts_with([
+            ' ', '\t', '-', '[', '{', '*', '&', '!', '%', '@', '`', '\'', '"', '?', '|', '>',
+        ])
+        && !item.ends_with([' ', '\t'])
+        && matches!(
+            serde_yaml::from_str::<Value>(item),
+            Ok(Value::String(ref parsed)) if parsed == item
+        );
+    if safe_plain {
+        item.to_owned()
+    } else {
+        quoted(item)
+    }
+}
+
+/// 将列表或标签字段在行内方括号列表与多行块列表写法之间无损切换。
+pub fn list_style_patch(
+    source: &str,
+    name: &str,
+    style: ListStyle,
+) -> Option<(Range<usize>, String)> {
+    let body = source_range(source)?;
+    let raw = &source[body.clone()];
+    let expected = mapping(raw)?;
+    let old @ Value::Sequence(items) = expected.get(name)? else {
+        return None;
+    };
+    let span = field_span(raw, name, old)?;
+    let replacement = match style {
+        ListStyle::Inline => format!(" {}", list_literal(items)),
+        ListStyle::Block => {
+            if items.is_empty() {
+                " []".to_owned()
+            } else {
+                let mut out = String::new();
+                for item in items {
+                    out.push_str("\n  - ");
+                    out.push_str(&yaml_block_scalar(&scalar(item)));
+                }
+                out
+            }
+        }
+    };
+    let mut candidate = raw.to_owned();
+    candidate.replace_range(span.value.clone(), &replacement);
+    (mapping(&candidate)? == expected).then_some((
+        body.start + span.value.start..body.start + span.value.end,
+        replacement,
+    ))
+}
+
+/// 在保持其余注释和格式的前提下，将第 `index` 个属性向上（`delta = -1`）或向下（`delta = 1`）移动。
+pub fn move_patch(source: &str, index: usize, delta: isize) -> Option<(Range<usize>, String)> {
+    let target = index.checked_add_signed(delta)?;
+    if index == target {
+        return None;
+    }
+    let body = source_range(source)?;
+    let raw = &source[body.clone()];
+    let expected = mapping(raw)?;
+    if index >= expected.len() || target >= expected.len() {
+        return None;
+    }
+    let keys: Vec<(&str, &Value)> = expected
+        .iter()
+        .filter_map(|(k, v)| Some((k.as_str()?, v)))
+        .collect();
+    if keys.len() != expected.len() {
+        return None;
+    }
+    let (lo, hi) = if index < target {
+        (index, target)
+    } else {
+        (target, index)
+    };
+    let full_span = |k: &str, v: &Value| -> Option<Range<usize>> {
+        let fs = field_span(raw, k, v)?;
+        let end = raw[fs.value.end..]
+            .find('\n')
+            .map_or(raw.len(), |n| fs.value.end + n + 1);
+        Some(fs.key.start..end)
+    };
+    let span_lo = full_span(keys[lo].0, keys[lo].1)?;
+    let span_hi = full_span(keys[hi].0, keys[hi].1)?;
+    if span_lo.end > span_hi.start {
+        return None;
+    }
+    let mut block_lo = raw[span_lo.clone()].to_owned();
+    let middle = &raw[span_lo.end..span_hi.start];
+    let mut block_hi = raw[span_hi.clone()].to_owned();
+    if !block_lo.ends_with('\n') {
+        block_lo.push('\n');
+    }
+    if !block_hi.ends_with('\n') {
+        block_hi.push('\n');
+    }
+    let replacement = format!("{block_hi}{middle}{block_lo}");
+    let mut candidate = raw.to_owned();
+    candidate.replace_range(span_lo.start..span_hi.end, &replacement);
+    (mapping(&candidate)? == expected).then_some((
+        body.start + span_lo.start..body.start + span_hi.end,
+        replacement,
+    ))
 }
 
 #[cfg(test)]

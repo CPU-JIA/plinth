@@ -1,7 +1,7 @@
 //! Stage 3 覆盖矩阵测试：Callout 退格还原、表格移动/TSV 粘贴/空末行回车退表、
-//! 以及双链与行内公式识别。
+//! YAML 属性类型转换/顺序调整/列表格式切换/源码校验、以及双链与行内公式识别。
 
-use plinth_preview::markdown::{self, Alert, cells, math, paragraph};
+use plinth_preview::markdown::{self, Alert, cells, math, paragraph, properties};
 use plinth_richtext::{commands, mapping::SourceBridge};
 use ropey::Rope;
 
@@ -88,7 +88,32 @@ fn table_move_to_paste_tsv_and_empty_last_row_enter_exit() {
 }
 
 #[test]
-fn stage3_scanners_handle_edges() {
+fn yaml_properties_and_stage3_scanners_handle_edges() {
+    use properties::{
+        Conversion, Kind, ListStyle, convert_value, field_list_style, list_style_patch, move_patch,
+        validate_source,
+    };
+
+    assert_eq!(
+        convert_value(Kind::List, Kind::Text, "[\"k1\", \"k2\"]"),
+        Conversion::Lossless("k1, k2".into())
+    );
+    assert_eq!(
+        convert_value(Kind::Date, Kind::Number, "2026-12-05"),
+        Conversion::Reset(String::new())
+    );
+    let doc = "---\nalpha: 1\ntags: [\"rust\", \"md\"]\n---\n\n正文\n";
+    let (span, rep) = move_patch(doc, 1, -1).unwrap();
+    let mut swapped = doc.to_owned();
+    swapped.replace_range(span, &rep);
+    assert!(swapped.contains("tags: [\"rust\", \"md\"]\nalpha: 1"));
+    assert_eq!(field_list_style(&swapped, "tags"), Some(ListStyle::Inline));
+    let (span, rep) = list_style_patch(&swapped, "tags", ListStyle::Block).unwrap();
+    swapped.replace_range(span, &rep);
+    assert!(swapped.contains("tags:\n  - rust\n  - md"));
+    assert!(validate_source("alpha: 1\ntags: [a, b]").is_ok());
+    assert!(validate_source("bad: [").is_err());
+
     assert_eq!(
         paragraph::wiki_link_target("[[子目录/设计文档"),
         Some((2, paragraph::WikiTarget::Note))

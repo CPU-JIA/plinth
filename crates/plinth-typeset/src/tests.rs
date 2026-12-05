@@ -1083,3 +1083,72 @@ fn mixed_text_and_image_table_keeps_text_compact_and_scales_image() {
     assert!(img.w < cols[1]);
     assert!(img.w > 480.0);
 }
+
+#[test]
+fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
+    use plinth_preview::markdown::properties::{self, ADD, FIELDS, Header, SOURCE};
+
+    let md = "---\ntitle: Acme\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  license: MIT\n  exports:\n    targets: [browser, node]\nlinks:\n  - label: GitHub\n    url: https://example.com/gh\n---\n\nBody\n";
+    let Header::Valid { fields, .. } = properties::header(md) else {
+        panic!("expected valid header");
+    };
+    let fields_panel = properties::panel(&fields, None, true);
+    let source_panel = properties::panel(&fields, Some("title: Acme".into()), true);
+
+    let images = HashMap::new();
+    let mut out = Out::default();
+    let mut src_out = Out::default();
+    draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            cx.block(&fields_panel, 0.0, 0.0, 600.0, env, &mut out);
+            cx.block(&source_panel, 0.0, 0.0, 600.0, env, &mut src_out);
+        },
+    );
+    let rendered_texts: Vec<&str> = out
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    for expected in [
+        "title", "Acme", "toc", "levels", "numbered", "package", "name", "acme-md", "license",
+        "MIT", "exports", "targets", "browser", "node", "links", "[1]", "GitHub",
+    ] {
+        assert!(
+            rendered_texts.iter().any(|t| t.contains(expected)),
+            "missing rendered nested YAML label {expected:?} in {rendered_texts:?}"
+        );
+    }
+    assert!(
+        rendered_texts
+            .iter()
+            .all(|t| !t.contains("复杂 YAML") && !t.contains("Complex YAML")),
+        "nested YAML must render cleanly without unsupported fallback: {rendered_texts:?}"
+    );
+    let source_link = out.items.iter().find_map(|item| match item {
+        Item::Link { rect, url, .. } if url.as_ref() == SOURCE => Some(*rect),
+        _ => None,
+    });
+    let add_link = out.items.iter().find_map(|item| match item {
+        Item::Link { rect, url, .. } if url.as_ref() == ADD => Some(*rect),
+        _ => None,
+    });
+    let (source_rect, add_rect) = (
+        source_link.expect("SOURCE toggle in fields header"),
+        add_link.expect("ADD button in footer"),
+    );
+    assert!(
+        add_rect.y > source_rect.bottom(),
+        "ADD footer should sit below header/rows: add={add_rect:?}, source={source_rect:?}"
+    );
+
+    assert!(src_out.items.iter().any(|item| matches!(
+        item,
+        Item::Link { url, .. } if url.as_ref() == FIELDS
+    )));
+}
