@@ -70,6 +70,11 @@ preview-markdown-link-ambiguous = 有多篇同名笔记，请在链接里加上�
 preview-markdown-link-open-failed = 无法打开链接：{ $error }
 preview-markdown-cache-folder-invalid = 缓存目录无效
 preview-markdown-download-failed = 下载失败
+preview-image-edit = 编辑图片源码
+preview-image-replace = 替换图片
+preview-image-preview = 预览图片
+preview-image-delete = 删除图片
+preview-image-deleted = 已删除图片
 
 ## Markdown 表格工具栏
 
