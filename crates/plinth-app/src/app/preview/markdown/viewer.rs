@@ -1,16 +1,19 @@
-//! 全屏查看 mermaid 图的状态与交互。
+//! 全屏查看 Mermaid 图与图片灯箱的状态与交互。
 //!
-//! 图覆盖整个编辑区：拖动或滚动平移；捏合，或按住 `⌘`（其他系统为 `Ctrl`）滚动，以鼠标处为
-//! 中心缩放；`Esc` 关闭。绘制见 `view::preview::markdown` 的 `draw_diagram_view`。
+//! 覆盖整个编辑区（分栏时含右侧预览）：拖动或滚动平移；捏合，或按住 `⌘`（其他系统为 `Ctrl`）
+//! 滚动，以鼠标处为中心缩放；`Esc` 或点击图片外遮罩关闭。绘制见
+//! `view::preview::markdown::viewer`。
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plinth_editor::DocumentId;
+use plinth_preview::image::{Picture, Pixels};
 use plinth_render::{Color, Rect};
 use plinth_typeset::Item;
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::App;
+use crate::app::{App, UserEvent};
 
 /// 缩放倍数的下限（相对预览正文中图的默认字号）。
 ///
@@ -21,6 +24,9 @@ pub(crate) const MIN_ZOOM: f32 = 0.25;
 ///
 /// 取自调参：倍数为 4 时图中的字号约 56 逻辑像素，单个节点已接近查看区域的宽度。
 pub(crate) const MAX_ZOOM: f32 = 4.0;
+/// 图片灯箱缩放倍数的下限与上限。
+pub(crate) const IMAGE_MIN_ZOOM: f32 = 0.1;
+pub(crate) const IMAGE_MAX_ZOOM: f32 = 8.0;
 /// 放大、缩小按钮（以及 `+`、`-` 键）每次缩放的倍数：连按 3 次约为 2 倍。
 const ZOOM_STEP: f32 = 1.25;
 /// 滚动缩放时，每逻辑像素滚动量对应的缩放倍数的自然对数。
@@ -28,9 +34,13 @@ const ZOOM_STEP: f32 = 1.25;
 /// 取自调参：滚动 100 逻辑像素缩放约 1.6 倍，触控板一次滑动的缩放幅度与按钮缩放两级相近。
 const WHEEL_ZOOM: f32 = 0.005;
 
-/// 全屏查看时右上角工具栏的按钮。
+/// 全屏查看时工具栏与切换栏的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DiagramTool {
+    /// 上一张图片（仅图片灯箱有多张图时显示）。
+    Prev,
+    /// 下一张图片（仅图片灯箱有多张图时显示）。
+    Next,
     /// 缩小一级。
     ZoomOut,
     /// 显示当前倍数；点击后恢复适应查看区域的倍数，图居中。
@@ -41,30 +51,62 @@ pub(crate) enum DiagramTool {
     Close,
 }
 
-/// 全屏查看中的 mermaid 图。
+/// 图片灯箱中的一张文档图片。
+#[derive(Clone)]
+pub(crate) struct GalleryImage {
+    pub(crate) path: PathBuf,
+    pub(crate) url: String,
+    pub(crate) label: String,
+}
+
+/// 全屏图片灯箱的状态。
+pub(crate) struct ImageLightbox {
+    pub(crate) gallery: Vec<GalleryImage>,
+    pub(crate) index: usize,
+    pub(crate) picture: Option<Arc<Picture>>,
+    pub(crate) fallback: Option<Arc<Pixels>>,
+    pub(crate) loading: bool,
+    /// 原图逻辑尺寸（已按像素密度换算）。
+    pub(crate) natural: (f32, f32),
+    /// 原图物理像素宽高，供底部信息条展示。
+    pub(crate) pixel_size: (u32, u32),
+    /// 按当前显示大小光栅化/缩小后的缓存（像素宽、高、RGBA 缓冲）。
+    pub(crate) rendered: Option<(u32, u32, Arc<Pixels>)>,
+    /// 上一帧图片主体在窗口中的范围，用于点击背景关闭和指针命中。
+    pub(crate) shown_rect: Rect,
+}
+
+/// 全屏查看器的内容：Mermaid 图或图片灯箱。
+pub(crate) enum ViewerContent {
+    Mermaid {
+        source: Arc<str>,
+        laid: Option<DiagramLaid>,
+    },
+    Image(ImageLightbox),
+}
+
+/// 全屏查看中的图或图片灯箱。
 pub(crate) struct DiagramView {
-    /// 图所在的文档；切换到其他标签或不再显示预览时关闭全屏查看。
+    /// 所在的文档；切换到其他标签或不再显示预览时关闭全屏查看。
     pub doc: DocumentId,
-    /// 图的源码。
-    pub source: Arc<str>,
-    /// 缩放倍数（相对预览正文中图的默认字号）。
+    /// 查看的内容与各自渲染缓存。
+    pub content: ViewerContent,
+    /// 缩放倍数（Mermaid 相对默认字号，图片相对原图 1:1 逻辑尺寸）。
     ///
     /// 为 `None` 时取适应查看区域的倍数 `fit`，窗口大小改变后随之更新。
     pub zoom: Option<f32>,
     /// 适应查看区域的倍数，绘制时由图的大小和查看区域的大小计算。
     pub fit: f32,
-    /// 图的中心相对查看区域中心的偏移（逻辑像素）。
+    /// 中心相对查看区域中心的偏移（逻辑像素）。
     pub pan: (f32, f32),
     /// 上一帧的查看区域（窗口坐标，逻辑像素）。
     pub area: Rect,
-    /// 上一帧工具栏各按钮的位置。
+    /// 上一帧工具栏与切换栏各按钮的位置。
     pub buttons: Vec<(Rect, DiagramTool)>,
     /// 鼠标所在的按钮。
     pub hover: Option<DiagramTool>,
     /// 拖动平移的起点：按下时鼠标的位置（窗口坐标）和当时的 `pan`；未在拖动时为 `None`。
     pub grab: Option<((f32, f32), (f32, f32))>,
-    /// 按当前倍数排版的结果；倍数、字号、配色或查看区域改变时重新排版。
-    pub laid: Option<DiagramLaid>,
 }
 
 impl DiagramView {
@@ -93,7 +135,7 @@ impl App {
         };
         self.preview.markdown.diagram = Some(DiagramView {
             doc,
-            source,
+            content: ViewerContent::Mermaid { source, laid: None },
             zoom: None,
             fit: 1.0,
             pan: (0.0, 0.0),
@@ -101,8 +143,177 @@ impl App {
             buttons: Vec::new(),
             hover: None,
             grab: None,
-            laid: None,
         });
+        self.request_redraw();
+    }
+
+    /// 打开图片灯箱，收集当前排版文档中的全部图片以便前后切换。
+    pub(crate) fn open_image_view(&mut self, image: super::resize::ImageAt) {
+        let (Some(doc), Some(laid)) = (
+            self.editor.active().map(|d| d.id),
+            self.preview.markdown.layout.as_ref(),
+        ) else {
+            return;
+        };
+        let md = &self.preview.markdown;
+        let mut gallery = Vec::new();
+        let mut start_index = None;
+        for (block_idx, _, block) in laid.iter_blocks() {
+            for (item_idx, item) in block.items().iter().enumerate() {
+                if let Item::Image { path, .. } = item {
+                    let url = md.images.url_for(path).unwrap_or_default().to_owned();
+                    let label = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| url.clone());
+                    if block_idx == image.block && item_idx == image.item {
+                        start_index = Some(gallery.len());
+                    }
+                    gallery.push(GalleryImage {
+                        path: path.clone(),
+                        url,
+                        label,
+                    });
+                }
+            }
+        }
+        let Some(entry) = start_index.and_then(|i| gallery.get(i)) else {
+            return;
+        };
+        let index = start_index.unwrap_or(0);
+        let (natural, pixel_size, picture, fallback) =
+            viewer_image_snapshot(&md.images, &entry.path, image.rect);
+        let need_load = picture.is_none();
+        self.preview.markdown.image_hover = None;
+        self.preview.markdown.diagram = Some(DiagramView {
+            doc,
+            content: ViewerContent::Image(ImageLightbox {
+                gallery,
+                index,
+                picture,
+                fallback,
+                loading: need_load,
+                natural,
+                pixel_size,
+                rendered: None,
+                shown_rect: Rect::default(),
+            }),
+            zoom: None,
+            fit: 1.0,
+            pan: (0.0, 0.0),
+            area: Rect::default(),
+            buttons: Vec::new(),
+            hover: None,
+            grab: None,
+        });
+        if need_load {
+            self.load_viewer_image();
+        }
+        self.update_cursor_icon();
+        self.request_redraw();
+    }
+
+    /// 异步解码当前灯箱图片的完整分辨率像素（用于已释放解码图或缩放查看）。
+    fn load_viewer_image(&mut self) {
+        let Some(DiagramView {
+            content: ViewerContent::Image(img),
+            ..
+        }) = self.preview.markdown.diagram.as_mut()
+        else {
+            return;
+        };
+        let Some(entry) = img.gallery.get(img.index).cloned() else {
+            return;
+        };
+        img.loading = true;
+        let read = self.markdown_image_reader(&entry.path, &entry.url);
+        let (sender, proxy) = (
+            self.preview.markdown.sender.clone(),
+            self.link.proxy.clone(),
+        );
+        let remote = entry.url.starts_with("http://") || entry.url.starts_with("https://");
+        let load = move || {
+            if sender
+                .send(super::Done::ViewerLoaded(entry.path, read().map(Arc::new)))
+                .is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::ImageReady);
+            }
+        };
+        if remote {
+            plinth_editor::background::spawn_blocking(load);
+        } else {
+            plinth_editor::background::spawn(load);
+        }
+    }
+
+    /// 接收全屏查看器的后台读图结果。
+    pub(super) fn finish_viewer_image_load(
+        &mut self,
+        path: &Path,
+        result: Result<Arc<Picture>, String>,
+    ) {
+        let Some(DiagramView {
+            content: ViewerContent::Image(img),
+            ..
+        }) = self.preview.markdown.diagram.as_mut()
+        else {
+            return;
+        };
+        if img.gallery.get(img.index).is_none_or(|g| g.path != path) {
+            return;
+        }
+        img.loading = false;
+        if let Ok(picture) = result {
+            let d = picture.density.max(1) as f32;
+            img.natural = (
+                (picture.width as f32 / d).max(1.0),
+                (picture.height as f32 / d).max(1.0),
+            );
+            img.pixel_size = (picture.width, picture.height);
+            img.picture = Some(picture);
+            img.rendered = None;
+            self.request_redraw();
+        }
+    }
+
+    /// 在多图灯箱中切换上一张（`delta = -1`）或下一张（`delta = 1`）。
+    fn step_viewer_image(&mut self, delta: isize) {
+        let next = {
+            let Some(view) = self.preview.markdown.diagram.as_mut() else {
+                return;
+            };
+            let ViewerContent::Image(img) = &mut view.content else {
+                return;
+            };
+            if img.gallery.len() <= 1 {
+                return;
+            }
+            let len = img.gallery.len() as isize;
+            let idx = (img.index as isize + delta).rem_euclid(len) as usize;
+            img.index = idx;
+            view.zoom = None;
+            view.pan = (0.0, 0.0);
+            img.rendered = None;
+            img.shown_rect = Rect::default();
+            let entry = &img.gallery[idx];
+            let (natural, pixel_size, picture, fallback) = viewer_image_snapshot(
+                &self.preview.markdown.images,
+                &entry.path,
+                Rect::new(0.0, 0.0, 64.0, 64.0),
+            );
+            img.natural = natural;
+            img.pixel_size = pixel_size;
+            img.loading = picture.is_none();
+            img.picture = picture;
+            img.fallback = fallback;
+            img.loading
+        };
+        if next {
+            self.load_viewer_image();
+        }
         self.request_redraw();
     }
 
@@ -114,15 +325,19 @@ impl App {
         }
     }
 
-    /// 把缩放倍数乘以 `factor`，结果限制在 [`MIN_ZOOM`] 与 [`MAX_ZOOM`] 之间。
+    /// 把缩放倍数乘以 `factor`，结果限制在对应查看器的上下限之间。
     ///
     /// 缩放中心为 `around`（窗口坐标），为 `None` 时取查看区域的中心；缩放中心处的内容位置不变。
     pub(crate) fn zoom_diagram(&mut self, factor: f32, around: Option<(f32, f32)>) {
         let Some(view) = self.preview.markdown.diagram.as_mut() else {
             return;
         };
+        let (min_zoom, max_zoom) = match view.content {
+            ViewerContent::Mermaid { .. } => (MIN_ZOOM, MAX_ZOOM),
+            ViewerContent::Image(_) => (IMAGE_MIN_ZOOM, IMAGE_MAX_ZOOM),
+        };
         let from = view.scale();
-        let to = (from * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let to = (from * factor).clamp(min_zoom, max_zoom);
         let center = (
             view.area.x + view.area.w / 2.0,
             view.area.y + view.area.h / 2.0,
@@ -144,26 +359,78 @@ impl App {
         }
     }
 
-    /// 处理全屏查看时在 `(x, y)`（窗口坐标）按下左键：按在工具栏按钮上时执行该按钮，其余位置
-    /// 开始拖动平移。
+    /// 处理全屏查看时在 `(x, y)`（窗口坐标）按下左键：按在工具栏按钮上时执行该按钮；图片灯箱中
+    /// 点击背景遮罩关闭，双击图片在适应与 1:1 / 2x 间切换，其余位置开始拖动平移。
     ///
     /// 返回是否已处理；按在查看区域以外（标签栏、侧栏）时返回 `false`，由调用方按常规处理。
     pub(crate) fn diagram_view_mouse_down(&mut self, x: f32, y: f32) -> bool {
-        let Some(view) = self.preview.markdown.diagram.as_mut() else {
-            return false;
-        };
-        if !view.area.contains(x, y) {
-            return false;
-        }
-        match view.tool_at(x, y) {
-            Some(DiagramTool::ZoomOut) => self.zoom_diagram(1.0 / ZOOM_STEP, None),
-            Some(DiagramTool::ZoomIn) => self.zoom_diagram(ZOOM_STEP, None),
-            Some(DiagramTool::Fit) => self.fit_diagram(),
-            Some(DiagramTool::Close) => self.close_diagram_view(),
-            None => {
-                view.grab = Some(((x, y), view.pan));
-                self.update_cursor_icon();
+        let (tool, is_image, outside_image) = {
+            let Some(view) = self.preview.markdown.diagram.as_ref() else {
+                return false;
+            };
+            if !view.area.contains(x, y) {
+                return false;
             }
+            let tool = view.tool_at(x, y);
+            let (is_image, outside) = match &view.content {
+                ViewerContent::Image(img) => (
+                    true,
+                    img.shown_rect.w > 0.0 && !img.shown_rect.contains(x, y),
+                ),
+                ViewerContent::Mermaid { .. } => (false, false),
+            };
+            (tool, is_image, outside)
+        };
+        match tool {
+            Some(DiagramTool::Prev) => {
+                self.step_viewer_image(-1);
+                return true;
+            }
+            Some(DiagramTool::Next) => {
+                self.step_viewer_image(1);
+                return true;
+            }
+            Some(DiagramTool::ZoomOut) => {
+                self.zoom_diagram(1.0 / ZOOM_STEP, None);
+                return true;
+            }
+            Some(DiagramTool::ZoomIn) => {
+                self.zoom_diagram(ZOOM_STEP, None);
+                return true;
+            }
+            Some(DiagramTool::Fit) => {
+                self.fit_diagram();
+                return true;
+            }
+            Some(DiagramTool::Close) => {
+                self.close_diagram_view();
+                return true;
+            }
+            None => {}
+        }
+        if is_image && outside_image {
+            self.close_diagram_view();
+            return true;
+        }
+        if is_image && self.click_count(x, y) == 2 {
+            let zoomed_target = self.preview.markdown.diagram.as_ref().map(|v| {
+                if v.zoom.is_some() {
+                    None
+                } else {
+                    let target = if v.fit >= 0.95 { 2.0 } else { 1.0 };
+                    Some(target / v.scale())
+                }
+            });
+            match zoomed_target {
+                Some(Some(factor)) => self.zoom_diagram(factor, Some((x, y))),
+                Some(None) => self.fit_diagram(),
+                None => {}
+            }
+            return true;
+        }
+        if let Some(view) = self.preview.markdown.diagram.as_mut() {
+            view.grab = Some(((x, y), view.pan));
+            self.update_cursor_icon();
         }
         true
     }
@@ -246,24 +513,66 @@ impl App {
         }
     }
 
-    /// 处理全屏查看时的按键：`Esc` 关闭，`+`、`-` 缩放，`0` 恢复适应查看区域的倍数；是否同时
-    /// 按下 `cmd` 不影响结果。
+    /// 处理全屏查看时的按键：`Esc` 关闭，`+`、`-` 缩放，`0` 恢复适应，图片灯箱还支持
+    /// `1` 恢复 100% 及左右方向键切换；是否同时按下 `cmd` 不影响结果。
     ///
-    /// 返回是否已处理。焦点在编辑区时，其余不带 `cmd` 的按键同样视为已处理：图遮住了文字，
+    /// 返回是否已处理。焦点在编辑区时，其余不带 `cmd` 的按键同样视为已处理：遮罩遮住了文字，
     /// 输入不应写入不可见的文档。带 `cmd` 的快捷键返回 `false`，按常规处理。
     pub(crate) fn diagram_view_key(&mut self, key: &Key, base: &str, cmd: bool) -> bool {
-        if self.preview.markdown.diagram.is_none() {
+        let Some(view) = self.preview.markdown.diagram.as_ref() else {
             return false;
-        }
+        };
+        let is_image = matches!(view.content, ViewerContent::Image(_));
         match (key, base) {
             (Key::Named(NamedKey::Escape), _) => self.close_diagram_view(),
             (_, "=" | "+") => self.zoom_diagram(ZOOM_STEP, None),
             (_, "-") => self.zoom_diagram(1.0 / ZOOM_STEP, None),
             (_, "0") => self.fit_diagram(),
+            (_, "1") if is_image => {
+                if let Some(view) = self.preview.markdown.diagram.as_mut() {
+                    view.zoom = Some(1.0);
+                    view.pan = (0.0, 0.0);
+                    self.request_redraw();
+                }
+            }
+            (Key::Named(NamedKey::ArrowLeft), _) if is_image => self.step_viewer_image(-1),
+            (Key::Named(NamedKey::ArrowRight), _) if is_image => self.step_viewer_image(1),
             _ => return !cmd && self.focus == crate::app::Focus::Editor,
         }
         true
     }
+}
+
+/// 读取 `ImagePool` 中已缓存的尺寸与像素，供图片灯箱立即首帧渲染。
+#[allow(clippy::type_complexity)]
+fn viewer_image_snapshot(
+    images: &super::images::ImagePool,
+    path: &Path,
+    fallback_rect: Rect,
+) -> (
+    (f32, f32),
+    (u32, u32),
+    Option<Arc<Picture>>,
+    Option<Arc<Pixels>>,
+) {
+    if let Some((w, h, density, picture, fallback)) = images.snapshot_for_viewer(path) {
+        let d = density.max(1) as f32;
+        return (
+            ((w as f32 / d).max(1.0), (h as f32 / d).max(1.0)),
+            (w, h),
+            picture,
+            fallback,
+        );
+    }
+    (
+        (fallback_rect.w.max(1.0), fallback_rect.h.max(1.0)),
+        (
+            fallback_rect.w.round().max(1.0) as u32,
+            fallback_rect.h.round().max(1.0) as u32,
+        ),
+        None,
+        None,
+    )
 }
 
 /// 按某个缩放倍数排版的图。

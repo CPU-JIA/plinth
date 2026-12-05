@@ -294,10 +294,25 @@ impl App {
                 };
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
+            Target::ImageAction(image, action) => self.run_image_action(image, action),
+            Target::MarkdownImage(image) => {
+                if self.markdown_live() && self.pointer.modifiers.shift_key() {
+                    self.click_markdown(x, y, native_click_count);
+                } else {
+                    self.pointer.drag = Drag::MarkdownImage {
+                        image,
+                        start: (x, y),
+                        click_count: native_click_count,
+                    };
+                }
+            }
             Target::ImageHandle => {
                 if let Some(image) = self.image_handle_at(x, y) {
                     self.start_image_resize(image, x);
                 }
+            }
+            Target::BlockHandle(idx) => {
+                self.start_block_handle_press(idx, (x, y));
             }
             Target::PdfThumb(to) => self.scroll_pdf_to(to),
             Target::PdfTool(tool) => self.press_pdf_tool(tool),

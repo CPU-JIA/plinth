@@ -486,6 +486,9 @@ impl App {
             }
             return;
         }
+        if self.markdown_live() && self.focus == Focus::Editor && self.copy_block_selection(cut) {
+            return;
+        }
         if !cut
             && self.markdown_live()
             && self.focus == Focus::Editor

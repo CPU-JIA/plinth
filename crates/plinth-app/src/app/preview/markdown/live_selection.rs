@@ -80,8 +80,19 @@ impl App {
 
     /// 单击定位、双击选词、三击选段。按住 ⇧ 单击时扩展已有选区。
     pub(super) fn click_live(&mut self, x: f32, y: f32, native_click_count: Option<u8>) {
+        self.click_live_inner(x, y, native_click_count, true);
+    }
+
+    pub(super) fn click_live_inner(
+        &mut self,
+        x: f32,
+        y: f32,
+        native_click_count: Option<u8>,
+        allow_margin: bool,
+    ) {
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
+        self.preview.markdown.blocks.clear_selection();
         self.preview.markdown.live.clear_navigation();
         self.request_redraw();
 
@@ -93,6 +104,14 @@ impl App {
         };
         let clicked_cell = self.table_cell_at(x, y);
         let shift = self.pointer.modifiers.shift_key();
+        if allow_margin
+            && count == 1
+            && !shift
+            && clicked_cell.is_none()
+            && self.try_start_margin_marquee(x, y)
+        {
+            return;
+        }
         if count == 1
             && shift
             && let Some((hit, r1, c1)) = &clicked_cell

@@ -633,10 +633,23 @@ fn source_and_rendering_swap_without_a_jump() {
     let image_y = |app: &App| app.hits.markdown_pictures[0].0.y;
     let rendered = image_y(&app);
 
-    // 点击图片后块显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
+    // 悬停图片并点击底部胶囊「编辑源码」按钮后块显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
+    let image = app.hits.markdown_images[0];
+    app.on_mouse_move(image.rect.x + 10.0, image.rect.y + 10.0);
+    paint(&mut app);
+    let edit_btn = image
+        .overlay_layout(app.preview.markdown.area)
+        .unwrap()
+        .pill_buttons
+        .into_iter()
+        .find(|(_, a)| *a == crate::app::preview::markdown::resize::ImageAction::Edit)
+        .unwrap()
+        .0;
     app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
-    let image = app.hits.markdown_pictures[0].0;
-    super::click(&mut app, (image.x + 10.0, image.y + 10.0));
+    super::click(
+        &mut app,
+        (edit_btn.x + edit_btn.w / 2.0, edit_btn.y + edit_btn.h / 2.0),
+    );
     paint(&mut app);
     assert_eq!(image_y(&app), rendered);
     // 冻结的时钟不前进：移除过渡后检查最终位置。
@@ -1195,6 +1208,192 @@ fn code_language_completion_opens_the_body_after_fence_attributes() {
     paint(&mut app);
     choose_code_language(&mut app, "python");
     assert_eq!(with_caret(&app), "```python {1}\n|\n```\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_image_hover_actions_and_lightbox_preview() {
+    use crate::app::preview::markdown::ViewerContent;
+    use crate::app::preview::markdown::resize::ImageAction;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("md-image-hover-lightbox");
+    let first_png = plinth_editor::paste::encode_png(220, 140, &[80; 220 * 140 * 4]).unwrap();
+    let second_png = plinth_editor::paste::encode_png(200, 120, &[120; 200 * 120 * 4]).unwrap();
+    let third_png = plinth_editor::paste::encode_png(240, 120, &[160; 240 * 120 * 4]).unwrap();
+    std::fs::write(dir.join("first.png"), first_png).unwrap();
+    std::fs::write(dir.join("second.png"), second_png).unwrap();
+    let third_path = dir.join("third.png");
+    std::fs::write(&third_path, third_png).unwrap();
+
+    let md_path = dir.join("LIVE.md");
+    let text = "前文\n\n![主图](first.png)\n\n中段\n\n<img src=\"second.png\" alt=\"副图\" width=\"200\">\n\n后文\n";
+    std::fs::write(&md_path, text).unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let area = app.preview.markdown.area;
+    let first = app.hits.markdown_images[0];
+    let second = app.hits.markdown_images[1];
+
+    // 1. 悬停第一张图片出现完整四个操作按钮：Edit / Replace / Preview / Delete。
+    let center = |r: plinth_render::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    paint(&mut app);
+    assert_eq!(app.preview.markdown.image_hover, Some(first.rect));
+    let overlay = first
+        .overlay_layout(area)
+        .expect("悬停图片应当生成操作浮条");
+    let actions: Vec<ImageAction> = overlay.pill_buttons.iter().map(|(_, a)| *a).collect();
+    assert_eq!(
+        actions,
+        vec![
+            ImageAction::Edit,
+            ImageAction::Replace,
+            ImageAction::Preview,
+        ]
+    );
+    assert!(overlay.delete.is_some());
+
+    // 2. 直接点击图片打开灯箱，支持缩放、1:1、左右切换图库以及点击背景或 Esc 关闭。
+    super::click(&mut app, center(first.rect));
+    paint(&mut app);
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("点击图片打开灯箱");
+    let shown_rect = match &view.content {
+        ViewerContent::Image(img) => {
+            assert_eq!(img.gallery.len(), 2);
+            assert_eq!(img.index, 0);
+            img.shown_rect
+        }
+        ViewerContent::Mermaid { .. } => panic!("应当打开图片灯箱"),
+    };
+    let initial_scale = view.scale();
+    assert!(app.diagram_view_key(&Key::Character("+".into()), "+", false));
+    paint(&mut app);
+    assert!(
+        app.preview.markdown.diagram.as_ref().unwrap().scale() > initial_scale,
+        "放大后倍数增加"
+    );
+    assert!(app.diagram_view_key(&Key::Character("1".into()), "1", false));
+    paint(&mut app);
+    assert_eq!(
+        app.preview.markdown.diagram.as_ref().unwrap().zoom,
+        Some(1.0)
+    );
+    assert!(app.diagram_view_key(&Key::Named(NamedKey::ArrowRight), "", false));
+    paint(&mut app);
+    match &app.preview.markdown.diagram.as_ref().unwrap().content {
+        ViewerContent::Image(img) => assert_eq!(img.index, 1),
+        ViewerContent::Mermaid { .. } => panic!("预期仍在灯箱"),
+    }
+    assert!(app.diagram_view_key(&Key::Named(NamedKey::ArrowLeft), "", false));
+    paint(&mut app);
+    match &app.preview.markdown.diagram.as_ref().unwrap().content {
+        ViewerContent::Image(img) => assert_eq!(img.index, 0),
+        ViewerContent::Mermaid { .. } => panic!("预期仍在灯箱"),
+    }
+
+    // 点击遮罩空白处关闭灯箱。
+    let area_view = app.preview.markdown.diagram.as_ref().unwrap().area;
+    let backdrop = (
+        area_view.x + 8.0,
+        (shown_rect.y - 12.0).max(area_view.y + 8.0),
+    );
+    assert!(!shown_rect.contains(backdrop.0, backdrop.1));
+    super::click(&mut app, backdrop);
+    assert!(app.preview.markdown.diagram.is_none());
+
+    // 点击底部胶囊里的眼睛预览按钮同样打开灯箱，Esc 关闭。
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    paint(&mut app);
+    let preview_btn = overlay
+        .pill_buttons
+        .iter()
+        .find(|(_, a)| *a == ImageAction::Preview)
+        .unwrap()
+        .0;
+    super::click(&mut app, center(preview_btn));
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.is_some());
+    assert!(app.diagram_view_key(&Key::Named(NamedKey::Escape), "", false));
+    assert!(app.preview.markdown.diagram.is_none());
+
+    // 3. 点击编辑按钮展开图片源码编辑。
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    paint(&mut app);
+    let edit_btn = overlay
+        .pill_buttons
+        .iter()
+        .find(|(_, a)| *a == ImageAction::Edit)
+        .unwrap()
+        .0;
+    super::click(&mut app, center(edit_btn));
+    paint(&mut app);
+    assert!(app.live_caret_shown());
+
+    // 将光标移出后恢复渲染视图。
+    put_caret(&mut app, "中段", true);
+    settle(&mut app);
+
+    // 4. 触发替换图片：仅改写 HTML <img> 的 src，完整保留 alt 与 width，支持一步撤销。
+    let doc = app.editor.active().unwrap();
+    let (id, rev) = (doc.id, doc.revision);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let second_now = app.hits.markdown_images[1];
+    let (s_start, s_end, _) = laid
+        .image_source_at(second_now.block, second_now.item)
+        .unwrap();
+    app.on_picked(
+        crate::app::Pick::ReplaceImage(id, rev, s_start, s_end),
+        Some(third_path),
+    );
+    assert!(doc_text(&app).contains("<img src=\"third.png\" alt=\"副图\" width=\"200\">"));
+    app.run(plinth_editor::Command::Undo);
+    assert!(doc_text(&app).contains("<img src=\"second.png\" alt=\"副图\" width=\"200\">"));
+    settle(&mut app);
+    let _ = second;
+
+    // 5. 点击右上角删除按钮移除第一张图片，不留三连空行，一步撤销恢复。
+    let first_now = app.hits.markdown_images[0];
+    app.on_mouse_move(first_now.rect.x + 12.0, first_now.rect.y + 12.0);
+    paint(&mut app);
+    let del_btn = first_now
+        .overlay_layout(app.preview.markdown.area)
+        .unwrap()
+        .delete
+        .unwrap();
+    super::click(&mut app, center(del_btn));
+    assert_eq!(
+        doc_text(&app),
+        "前文\n\n中段\n\n<img src=\"second.png\" alt=\"副图\" width=\"200\">\n\n后文\n"
+    );
+    app.run(plinth_editor::Command::Undo);
+    assert!(doc_text(&app).contains("![主图](first.png)"));
+
+    // 6. 分栏只读预览模式下只提供预览按钮，不显示编辑/替换/删除。
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    let split_img = app.hits.markdown_images[0];
+    assert!(!split_img.editable);
+    let split_overlay = split_img.overlay_layout(app.preview.markdown.area).unwrap();
+    assert_eq!(
+        split_overlay
+            .pill_buttons
+            .iter()
+            .map(|(_, a)| *a)
+            .collect::<Vec<_>>(),
+        vec![ImageAction::Preview]
+    );
+    assert!(split_overlay.delete.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

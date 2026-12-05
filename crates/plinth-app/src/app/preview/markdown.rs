@@ -24,6 +24,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
+pub(crate) mod block_ops;
 mod book;
 mod decorations;
 mod images;
@@ -51,7 +52,10 @@ mod writing;
 pub(crate) use laid::{Fading, LiveLeaf, Moves};
 use plinth_richtext::LiveState;
 pub(crate) use plinth_richtext::paragraph_lines;
-pub(crate) use viewer::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
+pub(crate) use viewer::{
+    DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
+    MIN_ZOOM, ViewerContent,
+};
 
 /// docx、EPUB 包中的图片：Markdown 中引用的地址和图片文件的内容。
 type Media = Vec<(String, Arc<[u8]>)>;
@@ -71,6 +75,8 @@ enum Done {
     Drawn(PathBuf, Arc<Pixels>),
     /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
     Undrawn(PathBuf, (u32, u32)),
+    /// 全屏查看器读取原图完成。
+    ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
 }
 
 pub(crate) use plinth_typeset::ImageSlot;
@@ -222,6 +228,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) table_drag: Option<table::TableHandleDrag>,
     /// 可编辑表格中的矩形单元格选区。
     pub(crate) table_selection: Option<TableSelection>,
+    /// 左侧块级手柄、块级选区、块拖拽重排及边缘框选状态。
+    pub(crate) blocks: block_ops::BlockUiState,
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
@@ -374,6 +382,7 @@ impl Default for MarkdownPreview {
             table_hover: None,
             table_drag: None,
             table_selection: None,
+            blocks: block_ops::BlockUiState::default(),
             area: plinth_render::Rect::default(),
             height: 0.0,
             selection: None,
@@ -524,6 +533,7 @@ impl MarkdownPreview {
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.blocks.clear();
         self.last_live_click = None;
         self.live.reset_doc();
         self.find_doc = None;
@@ -924,6 +934,7 @@ impl App {
                 }
                 Done::Drawn(path, drawn) => md.images.finish_draw(&path, drawn),
                 Done::Undrawn(path, size) => md.images.cancel_draw(&path, size),
+                Done::ViewerLoaded(path, result) => self.finish_viewer_image_load(&path, result),
             }
             changed = true;
         }
@@ -1116,9 +1127,7 @@ impl App {
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
         if !self.preview.markdown.in_content(x) {
             if self.markdown_live() {
-                if self.preview.markdown.table_selection.take().is_some() {
-                    self.request_redraw();
-                }
+                self.click_live_margin(x, y);
             } else {
                 self.preview.markdown.focused = true;
                 self.request_redraw();

@@ -137,8 +137,7 @@ pub enum UserEvent {
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenSettings,
-    /// macOS 上全屏过渡中红绿灯的位置发生变化（见 `crate::macos::TrafficLights`），
-    /// 需要重新计算布局并重绘。
+    /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     TrafficLightsMoved,
     /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
@@ -403,6 +402,12 @@ pub enum Hover {
     MarkdownLinkText(usize),
     /// 可编辑的 Markdown 预览中图片的把手。
     ImageHandle,
+    /// Markdown 预览中悬停图片的操作按钮（编辑 / 替换 / 预览 / 删除）。
+    ImageAction(crate::app::preview::markdown::resize::ImageAction),
+    /// Markdown 预览中的图片主体（点击可打开全屏灯箱预览）。
+    MarkdownImage,
+    /// 可编辑的 Markdown 预览中左侧块级手柄。
+    BlockHandle,
     /// PDF 预览右下角工具栏上的按钮。
     PdfTool(crate::app::preview::pdf::PdfTool),
     Search(SearchButton),
@@ -495,6 +500,7 @@ impl Hover {
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
+                | Hover::ImageAction(_)
                 | Hover::Search(_)
                 | Hover::Panel(
                     PanelButton::Tool(_)
@@ -555,6 +561,12 @@ enum Drag {
         start: (f32, f32),
         click_count: Option<u8>,
     },
+    /// 按下 Markdown 图片，抬手时打开灯箱预览；移动超过阈值则转为文字拖选。
+    MarkdownImage {
+        image: crate::app::preview::markdown::resize::ImageAt,
+        start: (f32, f32),
+        click_count: Option<u8>,
+    },
     /// 拖动 JSON 结构图的画布。
     Json {
         at: (f32, f32),
@@ -565,6 +577,10 @@ enum Drag {
     TableCells,
     /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。
     TableHandle,
+    /// 拖动左侧块级手柄调整块或列表项顺序（`App::drag_block_handle`）。
+    BlockHandle,
+    /// 在 Markdown 正文两侧空白边距框选多块（`App::drag_margin_marquee`）。
+    MarginMarquee,
     /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
     Picture {
         at: (f32, f32),

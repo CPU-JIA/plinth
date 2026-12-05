@@ -819,3 +819,52 @@ pub fn focus_mode(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, cli
         clip,
     );
 }
+
+/// 绘制「编辑」铅笔图标，约 12×12：斜向笔身与笔尖。
+pub fn pencil(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 笔尖与笔身轮廓（从左下指向右上）。
+        Stroke::Line(cx - 5.0, cy + 5.0, cx - 4.0, cy + 1.5),
+        Stroke::Line(cx - 4.0, cy + 1.5, cx + 2.5, cy - 5.0),
+        Stroke::Line(cx + 2.5, cy - 5.0, cx + 5.0, cy - 2.5),
+        Stroke::Line(cx + 5.0, cy - 2.5, cx - 1.5, cy + 4.0),
+        Stroke::Line(cx - 1.5, cy + 4.0, cx - 5.0, cy + 5.0),
+        // 笔帽分隔线。
+        Stroke::Line(cx + 0.75, cy - 3.25, cx + 3.25, cy - 0.75),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
+/// 绘制「替换」双箭头图标，约 12×12：上下两条反向水平箭头，表示换图/交换资源。
+pub fn swap(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 上方箭头指向右。
+        Stroke::Line(cx - 5.0, cy - 2.5, cx + 5.0, cy - 2.5),
+        Stroke::Line(cx + 2.25, cy - 5.0, cx + 5.0, cy - 2.5),
+        Stroke::Line(cx + 2.25, cy, cx + 5.0, cy - 2.5),
+        // 下方箭头指向左。
+        Stroke::Line(cx + 5.0, cy + 2.5, cx - 5.0, cy + 2.5),
+        Stroke::Line(cx - 2.25, cy, cx - 5.0, cy + 2.5),
+        Stroke::Line(cx - 2.25, cy + 5.0, cx - 5.0, cy + 2.5),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
+/// 绘制「删除」垃圾桶图标，约 12×12：顶盖、提手、桶身与两道竖纹。
+pub fn trash(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 顶盖横线与提手。
+        Stroke::Line(cx - 5.0, cy - 3.0, cx + 5.0, cy - 3.0),
+        Stroke::Line(cx - 2.0, cy - 3.0, cx - 2.0, cy - 5.0),
+        Stroke::Line(cx - 2.0, cy - 5.0, cx + 2.0, cy - 5.0),
+        Stroke::Line(cx + 2.0, cy - 5.0, cx + 2.0, cy - 3.0),
+        // 桶身轮廓（略微收窄）。
+        Stroke::Line(cx - 3.75, cy - 3.0, cx - 3.0, cy + 5.0),
+        Stroke::Line(cx - 3.0, cy + 5.0, cx + 3.0, cy + 5.0),
+        Stroke::Line(cx + 3.0, cy + 5.0, cx + 3.75, cy - 3.0),
+        // 桶内两道竖线。
+        Stroke::Line(cx - 1.25, cy - 0.5, cx - 1.0, cy + 2.75),
+        Stroke::Line(cx + 1.25, cy - 0.5, cx + 1.0, cy + 2.75),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}

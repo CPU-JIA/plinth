@@ -307,7 +307,7 @@ impl App {
     }
 
     /// 返回当前文档的图片目录（`markdown.imageFolder`）；文档尚未保存时为 `None`。
-    fn markdown_image_folder(&self) -> Option<PathBuf> {
+    pub(in crate::app) fn markdown_image_folder(&self) -> Option<PathBuf> {
         let doc = self.editor.active()?.path.as_deref()?;
         let setting = self.config.markdown_image_folder.as_deref();
         Some(paste::image_folder(doc, setting))
@@ -324,7 +324,7 @@ impl App {
     }
 
     /// 粘贴时在磁盘上新建了文件 `paths`：更新文件树和快速打开的文件表。
-    fn files_created(&mut self, paths: Vec<PathBuf>) {
+    pub(in crate::app) fn files_created(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }

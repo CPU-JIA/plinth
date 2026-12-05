@@ -615,7 +615,7 @@ fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
             }
             Hover::MarkdownLink(i) => {
-                use plinth_preview::markdown::properties::{ADD, FIELDS, PROPERTY, SOURCE};
+                use plinth_preview::markdown::properties::{ADD, CANCEL, FIELDS, PROPERTY, SOURCE};
                 let Some((rect, url)) = app.hits.markdown_links.get(i) else {
                     return;
                 };
@@ -625,20 +625,47 @@ fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
                 let label = match url.as_str() {
                     ADD => t!("properties-add"),
-                    FIELDS => t!("properties-view-fields"),
+                    FIELDS => t!("properties-source-done"),
+                    CANCEL => t!("properties-source-cancel"),
                     SOURCE => t!("properties-view-source"),
                     url => match url
                         .strip_prefix(PROPERTY)
                         .and_then(|target| target.split_once(':'))
                     {
-                        Some(("type", _)) => t!("properties-type"),
-                        Some(("list", _)) => t!("properties-item-placeholder"),
-                        Some(("item", _)) => t!("properties-remove-item"),
+                        Some(("type" | "ntype", _)) => t!("properties-type"),
+                        Some(("list" | "naddi", _)) => t!("properties-add-item"),
+                        Some(("naddk", _)) => t!("properties-add"),
+                        Some(("item" | "ndel", _)) => t!("properties-remove-item"),
                         Some(("delete", _)) => t!("properties-delete-field"),
                         _ => return,
                     },
                 };
                 (*rect, label.to_owned())
+            }
+            Hover::ImageAction(action) => {
+                let Some(hovered) = app.preview.markdown.image_hover else {
+                    return;
+                };
+                let Some(image) = app.hits.markdown_images.iter().find(|i| i.rect == hovered)
+                else {
+                    return;
+                };
+                let Some(overlay) = image.overlay_layout(app.preview.markdown.area) else {
+                    return;
+                };
+                let rect = if action == crate::app::preview::markdown::resize::ImageAction::Delete {
+                    let Some(del) = overlay.delete else {
+                        return;
+                    };
+                    del
+                } else {
+                    let Some((rect, _)) = overlay.pill_buttons.iter().find(|(_, a)| *a == action)
+                    else {
+                        return;
+                    };
+                    *rect
+                };
+                (rect, action.label().to_owned())
             }
             _ => return,
         },

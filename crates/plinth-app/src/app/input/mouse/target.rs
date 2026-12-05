@@ -253,7 +253,10 @@ impl App {
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
+            Target::ImageAction(_, action) => Hover::ImageAction(action),
+            Target::MarkdownImage(_) => Hover::MarkdownImage,
             Target::ImageHandle => Hover::ImageHandle,
+            Target::BlockHandle(_) => Hover::BlockHandle,
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
             Target::PdfTool(tool) => Hover::PdfTool(tool),
             Target::Tab(index, on_close) => Hover::Tab(index, on_close),
@@ -532,6 +535,10 @@ impl App {
         {
             return Target::Gutter;
         }
+        // 图片悬停操作浮条优先于调整把手和正文。
+        if let Some((image, action)) = self.image_action_at(x, y) {
+            return Target::ImageAction(image, action);
+        }
         // 图片的把手优先于图片上的链接。
         if self.image_handle_at(x, y).is_some() {
             return Target::ImageHandle;
@@ -550,6 +557,9 @@ impl App {
         {
             return Target::MarkdownLink(link);
         }
+        if let Some(image) = self.image_at(x, y) {
+            return Target::MarkdownImage(image);
+        }
         if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
             return Target::PdfTool(tool);
         }
@@ -560,6 +570,10 @@ impl App {
                 .iter()
                 .find(|(rect, _)| rect.contains(x, y));
             return thumb.map_or(Target::Blocked, |&(_, to)| Target::PdfThumb(to));
+        }
+        // 表格或行内链接之外的块级左侧手柄。
+        if let Some(handle) = self.block_handle_at(x, y) {
+            return Target::BlockHandle(handle);
         }
         // 在预览上按下时选择文字并获得焦点，以便用键盘滚动和复制。可编辑的预览中停在链接上时
         // 记下是哪个链接，用来提示地址。
@@ -812,6 +826,11 @@ impl App {
                 CursorIcon::Grabbing
             } else if view.hover.is_some() {
                 CursorIcon::Pointer
+            } else if let crate::app::preview::markdown::ViewerContent::Image(img) = &view.content
+                && img.shown_rect.w > 0.0
+                && !img.shown_rect.contains(x, y)
+            {
+                CursorIcon::Default
             } else {
                 CursorIcon::Grab
             };
@@ -918,11 +937,29 @@ impl App {
             }
         } else if in_property_field {
             CursorIcon::Text
+        } else if matches!(self.pointer.drag, Drag::BlockHandle) {
+            if self
+                .preview
+                .markdown
+                .blocks
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.dragging)
+            {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::Grab
+            }
+        } else if matches!(self.pointer.drag, Drag::MarginMarquee) {
+            CursorIcon::Default
+        } else if self.pointer.hover == Hover::BlockHandle {
+            CursorIcon::Grab
         } else if matches!(
             self.pointer.hover,
             Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
+                | Hover::ImageAction(_)
                 | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
                 | Hover::Library(_)
                 | Hover::PerfHud
@@ -930,6 +967,10 @@ impl App {
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
             CursorIcon::Pointer
+        } else if self.pointer.hover == Hover::MarkdownImage
+            && !matches!(self.pointer.drag, Drag::MarkdownText)
+        {
+            CursorIcon::ZoomIn
         } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
             CursorIcon::Grabbing
         } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
@@ -1131,6 +1172,15 @@ pub(super) enum Target {
     MarkdownText(Option<usize>),
     /// 可编辑的预览中图片的把手。
     ImageHandle,
+    /// Markdown 预览中悬停图片的操作按钮。
+    ImageAction(
+        crate::app::preview::markdown::resize::ImageAt,
+        crate::app::preview::markdown::resize::ImageAction,
+    ),
+    /// Markdown 预览中的图片主体。
+    MarkdownImage(crate::app::preview::markdown::resize::ImageAt),
+    /// 可编辑的预览中左侧块级手柄，参数为本帧 `blocks.hits` 下标。
+    BlockHandle(usize),
     /// 标签，参数为标签下标与是否位于关闭按钮上。
     Tab(usize, bool),
     /// 状态栏路径中的一段，参数为段号（从 0 起）。

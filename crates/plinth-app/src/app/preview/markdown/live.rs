@@ -122,6 +122,56 @@ impl App {
                 _ => {}
             }
         }
+        if let Some(sel) = self.active_block_selection() {
+            match key {
+                Key::Named(NamedKey::Escape) => {
+                    self.preview.markdown.blocks.clear_selection();
+                    self.request_redraw();
+                    return true;
+                }
+                Key::Named(NamedKey::Backspace | NamedKey::Delete) if !cmd => {
+                    return self.delete_block_selection();
+                }
+                Key::Named(
+                    NamedKey::ArrowLeft
+                    | NamedKey::ArrowRight
+                    | NamedKey::ArrowUp
+                    | NamedKey::ArrowDown
+                    | NamedKey::Home
+                    | NamedKey::End
+                    | NamedKey::Enter,
+                ) if !cmd => {
+                    let target_byte = match key {
+                        Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown | NamedKey::End) => {
+                            sel.ranges.last().map_or(0, |r| r.end)
+                        }
+                        _ => sel.ranges.first().map_or(0, |r| r.start),
+                    };
+                    self.preview.markdown.blocks.clear_selection();
+                    if let Some(doc) = self.editor.active_mut()
+                        && let Some(rope) = doc.text().rope()
+                    {
+                        let pos = rope.byte_to_char(target_byte.min(rope.len_bytes()));
+                        doc.goal_cell = None;
+                        doc.collapse_selections();
+                        doc.selection = plinth_core::Selection::point(pos);
+                    }
+                    self.focus = Focus::Editor;
+                    self.reset_blink();
+                    self.request_redraw();
+                    return true;
+                }
+                Key::Character(_)
+                    if !cmd
+                        && !self.pointer.modifiers.alt_key()
+                        && !self.pointer.modifiers.control_key() =>
+                {
+                    self.preview.markdown.blocks.clear_selection();
+                    return false;
+                }
+                _ => {}
+            }
+        }
         self.parse_markdown_inline();
         let Some(live_key) = to_live_key(key) else {
             return false;

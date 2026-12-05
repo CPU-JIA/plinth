@@ -16,6 +16,7 @@ use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::theme::Palette;
 
+mod block_handles;
 mod caret;
 mod decorations;
 mod line_numbers;
@@ -771,15 +772,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         at: spot,
                     } => {
                         let r = at(rect);
-                        // 可编辑的预览中，原文可以改写的图片可调整大小。
-                        if spot.is_some() && live {
-                            let image = ImageAt {
-                                rect: r,
-                                block: i,
-                                item: k,
-                            };
-                            app.hits.markdown_images.push(image);
-                        }
+                        let image = ImageAt {
+                            rect: r,
+                            block: i,
+                            item: k,
+                            editable: spot.is_some() && live,
+                        };
+                        app.hits.markdown_images.push(image);
                         let scale = frame.scale();
                         let size = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
                         let drawn = md.images.pixels_for(path, size);
@@ -849,6 +848,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     }
                                 } else if hovered && property_button(action) {
                                     frame.rect_clipped(r.inset(1.0, 1.0), p.hover, 5.0, area);
+                                }
+                                if (action.starts_with("item:") || action.starts_with("ndel:"))
+                                    && property_hover
+                                    && r.contains(mouse.0, mouse.1)
+                                {
+                                    let (rx, ry) = (r.x + r.w * 0.48, r.y + r.h * 0.5);
+                                    let d = 2.6;
+                                    frame.rect_clipped(r.inset(1.5, 2.5), p.hover, 4.0, area);
+                                    frame.stroke(
+                                        &[
+                                            Stroke::Line(rx - d, ry - d, rx + d, ry + d),
+                                            Stroke::Line(rx + d, ry - d, rx - d, ry + d),
+                                        ],
+                                        1.1,
+                                        p.text_muted,
+                                        area,
+                                    );
                                 }
                             }
                             app.hits.markdown_links.push((r, url.to_string()));
@@ -1048,7 +1064,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         }
     }
     let small = app.fonts.ui_small;
-    resize::draw_image_resize(md, &app.hits.markdown_images, p, small, frame, area);
+    let hovered_image_action = match app.pointer.hover {
+        crate::app::Hover::ImageAction(action) => Some(action),
+        _ => None,
+    };
+    resize::draw_image_resize(
+        md,
+        &app.hits.markdown_images,
+        hovered_image_action,
+        p,
+        small,
+        frame,
+        area,
+    );
     // 跳转到的脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
     if let Some(((y, h), clock)) = md.anchor_flash {
         let alpha = 0.14 * (1.0 - clock.linear());
@@ -1134,6 +1162,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     draw_source_numbers(app, frame, area);
     draw_heading_badges(app, frame, area, left, origin_y, live_caret, live_selection);
+    block_handles::sync_and_draw(app, frame, area, left, origin_y, live_caret, live_selection);
     draw_broken_links(app, frame, area);
     toolbar::draw_selection_toolbar(app, frame, area);
     math_preview::draw_inline_math_preview(app, frame, area, (left, origin_y, key.base));
@@ -1172,10 +1201,12 @@ fn draw_property_delete(frame: &mut Frame<'_>, rect: Rect, color: Color, clip: R
 }
 
 fn property_button(action: &str) -> bool {
-    matches!(action, "add" | "collapse" | "fields" | "source")
-        || ["type:", "item:", "list:"]
-            .iter()
-            .any(|prefix| action.starts_with(prefix))
+    matches!(action, "add" | "collapse" | "fields" | "source" | "cancel")
+        || [
+            "type:", "item:", "list:", "ntype:", "nbool:", "naddk:", "naddi:", "ndel:",
+        ]
+        .iter()
+        .any(|prefix| action.starts_with(prefix))
 }
 
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。

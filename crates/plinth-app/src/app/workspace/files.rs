@@ -47,6 +47,8 @@ pub enum Pick {
     AddFolder,
     /// 在 Markdown 文档中插入图片或媒体文件。
     InsertImage(DocumentId),
+    /// 替换 Markdown 文档中指定范围内的图片（文档、版本号、所在块字节起止）。
+    ReplaceImage(DocumentId, u64, usize, usize),
     /// 在 Markdown 文档中附加任意文件。
     AttachFile(DocumentId),
 }
@@ -1095,7 +1097,7 @@ impl App {
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
-            Pick::InsertImage(id) | Pick::AttachFile(id) => {
+            Pick::InsertImage(id) | Pick::ReplaceImage(id, ..) | Pick::AttachFile(id) => {
                 let dir = self
                     .editor
                     .document(*id)
@@ -1134,7 +1136,7 @@ impl App {
                     dir: None,
                     extensions: None,
                 },
-                Pick::InsertImage(_) => Panel::Open {
+                Pick::InsertImage(_) | Pick::ReplaceImage(..) => Panel::Open {
                     files: true,
                     directories: false,
                     dir: dir.as_deref(),
@@ -1180,6 +1182,13 @@ impl App {
                         dir: dir.as_deref(),
                     };
                     (choose, t!("preview-slash-image"))
+                }
+                Pick::ReplaceImage(..) => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                    };
+                    (choose, t!("preview-image-replace"))
                 }
                 Pick::InstallTheme => (
                     Choose::Open {
@@ -1231,11 +1240,12 @@ impl App {
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::InsertImage(_) => t!("preview-slash-image"),
+                Pick::ReplaceImage(..) => t!("preview-image-replace"),
                 Pick::AttachFile(_) => t!("preview-slash-file"),
             };
             // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
-            if matches!(kind, Pick::InsertImage(_)) {
+            if matches!(kind, Pick::InsertImage(_) | Pick::ReplaceImage(..)) {
                 dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
             }
             if matches!(kind, Pick::InstallTheme) {
@@ -1253,6 +1263,7 @@ impl App {
                     Pick::Open
                     | Pick::InstallTheme
                     | Pick::InsertImage(_)
+                    | Pick::ReplaceImage(..)
                     | Pick::AttachFile(_) => dialog.pick_file(),
                     Pick::OpenFolder | Pick::AddFolder => dialog.pick_folder(),
                     Pick::SaveAs(_) => dialog.set_file_name(&name).save_file(),
@@ -1293,6 +1304,7 @@ impl App {
             | Pick::OpenFolder
             | Pick::AddFolder
             | Pick::InsertImage(_)
+            | Pick::ReplaceImage(..)
             | Pick::AttachFile(_) => None,
         };
 
@@ -1322,6 +1334,9 @@ impl App {
                 if self.markdown_live() {
                     self.finish_live_edit();
                 }
+            }
+            Pick::ReplaceImage(id, expected_rev, start, end) => {
+                self.replace_picked_image(id, expected_rev, start, end, &path);
             }
             Pick::SaveAs(id) => {
                 if self.save_document(id, Some(path))
