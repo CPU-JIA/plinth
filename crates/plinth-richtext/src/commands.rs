@@ -16,8 +16,12 @@ use ropey::Rope;
 
 use crate::mapping::LiveLeaf;
 
+mod fenced;
+mod stage3;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
+pub use fenced::*;
+pub use stage3::*;
 pub use writing::*;
 
 /// 实时编辑预览中可由内核识别的平台无关按键。
@@ -466,6 +470,12 @@ fn parse_table_change(op: &str) -> Option<TableChange> {
     if let Some(at) = op.strip_prefix("insert-col:") {
         return at.parse::<usize>().ok().map(TableChange::InsertColumnAt);
     }
+    if let Some(at) = op.strip_prefix("move-row-to:") {
+        return at.parse::<usize>().ok().map(TableChange::MoveRowTo);
+    }
+    if let Some(at) = op.strip_prefix("move-col-to:") {
+        return at.parse::<usize>().ok().map(TableChange::MoveColumnTo);
+    }
     Some(match op {
         "row-above" => TableChange::RowAbove,
         "row" => TableChange::RowBelow,
@@ -716,13 +726,7 @@ pub fn plan_enter(
     } else {
         0
     };
-    // Keep the existing task's indented blocks attached when opening a sibling.
-    let continuation = if !shift && selection.is_empty() && from == to && after.is_empty() {
-        enter::task_continuation_lines(&before, following())
-    } else {
-        0
-    };
-    let insert_line = to_line + continuation + outdent;
+    let insert_line = to_line + outdent;
     let remove_before =
         (outdent > 0).then(|| rope.byte_to_char(start)..rope.line_to_char(to_line + 1));
     let (from, to) = if insert_line > to_line {
@@ -1053,6 +1057,9 @@ pub fn plan_backspace(
     if leaf.is_some_and(|l| !l.prose) {
         return None;
     }
+    if let Some(action) = stage3::plan_callout_backspace(rope, caret_char) {
+        return Some(action);
+    }
     let caret = rope.char_to_byte(caret_char.min(rope.len_chars()));
     let line = rope.byte_to_line(caret);
     let start = rope.line_to_byte(line);
@@ -1267,6 +1274,81 @@ pub fn plan_delete(
     } else {
         DeleteAction::MoveCaret(to)
     })
+}
+
+/// 规划实时 Markdown 模式下的两段式全选：首次全选当前所在块（段落、表格单元格内容或
+/// 围栏代码/公式正文），再次触发或无局部选区时扩展为整篇正文（跳过隐藏的 YAML 属性头）。
+pub fn plan_select_all(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+    body_start_char: usize,
+) -> Selection {
+    let doc_end = rope.len_chars();
+    let doc_start = if body_start_char < doc_end {
+        body_start_char
+    } else {
+        0
+    };
+    let doc_range = doc_start..doc_end;
+    let sel_range = selection.range();
+    let local = select_all_local(rope, leaf, selection, doc_start, doc_end);
+    if let Some(local) = local
+        && sel_range != local
+        && sel_range != doc_range
+        && local.start <= sel_range.start
+        && sel_range.end <= local.end
+    {
+        Selection::new(local.start, local.end)
+    } else {
+        Selection::new(doc_range.start, doc_range.end)
+    }
+}
+
+fn select_all_local(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+    doc_start: usize,
+    doc_end: usize,
+) -> Option<std::ops::Range<usize>> {
+    let leaf = leaf?;
+    if leaf.table {
+        let caret_byte = rope.char_to_byte(selection.head.min(doc_end));
+        let line = rope.byte_to_line(caret_byte);
+        let line_start = rope.line_to_byte(line);
+        let row = std::borrow::Cow::<str>::from(rope.line(line));
+        let row_text = row.trim_end_matches(['\r', '\n']);
+        let rel = caret_byte.saturating_sub(line_start).min(row_text.len());
+        let cells = plinth_preview::markdown::cells::cells(row_text);
+        let cell = cells
+            .iter()
+            .find(|cell| cell.segment.start <= rel && rel <= cell.segment.end)?;
+        if cell.content.is_empty() {
+            return None;
+        }
+        let s = rope.byte_to_char(line_start + cell.content.start);
+        let e = rope.byte_to_char(line_start + cell.content.end);
+        (s < e && s >= doc_start).then_some(s..e)
+    } else if !leaf.prose {
+        let fenced = fenced_lines(rope, leaf.leaf.clone())?;
+        if fenced.content.is_empty() {
+            return None;
+        }
+        let s = rope.line_to_char(fenced.content.start);
+        let e = line_end(rope, fenced.content.end - 1);
+        (s < e && s >= doc_start).then_some(s..e)
+    } else {
+        let len = rope.len_bytes();
+        let start = leaf.leaf.start.min(len);
+        let mut end = leaf.leaf.end.min(len).max(start);
+        while end > start && matches!(rope.get_byte(end - 1), Some(b'\r' | b'\n')) {
+            end -= 1;
+        }
+        let s = rope.byte_to_char(start);
+        let e = rope.byte_to_char(end);
+        (s < e && s >= doc_start).then_some(s..e)
+    }
 }
 
 #[cfg(test)]

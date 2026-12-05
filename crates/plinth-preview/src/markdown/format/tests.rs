@@ -1,4 +1,4 @@
-//! `format` 的测试：添加与移除标记、选区两端的空格、没有选区时的三种情形。
+//! `format` 的测试：添加与移除标记、词内自动选词、部分选区拆分、嵌套 `***`、选区两端的空格与内部多余标记清理。
 
 use super::*;
 
@@ -57,6 +57,40 @@ fn a_caret_inserts_leaves_or_removes_a_pair() {
 }
 
 #[test]
+fn collapsed_caret_inside_ascii_word_toggles_whole_word() {
+    assert_eq!(run("say hel|lo world", "**"), "say **hel|lo** world");
+    assert_eq!(run("say **hel|lo** world", "**"), "say hel|lo world");
+    assert_eq!(run("let foo_|bar = 1", "`"), "let `foo_|bar` = 1");
+    assert_eq!(run("**alpha be|ta**", "**"), "**alpha** be|ta");
+    // 单词结尾不触发自动扩词。
+    assert_eq!(run("hello| world", "**"), "hello**|** world");
+}
+
+#[test]
+fn partial_span_selections_split_cleanly() {
+    assert_eq!(run("**[alpha] beta**", "**"), "[alpha] **beta**");
+    assert_eq!(run("**alpha [beta]**", "**"), "**alpha** [beta]");
+    assert_eq!(run("**one [two] three**", "**"), "**one** [two] **three**");
+    assert_eq!(run("==[left] right==", "=="), "[left] ==right==");
+    assert_eq!(run("`[left] right`", "`"), "[left] `right`");
+    // 嵌套 `***...***` 粗斜体部分拆分：仅移走对应层，其余保持粗斜体。
+    assert_eq!(run("***a [b] c***", "*"), "***a*** **[b]** ***c***");
+    assert_eq!(run("***a [b] c***", "**"), "***a*** *[b]* ***c***");
+    // 多个相邻加粗词一起选中时直接外包而非误剥内部标记，并在整段合并时去重内部同级标记。
+    assert_eq!(run("[a **b** c]", "**"), "**[a b c]**");
+    assert_eq!(run("[**a** **b**]", "**"), "**[a b]**");
+}
+
+#[test]
+fn cjk_punct_emphasis_toggles_and_splits() {
+    assert_eq!(run("**[中文（括号）]**后续", "**"), "[中文（括号）]后续");
+    assert_eq!(
+        run("**中文[（括号）]**后续", "**"),
+        "**中文**[（括号）]后续"
+    );
+}
+
+#[test]
 fn highlight_marks_toggle() {
     assert_eq!(run("甲[乙]丙", "=="), "甲==[乙]==丙");
     assert_eq!(run("甲==[乙]==丙", "=="), "甲[乙]丙");
@@ -67,12 +101,14 @@ fn highlight_marks_toggle() {
 
 #[test]
 fn active_marks_are_the_ones_toggle_would_remove() {
-    let line = "a **b** *c* ***d*** e";
+    let line = "a **b** *c* ***d*** **one two** z";
     let at = |s: &str| line.find(s).unwrap()..line.find(s).unwrap() + s.len();
     assert!(active(line, at("b"), "**"));
     assert!(!active(line, at("b"), "*"));
     assert!(active(line, at("c"), "*"));
     assert!(active(line, at("d"), "**") && active(line, at("d"), "*"));
     assert!(active(line, at("**b**"), "**"));
-    assert!(!active(line, at("e"), "**"));
+    assert!(active(line, at("one"), "**"));
+    assert!(active(line, at("two"), "**"));
+    assert!(!active(line, at("z"), "**"));
 }

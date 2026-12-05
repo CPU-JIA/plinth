@@ -288,6 +288,51 @@ pub enum Alert {
     Caution,
 }
 
+impl Alert {
+    /// 全部 5 种提示块种类（按展示顺序）。
+    pub const ALL: [Self; 5] = [
+        Self::Note,
+        Self::Tip,
+        Self::Important,
+        Self::Warning,
+        Self::Caution,
+    ];
+
+    /// 写在 `[!...]` 中的大写标记。
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Note => "NOTE",
+            Self::Tip => "TIP",
+            Self::Important => "IMPORTANT",
+            Self::Warning => "WARNING",
+            Self::Caution => "CAUTION",
+        }
+    }
+
+    /// 提示块渲染时显示的默认标题。
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Note => "Note",
+            Self::Tip => "Tip",
+            Self::Important => "Important",
+            Self::Warning => "Warning",
+            Self::Caution => "Caution",
+        }
+    }
+
+    /// 按不区分大小写的标记名识别提示块种类。
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag.to_ascii_uppercase().as_str() {
+            "NOTE" => Some(Self::Note),
+            "TIP" => Some(Self::Tip),
+            "IMPORTANT" => Some(Self::Important),
+            "WARNING" => Some(Self::Warning),
+            "CAUTION" => Some(Self::Caution),
+            _ => None,
+        }
+    }
+}
+
 /// 一段行内文字：文字本身，加上按顺序覆盖全部文字的样式段。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Inline {

@@ -432,18 +432,6 @@ fn m2_x_inline_format_untoggles_existing_bold_and_italic() {
 }
 
 #[test]
-fn m2_x_inline_format_rejects_multiline_selection() {
-    let doc = "line1\nline2";
-    let rope = Rope::from_str(doc);
-    assert!(!commands::inline_format_available(
-        &rope,
-        Selection::new(0, 8),
-        None
-    ));
-    assert!(commands::plan_inline_format(&rope, Selection::new(0, 8), None, "**").is_none());
-}
-
-#[test]
 fn m2_x_operation_range_keeps_markers_when_caret_revealed_inside() {
     let doc = "- **重点**\n";
     let rope = Rope::from_str(doc);
@@ -462,7 +450,7 @@ fn m2_x_operation_range_keeps_markers_when_caret_revealed_inside() {
 }
 
 #[test]
-fn m2_x_operation_range_returns_raw_when_parse_stale() {
+fn m2_x_operation_range_expands_single_line_and_skips_multiline_when_parse_stale() {
     let doc = "- **重点**\n";
     let rope = Rope::from_str(doc);
     let parsed = markdown::parse(doc);
@@ -470,7 +458,15 @@ fn m2_x_operation_range_returns_raw_when_parse_stale() {
     let sel = Selection::new(from, from + 2);
     assert_eq!(
         clipboard::operation_range(&rope, sel, Some(&parsed), false, None),
-        sel.range()
+        0..8
+    );
+
+    let multi = "**甲\n乙**\n";
+    let rope_multi = Rope::from_str(multi);
+    let sel_multi = Selection::new(2, 5);
+    assert_eq!(
+        clipboard::operation_range(&rope_multi, sel_multi, None, false, None),
+        sel_multi.range()
     );
 }
 

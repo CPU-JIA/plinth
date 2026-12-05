@@ -139,13 +139,19 @@ fn elements<'a>(
         }
     }
     code.sort_unstable_by_key(|range| range.end);
+    let inside = |at| {
+        let i = code.partition_point(|range| range.end <= at);
+        code.get(i).is_some_and(|range| range.contains(&at)) || super::mark::escaped(plain, at)
+    };
     elements.extend(
-        super::mark::pairs(plain, |at| {
-            let i = code.partition_point(|range| range.end <= at);
-            code.get(i).is_some_and(|range| range.contains(&at)) || super::mark::escaped(plain, at)
-        })
-        .into_iter()
-        .map(|[open, close]| open.start..close.end),
+        super::mark::pairs(plain, inside)
+            .into_iter()
+            .map(|[open, close]| open.start..close.end),
+    );
+    elements.extend(
+        super::emphasis::pairs(plain, inside)
+            .into_iter()
+            .map(|span| span.open.start..span.close.end),
     );
     elements
 }

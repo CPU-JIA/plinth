@@ -17,6 +17,35 @@ fn includes_markers_only_for_complete_visible_spans() {
         &line[include_markers(line, start..start + 4)],
         "[link](https://example.com)"
     );
+
+    let extra = "Use `code`, `` `tick` ``, $x+y$, ==mark==, `==keep==`, and ![alt](pic.png).";
+    let code_at = extra.find("code").unwrap();
+    assert_eq!(
+        &extra[include_markers(extra, code_at..code_at + 4)],
+        "`code`"
+    );
+    let tick_at = extra.find("`tick`").unwrap();
+    assert_eq!(
+        &extra[include_markers(extra, tick_at..tick_at + 6)],
+        "`` `tick` ``"
+    );
+    let math_at = extra.find("x+y").unwrap();
+    assert_eq!(
+        &extra[include_markers(extra, math_at..math_at + 3)],
+        "$x+y$"
+    );
+    let mark_at = extra.find("mark").unwrap();
+    assert_eq!(
+        &extra[include_markers(extra, mark_at..mark_at + 4)],
+        "==mark=="
+    );
+    let keep_at = extra.find("keep").unwrap();
+    assert_eq!(&extra[include_markers(extra, keep_at..keep_at + 4)], "keep");
+    let alt_at = extra.find("alt").unwrap();
+    assert_eq!(
+        &extra[include_markers(extra, alt_at..alt_at + 3)],
+        "![alt](pic.png)"
+    );
 }
 
 #[test]

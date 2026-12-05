@@ -103,6 +103,25 @@ pub fn prose_spot(
     })
 }
 
+fn in_frontmatter(rope: &Rope, line: usize) -> bool {
+    let mut lines = rope.lines_at(0);
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    if Cow::<str>::from(first).trim_end_matches(['\r', '\n']) != "---" {
+        return false;
+    }
+    if line == 0 {
+        return true;
+    }
+    for (idx, l) in (1..=line).zip(lines) {
+        if Cow::<str>::from(l).trim_end_matches(['\r', '\n']) == "---" {
+            return idx == line;
+        }
+    }
+    true
+}
+
 /// 计算编辑或复制单选区时应一并覆盖的隐藏 Markdown 语法范围（字符偏移）。
 ///
 /// 当选区完整覆盖某段隐藏标记的可见正文且该标记未因光标展开时，将其起止标记（及完整覆盖的
@@ -117,9 +136,7 @@ pub fn operation_range(
     if selection.is_empty() {
         return selection.range();
     }
-    let Some(parsed) = parsed.filter(|_| fresh) else {
-        return selection.range();
-    };
+    let parsed = parsed.filter(|_| fresh);
     let chars = rope.len_chars();
     let (from, to) = (
         rope.char_to_byte(selection.from().min(chars)),
@@ -140,15 +157,26 @@ pub fn operation_range(
         if part.is_empty() {
             continue;
         }
-        let leaf = [base + part.start, base + part.end - 1]
-            .into_iter()
-            .find_map(|at| {
-                leaf_at_or_before(parsed, at).filter(|leaf| leaf.prose && leaf.range.contains(&at))
-            });
-        let Some(leaf) = leaf else {
+        let range = if let Some(parsed) = parsed {
+            let Some(leaf) = [base + part.start, base + part.end - 1]
+                .into_iter()
+                .find_map(|at| {
+                    leaf_at_or_before(parsed, at)
+                        .filter(|leaf| leaf.prose && leaf.range.contains(&at))
+                })
+            else {
+                continue;
+            };
+            leaf.range.clone()
+        } else if last == first
+            && !in_fence(rope.lines_at(0).take(line))
+            && !in_fence(rope.lines_at(0).take(line + 1))
+            && !in_frontmatter(rope, line)
+        {
+            base..base + text.len()
+        } else {
             continue;
         };
-        let range = &leaf.range;
         let multi_line =
             rope.byte_to_line(range.start) != rope.byte_to_line(range.end.saturating_sub(1));
         let relative_caret = |base: usize, len: usize| {
@@ -458,6 +486,49 @@ mod tests {
             revealed,
         );
         assert_eq!(rope.slice(exact).to_string(), "重点");
+    }
+
+    #[test]
+    fn operation_range_expands_single_line_markers_when_parse_is_stale() {
+        let text = "前 **粗** `代码` ==高亮== $x+y$\n\n```rust\n**not_prose**\n```\n";
+        let rope = Rope::from_str(text);
+        let span_of = |needle: &str| {
+            let s = rope.byte_to_char(text.find(needle).unwrap());
+            let e = rope.byte_to_char(text.find(needle).unwrap() + needle.len());
+            Selection::new(s, e)
+        };
+        assert_eq!(
+            rope.slice(operation_range(&rope, span_of("粗"), None, false, None))
+                .to_string(),
+            "**粗**"
+        );
+        assert_eq!(
+            rope.slice(operation_range(&rope, span_of("代码"), None, false, None))
+                .to_string(),
+            "`代码`"
+        );
+        assert_eq!(
+            rope.slice(operation_range(&rope, span_of("高亮"), None, false, None))
+                .to_string(),
+            "==高亮=="
+        );
+        assert_eq!(
+            rope.slice(operation_range(&rope, span_of("x+y"), None, false, None))
+                .to_string(),
+            "$x+y$"
+        );
+        // 代码块内部即便 fresh == false 也不得展开成 Markdown 标记。
+        assert_eq!(
+            rope.slice(operation_range(
+                &rope,
+                span_of("not_prose"),
+                None,
+                false,
+                None
+            ))
+            .to_string(),
+            "not_prose"
+        );
     }
 
     #[test]

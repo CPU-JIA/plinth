@@ -470,17 +470,9 @@ pub fn task_body_start(line: &str) -> Option<usize> {
     Some(line.len() - prefix.rest.len())
 }
 
-/// Count the following lines through the last indented block of a nonempty task.
-pub fn task_continuation_lines<S: AsRef<str>>(line: &str, below: impl Iterator<Item = S>) -> usize {
-    let parent = parse(line);
-    let Some(marker) = parent
-        .marker
-        .as_ref()
-        .filter(|marker| marker.task && !parent.rest.trim().is_empty())
-    else {
-        return 0;
-    };
-    continuation_lines(line, &parent, marker, below)
+/// Byte offset where the prose content begins after blockquote, indentation, and list markers.
+pub fn body_start(line: &str) -> usize {
+    line.len() - parse(line).rest.len()
 }
 
 /// Count the remaining lines of the parent before moving an empty item to its level.

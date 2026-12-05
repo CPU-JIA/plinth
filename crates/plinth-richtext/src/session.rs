@@ -420,7 +420,10 @@ pub fn visible_position(
     forward: bool,
     body_start: usize,
 ) -> usize {
-    let mut pos = pos.max(body_start).min(rope.len_chars());
+    let mut pos = plinth_core::movement::snap_rope_to_grapheme(
+        rope,
+        pos.max(body_start).min(rope.len_chars()),
+    );
     if fresh
         && let Some(separator) =
             parsed.and_then(|md| md.collapsed_separator_at(rope.char_to_byte(pos)))
@@ -431,7 +434,7 @@ pub fn visible_position(
                 None => body_start,
             };
         }
-        pos = rope.byte_to_char(separator.end);
+        pos = plinth_core::movement::snap_rope_to_grapheme(rope, rope.byte_to_char(separator.end));
     }
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.
     if fresh
@@ -478,7 +481,7 @@ pub fn visible_position(
             return line_end(rope, above).max(body_start);
         }
     }
-    start + hidden
+    plinth_core::movement::snap_rope_to_grapheme(rope, start + hidden)
 }
 
 /// 原文位置 `source` 位于折行处时，判断内容纵坐标 `content_y` 是否更接近上一显示行。

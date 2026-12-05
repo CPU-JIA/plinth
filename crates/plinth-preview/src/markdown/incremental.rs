@@ -74,8 +74,28 @@ fn block_may_affect_boundary(block: &Block) -> bool {
     )
 }
 
-fn is_list(block: &Block) -> bool {
-    matches!(block, Block::List(..))
+fn continues_or_merges_list(window: &str, prev_ordered: bool) -> bool {
+    for line in window.split('\n') {
+        let content = line.trim_end_matches('\r');
+        if content.trim().is_empty() {
+            continue;
+        }
+        let bytes = content.as_bytes();
+        if matches!(bytes.first(), Some(b' ' | b'\t')) {
+            return true;
+        }
+        if !prev_ordered {
+            return matches!(bytes.first(), Some(b'-' | b'*' | b'+'))
+                && bytes.get(1).is_none_or(|b| matches!(b, b' ' | b'\t'));
+        }
+        let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+        return (1..=9).contains(&digits)
+            && matches!(bytes.get(digits), Some(b'.' | b')'))
+            && bytes
+                .get(digits + 1)
+                .is_none_or(|b| matches!(b, b' ' | b'\t'));
+    }
+    false
 }
 
 struct LocalPlan {
@@ -128,16 +148,13 @@ fn plan_local(
     let mut b0 = doc.ranges[..main]
         .partition_point(|r| r.end < old_edit.start)
         .min(main);
-    // 向前找到与前一块之间存在空行隔离的安全起点。
-    // 若紧邻前一块是列表，空行不能隔离列表（CommonMark 宽松列表与缩进续行会跨空行合并），继续向左扩展。
+    // 向前找到与前一块之间存在空行隔离的安全起点（含前一块为列表时先停在空行，稍后再校验首行是否续接列表）。
     while b0 > 0 {
-        if !is_list(&doc.blocks[b0 - 1]) || doc.has_toc {
-            let gap = doc.blank_rows.before(b0);
-            if !gap.is_empty() {
-                let gap_start = doc.blank_rows.offsets()[gap.start];
-                if gap_start < old_edit.start && gap_start >= prop_end {
-                    break;
-                }
+        let gap = doc.blank_rows.before(b0);
+        if !gap.is_empty() {
+            let gap_start = doc.blank_rows.offsets()[gap.start];
+            if gap_start < old_edit.start && gap_start >= prop_end {
+                break;
             }
         }
         b0 -= 1;
@@ -152,24 +169,17 @@ fn plan_local(
     };
 
     // 向后找到与后一块之间存在空行隔离的安全终点。
-    // 若后一块为列表（且非 `[TOC]` 生成的目录列表，可通过源文本是否以列表/缩进起头区分，
-    // 这里保守仅当当前或后一块是源码列表、即不以 `[` 起头或无 `doc.has_toc` 时扩展；
-    // 实际上 `[TOC]` 块不参与跨空行宽松列表合并，只需扩展真实源码列表）。
     let mut b1 = doc.ranges[..main]
         .partition_point(|r| r.start <= old_edit.end)
         .max(b0);
     while b1 < main {
         let gap = doc.blank_rows.before(b1);
         if !gap.is_empty() && doc.blank_rows.offsets()[gap.start] > old_edit.end {
-            let next_is_source_list = is_list(&doc.blocks[b1]) && !doc.has_toc;
-            if !next_is_source_list {
-                break;
-            }
+            break;
         }
         b1 += 1;
     }
-    // 若到达正文末尾且文末存在移位脚注（注意：在有脚注定义的文档里，若前面存在 `[TOC]` 导致
-    // 空行后块被向右吞并到列表，仅在最后一块直接到达 `main` 时才回退）。
+    // 若到达正文末尾且文末存在移位脚注，保守回退全文解析。
     if b1 == main && main < doc.blocks.len() {
         return None;
     }
@@ -188,8 +198,10 @@ fn plan_local(
     {
         return None;
     }
-    // 被替换的旧块若含代码块/公式/HTML/折叠块，保守回退全文解析。
-    if doc.blocks[b0..b1].iter().any(block_may_affect_boundary) {
+    let editing_closed_fence =
+        b1 == b0 + 1 && matches!(&doc.blocks[b0], Block::Code { fence: Some(_), .. });
+    // 被替换的旧块若含代码块/公式/HTML/折叠块（已闭合围栏代码块内部编辑除外），保守回退全文解析。
+    if !editing_closed_fence && doc.blocks[b0..b1].iter().any(block_may_affect_boundary) {
         return None;
     }
     let old_has_heading = doc.blocks[b0..b1]
@@ -207,14 +219,20 @@ fn plan_local(
     if b1 < main && !ends_with_blank_line(window_text.as_bytes()) {
         return None;
     }
+    if b0 > 0
+        && let Block::List(prev_start, _) = &doc.blocks[b0 - 1]
+        && continues_or_merges_list(&window_text, prev_start.is_some())
+    {
+        return None;
+    }
     if old_start == 0 && window_text.starts_with("---") {
         return None;
     }
-    if has_global_or_fence_syntax(&window_text) {
+    if !editing_closed_fence && has_global_or_fence_syntax(&window_text) {
         return None;
     }
     if doc.has_link_defs
-        && (window_text.contains('[')
+        && ((!editing_closed_fence && window_text.contains('['))
             || doc
                 .link_def_ranges
                 .iter()
@@ -229,8 +247,24 @@ fn plan_local(
         || local.has_link_defs
         || local.has_toc
         || local.blank_rows.before_len() != local.blocks.len()
-        || local.blocks.iter().any(block_may_affect_boundary)
     {
+        return None;
+    }
+    if editing_closed_fence {
+        if local.blocks.len() != 1
+            || !matches!(
+                local.blocks.first(),
+                Some(Block::Code { fence: Some(_), .. })
+            )
+            || !local
+                .ranges
+                .first()
+                .and_then(|r| window_text.get(r.clone()))
+                .is_some_and(super::transient::is_closed_fence_block)
+        {
+            return None;
+        }
+    } else if local.blocks.iter().any(block_may_affect_boundary) {
         return None;
     }
     if b1 < main {
@@ -239,10 +273,11 @@ fn plan_local(
         if local_last_end > next_start {
             return None;
         }
-        // 当后继块本身带前导缩进时，全文 `blank_rows.before(b1)` 的末尾偏移会落在缩进空格之前；
-        // 仅在后继块前导字符会影响空白行偏移或紧跟在列表后时回退全文解析。
-        if is_list(local.blocks.last().unwrap()) {
-            if is_list(&doc.blocks[b1]) {
+        // 当后继块与局部尾块为同类型列表（均有序或均无序），或后继块带前导缩进可能并入列表时回退全文解析。
+        if let Block::List(a_start, _) = local.blocks.last().unwrap() {
+            if let Block::List(b_start, _) = &doc.blocks[b1]
+                && a_start.is_some() == b_start.is_some()
+            {
                 return None;
             }
             let next_end = shift_byte(doc.ranges[b1].end, byte_delta);
@@ -712,5 +747,49 @@ mod tests {
         let trailing_empty_item = "- 一级\n- \n\n段落\n";
         let at = trailing_empty_item.find("段落").unwrap();
         apply_and_check(trailing_empty_item, at..at, "**", true);
+    }
+
+    #[test]
+    fn incremental_reparse_handles_paragraphs_adjacent_to_lists_and_closed_fences() {
+        let doc = concat!(
+            "---\n",
+            "title: 测试\n",
+            "---\n\n",
+            "- 列表甲\n",
+            "- 列表乙\n\n",
+            "列表后的正文段落。\n\n",
+            "```rust\n",
+            "let x = 1;\n",
+            "```\n\n",
+            "- 无序一\n\n",
+            "1. 有序二\n",
+        );
+        // 带 YAML 头 + 列表之后的段落仍走局部增量解析，不回退整篇。
+        let at_para = doc.find("正文段落").unwrap();
+        apply_and_check(doc, at_para..at_para, "新增", true);
+
+        // 在紧跟列表的段落首字节插入 `- ` 时：包含前列表的窗口可直接得出与全文一致的结果。
+        let at_para_start = doc.find("列表后的正文段落").unwrap();
+        apply_and_check(doc, at_para_start..at_para_start, "- ", true);
+
+        // 在隔空行列表之后修改为缩进续行（`b0` 未包含前列表）时，安全回退全文解析并保持一致。
+        let indented_after_list = "- 列表甲\n\n前缀 正文段落。\n";
+        let at_prefix = indented_after_list.find("前缀").unwrap();
+        apply_and_check(indented_after_list, at_prefix..at_prefix, "    ", true);
+        let after_second_blank = "- 列表甲\n\n正文一。\n\n正文二。\n";
+        let at_first = after_second_blank.find("正文一").unwrap();
+        apply_and_check(after_second_blank, at_first..at_first, "  ", true);
+
+        // 编辑已闭合围栏代码块内部直接走局部增量解析；若把闭围栏删残则安全回退全文解析。
+        let at_code = doc.find("let x = 1;").unwrap() + "let x = 1".len();
+        apply_and_check(doc, at_code..at_code, "23", true);
+        let at_close = doc.rfind("```").unwrap();
+        apply_and_check(doc, at_close..at_close + 1, "", false);
+
+        // 不同类型列表（无序 + 有序）相邻时互不合并，各自保持独立增量解析。
+        let at_unordered = doc.find("无序一").unwrap();
+        apply_and_check(doc, at_unordered..at_unordered, "补充", true);
+        let at_ordered = doc.find("有序二").unwrap();
+        apply_and_check(doc, at_ordered..at_ordered, "补充", true);
     }
 }

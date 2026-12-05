@@ -237,6 +237,31 @@ fn table_change_at_move_sort_insert_and_copy() {
         "| Name | Score |\n| --- | --- |\n|  |  |\n|  |  |\n| Carol | 30 |"
     );
     assert_eq!(caret, cell_caret(&cleared, 1, 0).unwrap());
+
+    // MoveRowTo & MoveColumnTo.
+    let (moved_row, _) = change_at(table, 1, 0, Change::MoveRowTo(3)).unwrap();
+    assert_eq!(
+        moved_row,
+        "| Name | Score |\n| --- | --- |\n| alice | 10 |\n| Carol | 30 |\n| Bob | 20 |"
+    );
+    let (moved_col, _) = change_at(table, 0, 0, Change::MoveColumnTo(1)).unwrap();
+    assert_eq!(
+        moved_col,
+        "| Score | Name |\n| --- | --- |\n| 20 | Bob |\n| 10 | alice |\n| 30 | Carol |"
+    );
+
+    // Multi-cell TSV paste (auto-expands rows/cols) and single-value fill.
+    let small = "| A | B |\n| --- | --- |\n| 1 | 2 |";
+    let (pasted, _, r_range, c_range) = paste_tsv(small, 1..=1, 1..=1, "x|y\tz\nw\tu").unwrap();
+    assert_eq!(r_range, 1..=2);
+    assert_eq!(c_range, 1..=2);
+    assert_eq!(
+        pasted,
+        "| A | B |  |\n| --- | --- |---|\n| 1 | x\\|y | z |\n|  | w | u |"
+    );
+    let (filled, _, fr, fc) = paste_tsv(small, 0..=1, 0..=1, "OK").unwrap();
+    assert_eq!((fr, fc), (0..=1, 0..=1));
+    assert_eq!(filled, "| OK | OK |\n| --- | --- |\n| OK | OK |");
 }
 
 #[test]

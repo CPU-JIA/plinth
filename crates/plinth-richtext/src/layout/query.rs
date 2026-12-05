@@ -97,12 +97,17 @@ pub(super) fn hit_content(
             }
             let mut pen = ix;
             let mut at = span.advances.len();
-            for (ci, w) in span.advances.iter().enumerate() {
+            let mut ci = 0usize;
+            for (_, grapheme) in plinth_core::movement::grapheme_indices(text) {
+                let count = grapheme.chars().count();
+                let end = (ci + count).min(span.advances.len());
+                let w: f32 = span.advances[ci..end].iter().sum();
                 if x < pen + w / 2.0 {
                     at = ci;
                     break;
                 }
                 pen += w;
+                ci = end;
             }
             let hit = Hit {
                 offset: Some(start + at),
