@@ -81,6 +81,9 @@ preview-table-delete = 删除表格
 preview-table-copied = 已复制表格
 preview-table-row-copied = 已复制行
 preview-table-column-copied = 已复制列
+preview-table-row-cut = 已剪切行
+preview-table-column-cut = 已剪切列
+preview-callout-plain = 转为普通引用
 
 ## 表格预览
 preview-table-invalid = 不是有效的 xlsx 文件

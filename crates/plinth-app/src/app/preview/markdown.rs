@@ -218,6 +218,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) image_hover: Option<plinth_render::Rect>,
     /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
     pub(crate) table_hover: Option<TableHover>,
+    /// 正在拖动重排表格行/列的状态。
+    pub(crate) table_drag: Option<table::TableHandleDrag>,
     /// 可编辑表格中的矩形单元格选区。
     pub(crate) table_selection: Option<TableSelection>,
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
@@ -279,6 +281,8 @@ pub(crate) struct MarkdownPreview {
     diag_deco_key: Option<(DocumentId, usize, u64, u32)>,
     /// `DecorationLayer::AiPreview` 最近一次同步时的缓存键（文档、归属摘要、主题）。
     attribution_deco_key: Option<(DocumentId, u64, u32)>,
+    /// 实时预览中最近一次单击的时间、窗口坐标和原文偏移，用于防止双击时标记显露导致第二次落点漂移。
+    pub(super) last_live_click: Option<(web_time::Instant, f32, f32, usize)>,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -368,6 +372,7 @@ impl Default for MarkdownPreview {
             code_hover: None,
             image_hover: None,
             table_hover: None,
+            table_drag: None,
             table_selection: None,
             area: plinth_render::Rect::default(),
             height: 0.0,
@@ -396,6 +401,7 @@ impl Default for MarkdownPreview {
             search_deco_key: None,
             diag_deco_key: None,
             attribution_deco_key: None,
+            last_live_click: None,
         }
     }
 }
@@ -518,6 +524,7 @@ impl MarkdownPreview {
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.last_live_click = None;
         self.live.reset_doc();
         self.find_doc = None;
         self.motion = None;

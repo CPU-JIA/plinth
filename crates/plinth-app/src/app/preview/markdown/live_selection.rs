@@ -166,6 +166,26 @@ impl App {
             self.start_live_editing();
             return;
         };
+        let slop = self.repeat_slop();
+        let max_bytes = self
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .map_or(0, ropey::Rope::len_bytes);
+        let source = if count == 1 {
+            self.preview.markdown.last_live_click = Some((web_time::Instant::now(), x, y, source));
+            source
+        } else if count == 2
+            && let Some((at, px, py, prev)) = self.preview.markdown.last_live_click
+            && at.elapsed() <= std::time::Duration::from_millis(500)
+            && (x - px).hypot(y - py) <= slop
+            && prev <= max_bytes
+        {
+            prev
+        } else {
+            self.preview.markdown.last_live_click = None;
+            source
+        };
         let Some((unit, mut target)) = self.selection_from_click(source, count) else {
             return;
         };
@@ -389,7 +409,7 @@ impl App {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let source = source.min(rope.len_bytes());
-        let position = rope.byte_to_char(source);
+        let position = movement::snap_to_grapheme(doc.text(), rope.byte_to_char(source));
         let selection = match unit {
             SelectionUnit::Character => Selection::point(position),
             SelectionUnit::Word => {

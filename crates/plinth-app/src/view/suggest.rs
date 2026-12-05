@@ -69,13 +69,19 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
                 (command.label().to_owned(), key.unwrap_or_default())
             }
             Hit::Language { id, name, .. } => (name.clone(), id.clone()),
+            Hit::WikiNote { title, dir, .. } => (title.clone(), dir.clone()),
+            Hit::Callout(Some(alert)) => (alert.title().to_owned(), format!("[!{}]", alert.tag())),
+            Hit::Callout(None) => (t!("preview-callout-plain").to_owned(), ">".to_owned()),
         })
         .collect();
     let commands = matches!(
         suggest.hits.first(),
-        Some(Hit::Command(_) | Hit::Language { .. })
+        Some(Hit::Command(_) | Hit::Language { .. } | Hit::Callout(_))
     );
-    let headings = matches!(suggest.hits.first(), Some(Hit::Heading(..)));
+    let headings = matches!(
+        suggest.hits.first(),
+        Some(Hit::Heading(..) | Hit::WikiNote { .. })
+    );
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let text_x = ROW_INSET + PAD + ICON + ICON_GAP;
     let widest = (rows.iter())
@@ -225,7 +231,28 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
                     let center = (rect.x + ICON / 2.0, cy);
                     crate::icons::writing(frame, center, command.glyph(), dim, clip);
                 }
-                // 标题使用 Markdown 文件的图标。
+                Some(Hit::Callout(Some(alert))) => {
+                    let colors = plinth_typeset::Colors::new(p.text, p.text_muted, p.accent, night);
+                    let badge = colors.alert(night, *alert);
+                    let r = 3.5;
+                    frame.rect_clipped(
+                        Rect::new(rect.x + ICON / 2.0 - r, cy - r, r * 2.0, r * 2.0),
+                        badge,
+                        r,
+                        clip,
+                    );
+                }
+                Some(Hit::Callout(None)) => {
+                    let center = (rect.x + ICON / 2.0, cy);
+                    crate::icons::writing(
+                        frame,
+                        center,
+                        crate::app::preview::markdown::slash::Slash::Quote.glyph(),
+                        dim,
+                        clip,
+                    );
+                }
+                // 标题与双链笔记使用 Markdown 文件的图标。
                 _ => {
                     let (glyph, [dark, light]) = crate::theme::file_kind(&file_key);
                     let icon = MenuIcon::File(glyph, [dark, light]);

@@ -117,9 +117,12 @@ impl App {
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制按钮、图的全屏按钮、折叠块的标题、
     /// 勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{CODE_LANG, COPY, DETAILS, EXPAND, TABLE, TASK};
+        use crate::app::preview::markdown::laid::{
+            CALLOUT, CODE_LANG, COPY, DETAILS, EXPAND, TABLE, TASK,
+        };
         self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
             [
+                CALLOUT,
                 CODE_LANG,
                 COPY,
                 DETAILS,
@@ -149,6 +152,12 @@ impl App {
         if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CODE_LANG) {
             if let Ok(at) = at.parse() {
                 self.open_code_language_picker(at, rect);
+            }
+            return;
+        }
+        if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CALLOUT) {
+            if let Ok(at) = at.parse() {
+                self.open_callout_picker(at, rect);
             }
             return;
         }

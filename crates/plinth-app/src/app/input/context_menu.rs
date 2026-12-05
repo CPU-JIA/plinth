@@ -430,6 +430,8 @@ impl MenuCommand {
                 "sort-desc" => t!("menu-table-sort-desc"),
                 "copy-row" => t!("menu-table-copy-row"),
                 "copy-column" => t!("menu-table-copy-column"),
+                "cut-row" => t!("menu-table-cut-row"),
+                "cut-column" => t!("menu-table-cut-column"),
                 "copy-table" => t!("menu-table-copy-table"),
                 "select-table" => t!("menu-table-select-table"),
                 "delete-row" => t!("preview-table-delete-row"),

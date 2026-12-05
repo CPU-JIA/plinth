@@ -24,6 +24,7 @@ mod reading;
 mod reflow;
 mod screenshots;
 mod selection;
+mod stage3;
 mod tables;
 mod writing;
 

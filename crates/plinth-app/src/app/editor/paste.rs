@@ -115,22 +115,38 @@ impl App {
 
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
     pub(super) fn paste_into_editor(&mut self) {
-        if let Some(sel) = self.active_table_selection() {
-            let _ = self.clear_table_selection(sel);
-        }
+        let table_sel = self.active_table_selection();
         let files = self.clipboard_files();
         if !files.is_empty() {
+            if let Some(sel) = table_sel {
+                let _ = self.clear_table_selection(sel);
+            }
             self.paste_files(&files);
             return;
         }
         let text = self.clipboard_text();
+        if let Some(sel) = table_sel {
+            if let Some(tsv) = text.as_deref().filter(|t| !t.is_empty())
+                && self.paste_into_table_selection(sel.clone(), tsv)
+            {
+                return;
+            }
+            let _ = self.clear_table_selection(sel);
+        }
         // Preserve link-over-selection, then prefer real HTML structure over plain-text TSV.
-        let markdown = text
+        let url_paste = text
             .as_deref()
-            .and_then(|text| self.markdown_url_paste(text))
-            .or_else(|| {
-                self.markdown_html_paste(text.as_deref().is_some_and(|text| !text.is_empty()))
-            });
+            .and_then(|text| self.markdown_url_paste(text));
+        if url_paste.is_none()
+            && self.markdown_live()
+            && let Some(tsv) = text.as_deref().filter(|t| t.contains('\t'))
+            && self.paste_tsv_at_table_caret(tsv)
+        {
+            return;
+        }
+        let markdown = url_paste.or_else(|| {
+            self.markdown_html_paste(text.as_deref().is_some_and(|text| !text.is_empty()))
+        });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
         let hint_meta = self
             .attribution_enabled()

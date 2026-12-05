@@ -83,7 +83,9 @@ impl App {
                 MenuCommand::Copy => self.copy(false),
                 MenuCommand::Paste => self.paste(),
                 MenuCommand::SelectAll if self.markdown_live() => {
-                    self.run(plinth_editor::Command::SelectAll);
+                    if !self.live_select_all() {
+                        self.run(plinth_editor::Command::SelectAll);
+                    }
                 }
                 MenuCommand::SelectAll => self.markdown_select_all(),
                 MenuCommand::TextWidth(i) => {

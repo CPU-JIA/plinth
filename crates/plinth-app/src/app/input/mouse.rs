@@ -91,11 +91,27 @@ impl App {
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
         }
-        if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
-            self.finish_markdown_drag();
-            self.offer_selection_toolbar();
+        let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
+        let mut pending_link = None;
+        if button == MouseButton::Left {
+            match self.pointer.drag {
+                Drag::MarkdownText => {
+                    self.finish_markdown_drag();
+                    self.offer_selection_toolbar();
+                }
+                Drag::MarkdownLink { index, .. } => {
+                    pending_link = Some(index);
+                }
+                _ => {}
+            }
         }
         self.pointer.drag = Drag::None;
+        if button == MouseButton::Left && finish_table_drag {
+            self.finish_table_handle_drag();
+        }
+        if let Some(link) = pending_link {
+            self.open_markdown_link(link);
+        }
         // 拖动分隔条期间不重新断行（`sync_wrap`）；松开后重绘，重绘前的布局按最终宽度断行。
         if was_divider {
             self.request_redraw();

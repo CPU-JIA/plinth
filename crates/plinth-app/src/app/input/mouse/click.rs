@@ -282,7 +282,17 @@ impl App {
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
-            Target::MarkdownLink(link) => self.open_markdown_link(link),
+            Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
+            Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
+                self.open_markdown_link(link);
+            }
+            Target::MarkdownLink(link) => {
+                self.pointer.drag = Drag::MarkdownLink {
+                    index: link,
+                    start: (x, y),
+                    click_count: native_click_count,
+                };
+            }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
             Target::ImageHandle => {
                 if let Some(image) = self.image_handle_at(x, y) {

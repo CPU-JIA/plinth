@@ -33,6 +33,33 @@ fn to_live_key(key: &Key) -> Option<LiveKey> {
 }
 
 impl App {
+    /// 实时 Markdown 模式下的两段式全选：首次选中当前块（段落、单元格或代码块正文），
+    /// 再次触发或无局部选区时选中整篇正文（跳过隐藏的属性头）。
+    pub(crate) fn live_select_all(&mut self) -> bool {
+        if !self.markdown_live() {
+            return false;
+        }
+        self.parse_markdown_inline();
+        let body_start_char = self.property_body_start().unwrap_or(0);
+        let leaf = self.live_leaf();
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let next =
+            plinth_richtext::plan_select_all(rope, leaf.as_ref(), doc.selection, body_start_char);
+        doc.goal_cell = None;
+        doc.collapse_selections();
+        doc.selection = next;
+        self.preview.markdown.table_selection = None;
+        self.preview.markdown.selection = None;
+        self.reset_blink();
+        self.request_redraw();
+        true
+    }
+
     /// 可编辑的预览中 ↑↓ 按显示行移动光标（加 ⇧ 扩展选区），`PageUp` / `PageDown` 移动一屏；
     /// 正文里的回车、⇧ 回车见 [`App::live_enter`]。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: plinth_render::Rect) -> bool {
@@ -117,6 +144,7 @@ impl App {
             LiveKeyAction::TableTool(op) => self.live_table_tool(op),
             LiveKeyAction::TabOrListShift { reverse } => {
                 self.live_table_step(if reverse { Step::Previous } else { Step::Next })
+                    || self.live_fenced_indent(reverse)
                     || self.live_list_shift(reverse)
             }
             LiveKeyAction::Enter { shift } => {
@@ -245,6 +273,35 @@ impl App {
                 }
                 return false;
             }
+            "cut-row" => {
+                if let Some(row_text) = plinth_preview::markdown::cells::copy_row(&text, row)
+                    && let Some(plan) = commands::plan_table_op(rope, range, row, col, "delete-row")
+                {
+                    self.focus = Focus::Editor;
+                    self.apply_edit_plan(plan, true);
+                    self.finish_live_edit();
+                    self.reset_blink();
+                    self.set_clipboard(row_text, false);
+                    self.flash(t!("preview-table-row-cut"));
+                    return true;
+                }
+                return false;
+            }
+            "cut-column" => {
+                if let Some(col_text) = plinth_preview::markdown::cells::copy_column(&text, col)
+                    && let Some(plan) =
+                        commands::plan_table_op(rope, range, row, col, "delete-column")
+                {
+                    self.focus = Focus::Editor;
+                    self.apply_edit_plan(plan, true);
+                    self.finish_live_edit();
+                    self.reset_blink();
+                    self.set_clipboard(col_text, false);
+                    self.flash(t!("preview-table-column-cut"));
+                    return true;
+                }
+                return false;
+            }
             "select-table" => {
                 let Some(hit) = self
                     .hits
@@ -325,7 +382,7 @@ impl App {
         ])
     }
 
-    /// 光标在表格的单元格中时，按 Tab、⇧Tab、回车切换单元格。
+    /// 光标在表格的单元格中时，按 Tab、⇧Tab、回车切换单元格；若末行全空且按回车则删去空尾行并退出表格。
     pub(super) fn live_table_step(&mut self, step: plinth_preview::markdown::cells::Step) -> bool {
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
             return false;
@@ -339,6 +396,20 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
+        if step == plinth_preview::markdown::cells::Step::Down
+            && let Some(plan) = commands::plan_table_empty_last_row_exit(
+                rope,
+                &live,
+                caret,
+                doc.line_ending == plinth_core::LineEnding::CrLf,
+            )
+        {
+            self.apply_edit_plan(plan, true);
+            self.finish_live_edit();
+            self.reset_blink();
+            self.request_redraw();
+            return true;
+        }
         let Some(plan) = commands::plan_table_step(rope, &live, caret, step) else {
             return false;
         };
@@ -360,6 +431,95 @@ impl App {
             doc.collapse_selections();
             doc.selection = target_selection;
         }
+        self.finish_live_edit();
+        self.reset_blink();
+        self.request_redraw();
+        true
+    }
+
+    /// 将多格或单值 TSV 文本写入表格矩形选区，按需自动扩充行列并保留更新后的表格选区。
+    pub(in crate::app) fn paste_into_table_selection(
+        &mut self,
+        sel: super::TableSelection,
+        tsv: &str,
+    ) -> bool {
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return false;
+        };
+        let Some((plan, rows, cols)) =
+            commands::plan_paste_table_tsv(rope, sel.range.clone(), sel.rows(), sel.cols(), tsv)
+        else {
+            return false;
+        };
+        let removed_bytes =
+            rope.char_to_byte(plan.replace.end) - rope.char_to_byte(plan.replace.start);
+        let inserted_bytes = plan.insert.len();
+        let block = sel.block;
+        let old_range = sel.range;
+        self.preview.markdown.table_selection = None;
+        self.focus = Focus::Editor;
+        self.apply_edit_plan(plan, true);
+        self.start_live_editing();
+        self.finish_live_edit();
+        if let Some(doc) = self.editor.active()
+            && let Some(rope) = doc.text().rope()
+        {
+            let new_end = self
+                .preview
+                .markdown
+                .parsed
+                .as_ref()
+                .and_then(|p| {
+                    p.leaves
+                        .iter()
+                        .find(|l| l.table && l.range.start == old_range.start)
+                        .map(|l| l.range.end)
+                })
+                .unwrap_or_else(|| {
+                    (old_range.end + inserted_bytes)
+                        .saturating_sub(removed_bytes)
+                        .min(rope.len_bytes())
+                });
+            self.preview.markdown.table_selection = Some(super::TableSelection {
+                doc: doc.id,
+                revision: doc.revision,
+                block,
+                range: old_range.start..new_end,
+                anchor: (*rows.start(), *cols.start()),
+                focus: (*rows.end(), *cols.end()),
+            });
+        }
+        self.reset_blink();
+        self.request_redraw();
+        true
+    }
+
+    /// 光标位于单个表格单元格内时，将含制表符的 TSV 文本从当前单元格起按网格展开粘贴。
+    pub(in crate::app) fn paste_tsv_at_table_caret(&mut self, tsv: &str) -> bool {
+        if !tsv.contains('\t') {
+            return false;
+        }
+        let Some(live) = self.live_leaf().filter(|l| l.table) else {
+            return false;
+        };
+        let Some(caret) = self.live_caret_source() else {
+            return false;
+        };
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return false;
+        };
+        let range = live.leaf.start..live.leaf.end.min(rope.len_bytes());
+        let text = rope.byte_slice(range.clone()).to_string();
+        let Some((r, c)) =
+            plinth_preview::markdown::cells::cell_at(&text, caret.saturating_sub(range.start))
+        else {
+            return false;
+        };
+        let Some((plan, _, _)) = commands::plan_paste_table_tsv(rope, range, r..=r, c..=c, tsv)
+        else {
+            return false;
+        };
+        self.apply_edit_plan(plan, true);
         self.finish_live_edit();
         self.reset_blink();
         self.request_redraw();
@@ -392,6 +552,9 @@ impl App {
     pub(super) fn live_enter(&mut self, shift: bool) -> bool {
         if !shift && let Some(handled) = self.live_fence() {
             return handled;
+        }
+        if self.live_fenced_enter() {
+            return true;
         }
         if !shift && (self.live_rule_enter() || self.live_table_header_enter()) {
             return true;
@@ -757,6 +920,64 @@ impl App {
         self.apply_input_rule(rule)
     }
 
+    /// 围栏代码块/公式块内容区内的 `Tab` / `⇧Tab` 缩进调整。
+    fn live_fenced_indent(&mut self, outdent: bool) -> bool {
+        let Some(fenced) = self.live_fenced() else {
+            return false;
+        };
+        let tab_width = self.editor.active_tab_width();
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let indent_unit = doc.indent().unit();
+        let Some(plan) = commands::plan_fenced_indent(
+            rope,
+            &fenced,
+            doc.selection,
+            outdent,
+            indent_unit,
+            tab_width,
+            crlf,
+        ) else {
+            return false;
+        };
+        if let Some(plan) = plan {
+            self.apply_edit_plan(plan, false);
+            self.finish_live_edit();
+        }
+        true
+    }
+
+    /// 围栏代码块/公式块内容区内的回车自动继承当前行缩进。
+    fn live_fenced_enter(&mut self) -> bool {
+        let Some(fenced) = self.live_fenced() else {
+            return false;
+        };
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let Some(plan) = commands::plan_fenced_enter(rope, &fenced, doc.selection, crlf) else {
+            return false;
+        };
+        self.apply_edit_plan(plan, false);
+        self.finish_live_edit();
+        true
+    }
+
     /// 处理围栏代码块、公式中的删除键。
     pub(super) fn live_fenced_backspace(&mut self) -> Option<bool> {
         let fenced = self.live_fenced()?;
@@ -827,7 +1048,7 @@ impl App {
         true
     }
 
-    /// 行内格式只作用于单行正文或表格的单个单元格内，不改动代码块等非正文块。
+    /// 行内格式只作用于正文或表格的单个单元格内，不改动代码块等非正文块。
     pub(in crate::app) fn inline_format_available(&self) -> bool {
         let Some(doc) = self
             .editor
@@ -840,7 +1061,13 @@ impl App {
             return false;
         };
         let leaf = self.markdown_live().then(|| self.live_leaf()).flatten();
-        commands::inline_format_available(rope, doc.selection, leaf.as_ref())
+        let parsed = self
+            .preview
+            .markdown
+            .doc
+            .filter(|&id| id == doc.id)
+            .and(self.preview.markdown.parsed.as_deref());
+        commands::inline_format_available_in(rope, doc.selection, parsed, leaf.as_ref())
     }
 
     /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`）。
@@ -859,11 +1086,20 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let Some(plan) = commands::plan_inline_format(rope, doc.selection, leaf.as_ref(), mark)
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let parsed = self
+            .preview
+            .markdown
+            .doc
+            .filter(|&id| id == doc.id)
+            .and(self.preview.markdown.parsed.as_deref());
+        let Some(plan) =
+            commands::plan_inline_format_in(rope, doc.selection, parsed, leaf.as_ref(), mark, crlf)
         else {
             return;
         };
         self.apply_edit_plan(plan, false);
+        self.parse_markdown_inline();
         self.finish_live_edit_reset_line();
         self.reset_blink();
         self.request_redraw();

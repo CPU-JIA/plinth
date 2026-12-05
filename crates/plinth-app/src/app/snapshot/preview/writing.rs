@@ -230,6 +230,9 @@ fn link_paths_are_suggested_while_typing() {
                 Hit::Heading(_, _, slug) => format!("#{slug}"),
                 Hit::Command(command) => format!("/{}", command.label()),
                 Hit::Language { id, .. } => id.clone(),
+                Hit::WikiNote { insert, .. } => insert.clone(),
+                Hit::Callout(Some(alert)) => alert.tag().to_owned(),
+                Hit::Callout(None) => ">".to_owned(),
             })
             .collect()
     };
@@ -850,7 +853,7 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
     let source =
         "前文\n\n后文\n\n```text\n代码示例\n```\n\n| 列甲 | 列乙 |\n| --- | --- |\n| 茶 | 纸 |";
     let (mut app, dir) = live_doc("md-toolbar-disabled", source);
-    for selection in ["前文\n\n后文", "代码", "茶 | 纸"] {
+    for selection in ["代码", "茶 | 纸"] {
         select(&mut app, selection);
         app.offer_selection_toolbar();
         paint(&mut app);
@@ -859,6 +862,14 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
         assert!(!app.run_action(Action::MarkdownBold), "{selection}");
         assert_eq!(doc_text(&app), source);
     }
+    select(&mut app, "前文\n\n后文");
+    app.offer_selection_toolbar();
+    paint(&mut app);
+    assert!(app.hits.selection_card.is_some());
+    assert!(app.action_available(Action::MarkdownBold));
+    assert!(app.run_action(Action::MarkdownBold));
+    settle(&mut app);
+    assert!(doc_text(&app).starts_with("**前文**\n\n**后文**\n\n"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -81,6 +81,9 @@ preview-table-delete = Remove table
 preview-table-copied = Copied table
 preview-table-row-copied = Copied row
 preview-table-column-copied = Copied column
+preview-table-row-cut = Cut row
+preview-table-column-cut = Cut column
+preview-callout-plain = Plain blockquote
 
 ## Table preview
 preview-table-invalid = Not a valid xlsx file

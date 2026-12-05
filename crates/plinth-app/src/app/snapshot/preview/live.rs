@@ -226,7 +226,7 @@ fn task_exit_caret_uses_the_new_paragraph_origin() {
         (
             "top",
             "- [x] First\n  - Child\n- [ ] Following\n\nEnd\n",
-            "- [x] First\n  - Child\n\n|\n- [ ] Following\n\nEnd\n",
+            "- [x] First\n\n|\n  - Child\n- [ ] Following\n\nEnd\n",
         ),
         (
             "quoted",
@@ -252,11 +252,9 @@ fn task_exit_caret_uses_the_new_paragraph_origin() {
             let layout = app.preview.markdown.layout.as_ref().unwrap();
             let caret = app.live_caret_source().unwrap();
             let (x, y, h) = layout.caret_point(caret).unwrap();
-            let previous = if name == "top" { "Child" } else { "First" };
-            let (prior_x, prior_y, _) = layout.caret_point(before.find(previous).unwrap()).unwrap();
-            let (_, next_y, _) = layout
-                .caret_point(before.find("Following").unwrap())
-                .unwrap();
+            let (prior_x, prior_y, _) = layout.caret_point(before.find("First").unwrap()).unwrap();
+            let next = if name == "top" { "Child" } else { "Following" };
+            let (_, next_y, _) = layout.caret_point(before.find(next).unwrap()).unwrap();
             assert!(
                 prior_y < y && y < next_y,
                 "{name} {after_parse}: {prior_y} < {y} < {next_y}"
@@ -291,7 +289,7 @@ fn task_exit_caret_uses_the_new_paragraph_origin() {
 }
 
 #[test]
-fn enter_after_a_task_with_children_places_the_next_task_after_its_sublist() {
+fn enter_after_a_task_with_children_inserts_directly_below_the_task() {
     use plinth_editor::Command;
     use winit::keyboard::{Key, NamedKey};
 
@@ -311,7 +309,7 @@ fn enter_after_a_task_with_children_places_the_next_task_after_its_sublist() {
     assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
     assert_eq!(
         with_caret(&app),
-        "- [ ] First\n  - See [[Target|reference]]\n- [ ] |\n- [ ] Following\n"
+        "- [ ] First\n- [ ] |\n  - See [[Target|reference]]\n- [ ] Following\n"
     );
     for after_parse in [false, true] {
         if after_parse {
@@ -323,6 +321,28 @@ fn enter_after_a_task_with_children_places_the_next_task_after_its_sublist() {
         assert_eq!(shown.matches("reference").count(), 1, "{shown:?}");
         assert!(!shown.contains("[[Target"), "{shown:?}");
     }
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn enter_on_task_before_indented_table_inserts_before_table() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "- [ ] Task\n  | A | B |\n  | --- | --- |\n  | 1 | 2 |\n";
+    let (mut app, dir) = live_doc("md-live-task-before-table", source);
+    put_caret(&mut app, "Task", true);
+    app.start_live_editing();
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(
+        with_caret(&app),
+        "- [ ] Task\n- [ ] |\n  | A | B |\n  | --- | --- |\n  | 1 | 2 |\n"
+    );
+    settle(&mut app);
+    let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+    assert!(shown.contains('A') && shown.contains('1'), "{shown:?}");
     app.run(Command::Undo);
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
@@ -443,9 +463,11 @@ fn enter_in_the_preview_continues_lists_and_splits_paragraphs() {
         "{}",
         with_caret(&app)
     );
-    // 代码块中交给编辑区按普通方式换行。
+    // 代码块中回车由围栏缩进命令接管并保持普通换行与缩进继承。
     put_caret(&mut app, "code", true);
-    assert!(!app.markdown_key(&enter, false));
+    assert!(app.markdown_key(&enter, false));
+    settle(&mut app);
+    assert!(with_caret(&app).contains("```\ncode\n|\n```\n"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1057,6 +1079,259 @@ fn m7_table_quick_create_code_pipe_br_boundary_guard_and_undo_workflow() {
     }
     settle(&mut app);
     assert_eq!(doc_text(&app), "| 列1 | 列2 |\n\n后文\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn select_all_in_live_markdown_selects_block_then_body_excluding_frontmatter() {
+    let source = "---\ntitle: note\n---\n\nFirst paragraph\n\n| A | B |\n| --- | --- |\n| cell one | cell two |\n\n```rust\nlet x = 1;\n```\n";
+    let (mut app, dir) = live_doc("md-live-select-all-two-stage", source);
+    let selected = |app: &App| -> String {
+        let doc = app.editor.active().unwrap();
+        let rope = doc.text().rope().unwrap();
+        rope.slice(doc.selection.range()).to_string()
+    };
+    let body = source.strip_prefix("---\ntitle: note\n---\n\n").unwrap();
+
+    // 1. 段落内：第一次 ⌘A 选段落，第二次 ⌘A 选整篇正文（不含 frontmatter）
+    put_caret(&mut app, "paragraph", false);
+    app.start_live_editing();
+    app.run_action(crate::keymap::Action::SelectAll);
+    assert_eq!(selected(&app), "First paragraph");
+    app.run_action(crate::keymap::Action::SelectAll);
+    assert_eq!(selected(&app), body);
+
+    // 2. 表格单元格内：第一次 ⌘A 选单元格内容，第二次 ⌘A 选整篇正文
+    put_caret(&mut app, "cell one", false);
+    app.start_live_editing();
+    app.run_action(crate::keymap::Action::SelectAll);
+    assert_eq!(selected(&app), "cell one");
+    app.run_action(crate::keymap::Action::SelectAll);
+    assert_eq!(selected(&app), body);
+
+    // 3. 代码块内：第一次 ⌘A 选代码正文，第二次 ⌘A 选整篇正文
+    put_caret(&mut app, "let x = 1;", false);
+    app.start_live_editing();
+    app.run_action(crate::keymap::Action::SelectAll);
+    assert_eq!(selected(&app), "let x = 1;");
+    app.run_action(crate::keymap::Action::SelectAll);
+    assert_eq!(selected(&app), body);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
+    let source = "prefix **important** suffix\n";
+    let (mut app, dir) = live_doc("md-live-dblclick-bold", source);
+    let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+    let word_char = shown[..shown.find("important").unwrap()].chars().count();
+    let point = point_of(&app, word_char);
+
+    // 第一次点击显露 `**`，会引发水平位移并重绘，使原坐标落到新显露的 `**` 上。
+    super::click(&mut app, point);
+    paint(&mut app);
+    // 原地双击（第二次点击）不应因为横向显露偏移而改成选中 `*`。
+    super::click(&mut app, point);
+
+    let doc = app.editor.active().unwrap();
+    let selected = doc
+        .text()
+        .rope()
+        .unwrap()
+        .slice(doc.selection.range())
+        .to_string();
+    assert_eq!(selected, "important");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn m6_1_live_hit_test_click_and_navigation_never_split_zwj_emoji() {
+    use plinth_core::movement;
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "甲👨‍👩‍👧‍👦乙👩‍💻🇨🇳👍🏽\n";
+    let (mut app, dir) = live_doc("md-zwj-grapheme", source);
+    let rope = ropey::Rope::from_str(source);
+    let mut expected = vec![0usize];
+    let mut acc = 0usize;
+    for (_, g) in movement::grapheme_indices(source) {
+        acc += g.chars().count();
+        expected.push(acc);
+    }
+
+    // 扫描整行横向屏幕坐标：每次 source_at 命中换算为字符偏移后必须严格落在字素簇边界。
+    let (click_pt, family_end) = {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let area = app.preview.markdown.area;
+        let scroll = app.preview.markdown.scroll();
+        let (left, right) = laid.column_bounds();
+        let (_, y, h) = laid.caret_point(0).unwrap();
+        let probe_y = area.y - scroll + y + h / 2.0;
+        let mut step_x = left - 4.0;
+        while step_x <= right + 4.0 {
+            if let Some(byte_at) = laid.source_at(area.y, scroll, step_x, probe_y) {
+                let char_at = rope.byte_to_char(byte_at.min(rope.len_bytes()));
+                assert!(
+                    expected.contains(&char_at),
+                    "x={step_x} landed mid-grapheme at char={char_at} (byte={byte_at}), valid={expected:?}"
+                );
+            }
+            step_x += 1.5;
+        }
+
+        let family_start = expected[1];
+        let family_end = expected[2];
+        let (lx, _, _) = laid.caret_point(rope.char_to_byte(family_start)).unwrap();
+        let (rx, _, _) = laid.caret_point(rope.char_to_byte(family_end)).unwrap();
+        let screen_lx = area.x + (lx - laid.column_bounds().0);
+        let screen_rx = area.x + (rx - laid.column_bounds().0);
+        (((screen_lx * 0.25 + screen_rx * 0.75), probe_y), family_end)
+    };
+
+    // 点击 👨‍👩‍👧‍👦 右半部分应定位在字素簇边界，BackSpace 整簇删除。
+    super::click(&mut app, click_pt);
+    paint(&mut app);
+    let head = app.editor.active().unwrap().selection.head;
+    assert!(
+        expected.contains(&head),
+        "click landed mid-grapheme at {head}, expected one of {expected:?}"
+    );
+    app.run(Command::MoveLeft {
+        word: false,
+        extend: false,
+    });
+    app.run(Command::MoveRight {
+        word: false,
+        extend: false,
+    });
+    let doc_ref = app.editor.active().unwrap();
+    let head_after = doc_ref.selection.head;
+    assert!(expected.contains(&head_after));
+
+    // 光标停在 `👨‍👩‍👧‍👦` 之后按退格：整组家庭 Emoji 一次删除。
+    {
+        let doc = app.editor.active_mut().unwrap();
+        doc.selection = plinth_core::Selection::point(family_end);
+    }
+    let backspace = Key::Named(NamedKey::Backspace);
+    if !app.markdown_key(&backspace, false) {
+        app.run(Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "甲乙👩‍💻🇨🇳👍🏽\n");
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fenced_code_block_enter_inherits_indent_and_tab_indents_lines_in_live_preview() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let enter = Key::Named(NamedKey::Enter);
+    let tab = Key::Named(NamedKey::Tab);
+    let source = "```rust\n    let a = 1;\n    let b = 2;\n```\n";
+    let (mut app, dir) = live_doc("md-fenced-indent", source);
+
+    // 1. 内容行末尾按 Enter 继承当前 4 空格缩进。
+    put_caret(&mut app, "let a = 1;", true);
+    assert!(app.markdown_key(&enter, false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "```rust\n    let a = 1;\n    |\n    let b = 2;\n```\n"
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 2. 多行选区 Tab 缩进两行，⇧Tab 还原，开闭围栏行不受影响。
+    let a = doc_text(&app).find("let a").unwrap();
+    let b = doc_text(&app).find("let b = 2;").unwrap() + "let b = 2;".len();
+    {
+        let doc = app.editor.active_mut().unwrap();
+        let rope = doc.text().rope().unwrap();
+        doc.selection = plinth_core::Selection::new(rope.byte_to_char(a), rope.byte_to_char(b));
+    }
+    settle(&mut app);
+    assert!(app.markdown_key(&tab, false));
+    settle(&mut app);
+    assert_eq!(
+        doc_text(&app),
+        "```rust\n        let a = 1;\n        let b = 2;\n```\n"
+    );
+
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.markdown_key(&tab, false));
+    app.pointer.modifiers = ModifiersState::empty();
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 闭合围栏行按 Tab 被消费且不缩进 ```。
+    put_caret(&mut app, "```\n", false);
+    assert!(app.markdown_key(&tab, false));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn inline_format_word_caret_partial_split_and_cjk_punct_in_live_preview() {
+    use crate::keymap::Action;
+
+    let (mut app, dir) = live_doc(
+        "md-inline-upgrade",
+        "say hello **alpha beta** **中文（括号）**后续\n",
+    );
+
+    // 1. 英文词内部无选区切换粗体：自动选词并保持字内相对光标。
+    put_caret(&mut app, "hel", true);
+    assert!(app.run_action(Action::MarkdownBold));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "say **hel|lo** **alpha beta** **中文（括号）**后续\n"
+    );
+    assert!(app.run_action(Action::MarkdownBold));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "say hel|lo **alpha beta** **中文（括号）**后续\n"
+    );
+
+    // 2. 已加粗跨度内选中部分文字触发精准拆分并即时重绘生效。
+    {
+        let text = doc_text(&app);
+        let at = text.find("alpha").unwrap();
+        let doc = app.editor.active_mut().unwrap();
+        let rope = doc.text().rope().unwrap();
+        doc.selection =
+            plinth_core::Selection::new(rope.byte_to_char(at), rope.byte_to_char(at + 5));
+    }
+    settle(&mut app);
+    assert!(app.run_action(Action::MarkdownBold));
+    paint(&mut app);
+    assert_eq!(
+        doc_text(&app),
+        "say hello alpha **beta** **中文（括号）**后续\n"
+    );
+
+    // 3. 中日韩标点紧邻粗体离焦时正常渲染，不漏出字面量 `**`。
+    put_caret(&mut app, "say", false);
+    paint(&mut app);
+    let shown = app.preview.markdown.full_text().unwrap();
+    assert!(
+        shown.contains("中文（括号）后续") && !shown.contains("**中文"),
+        "{shown}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

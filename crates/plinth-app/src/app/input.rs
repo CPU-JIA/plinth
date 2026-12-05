@@ -103,7 +103,7 @@ impl App {
     ///
     /// 当前点击由触摸点按产生时取 [`TAP_SLOP`]，容纳两次落指之间的位置偏差；
     /// 鼠标点击取 4 逻辑像素，容纳按下与松开之间指针的轻微移动。
-    pub(super) fn repeat_slop(&self) -> f32 {
+    pub(crate) fn repeat_slop(&self) -> f32 {
         if self.touch.tapping { TAP_SLOP } else { 4.0 }
     }
 
@@ -330,6 +330,7 @@ impl App {
             Paste => self.paste(),
             SelectAll if self.markdown_focused() => self.markdown_select_all(),
             SelectAll if self.table_focused() => self.table_select_all(),
+            SelectAll if self.markdown_live() && self.live_select_all() => {}
             SelectAll if self.focus == Focus::Tree => {
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.select_all();

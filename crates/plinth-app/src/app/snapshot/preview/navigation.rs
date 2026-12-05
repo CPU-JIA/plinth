@@ -437,3 +437,52 @@ fn arrow_keys_on_blank_line_between_list_and_heading_move_adjacent_not_doc_edges
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn navigable_link_activates_on_mouse_up_and_drag_past_threshold_selects_text() {
+    let filler = "\n\n占位段落用于拉开滚动高度。\n".repeat(30);
+    let source = format!(
+        "# 顶部标题\n\n点击 [跳转到底部锚点](#底部小节) 或拖拽选中。{filler}\n## 底部小节\n\n结尾\n"
+    );
+    let (mut app, dir) = live_doc("md-link-mouse-up-and-drag", &source);
+    let link = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url)| url == "#底部小节")
+        .map(|(r, _)| *r)
+        .expect("应命中 #底部小节 链接");
+    let (lx, ly) = (link.x + 4.0, link.y + link.h * 0.5);
+
+    // 1. 按下尚未抬手时不应跳转，也不应提前出现选区。
+    app.on_mouse_move(lx, ly);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        crate::app::Drag::MarkdownLink { .. }
+    ));
+    assert!(app.preview.markdown.scroll() < 1.0);
+
+    // 2. 拖动超过 4px 阈值后应转为文字拖选，抬手时不跳转。
+    app.on_mouse_move(lx + 24.0, ly);
+    assert!(matches!(app.pointer.drag, crate::app::Drag::MarkdownText));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() < 1.0);
+    assert!(!app.editor.active().unwrap().selection.is_empty());
+
+    // 3. 在 4px 阈值内按下并抬手时才在 mouse_up 触发跳转。
+    app.on_mouse_move(lx, ly);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.preview.markdown.scroll() < 1.0);
+    app.on_mouse_move(lx + 2.0, ly);
+    assert!(matches!(
+        app.pointer.drag,
+        crate::app::Drag::MarkdownLink { .. }
+    ));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() > 50.0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

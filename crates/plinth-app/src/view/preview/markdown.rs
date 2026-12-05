@@ -19,6 +19,7 @@ use crate::theme::Palette;
 mod caret;
 mod decorations;
 mod line_numbers;
+mod math_preview;
 mod resize;
 mod selection;
 pub(crate) mod table;
@@ -806,6 +807,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             {
                                 frame.rect_clipped(at(line), *color, 0.0, area);
                             }
+                            if let Some(rel) = url.strip_prefix(CALLOUT)
+                                && let Ok(rel) = rel.parse::<usize>()
+                            {
+                                if live && r.contains(mouse.0, mouse.1) {
+                                    frame.rect_clipped(r, p.hover, 5.0, area);
+                                }
+                                let start = laid.block_range(i).map_or(0, |br| br.start);
+                                let abs = start.saturating_add(rel);
+                                app.hits.markdown_links.push((r, format!("{CALLOUT}{abs}")));
+                                continue;
+                            }
                             if let Some(action) = url.strip_prefix(PROPERTY) {
                                 if let Some(index) = action.strip_prefix("row:") {
                                     if active_property == Some(index) {
@@ -1124,6 +1136,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     draw_heading_badges(app, frame, area, left, origin_y, live_caret, live_selection);
     draw_broken_links(app, frame, area);
     toolbar::draw_selection_toolbar(app, frame, area);
+    math_preview::draw_inline_math_preview(app, frame, area, (left, origin_y, key.base));
 
     // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);

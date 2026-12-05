@@ -62,6 +62,15 @@ impl Index {
         self.notes.contains_key(path)
     }
 
+    pub(crate) fn is_unique_wiki_stem(&self, stem: &str) -> bool {
+        self.notes
+            .keys()
+            .filter(|path| path.file_stem().and_then(|s| s.to_str()) == Some(stem))
+            .take(2)
+            .count()
+            <= 1
+    }
+
     #[cfg(test)]
     pub(crate) fn backlinks(&self, path: &Path) -> Option<&Backlinks> {
         self.incoming.get(path)

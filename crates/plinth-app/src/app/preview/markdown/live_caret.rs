@@ -291,7 +291,8 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let pos = rope.byte_to_char(found.min(rope.len_bytes()));
+        let pos =
+            movement::snap_to_grapheme(doc.text(), rope.byte_to_char(found.min(rope.len_bytes())));
         let revision = doc.revision;
         doc.goal_cell = None;
         doc.collapse_selections();
@@ -366,7 +367,10 @@ impl App {
             return;
         };
         let pos = match moved {
-            Some((source, _)) => rope.byte_to_char(source.min(rope.len_bytes())),
+            Some((source, _)) => movement::snap_to_grapheme(
+                doc.text(),
+                rope.byte_to_char(source.min(rope.len_bytes())),
+            ),
             None if down => rope.len_chars(),
             None => body_start,
         }

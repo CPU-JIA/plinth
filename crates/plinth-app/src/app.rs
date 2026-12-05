@@ -549,6 +549,12 @@ enum Drag {
     },
     /// 在 Markdown 预览中拖选文字（`App::drag_markdown`）。
     MarkdownText,
+    /// 按下可跳转链接，抬手时触发跳转；移动超过阈值则转为文字拖选。
+    MarkdownLink {
+        index: usize,
+        start: (f32, f32),
+        click_count: Option<u8>,
+    },
     /// 拖动 JSON 结构图的画布。
     Json {
         at: (f32, f32),
@@ -557,6 +563,8 @@ enum Drag {
     ImageResize,
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
+    /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。
+    TableHandle,
     /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
     Picture {
         at: (f32, f32),
