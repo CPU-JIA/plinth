@@ -1321,7 +1321,7 @@ impl App {
             }
             if let Pick::Export(format, _) = kind {
                 dialog = dialog.add_filter(
-                    &format.extension().to_ascii_uppercase(),
+                    format.extension().to_ascii_uppercase(),
                     &[format.extension()],
                 );
             }
