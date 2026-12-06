@@ -10,7 +10,6 @@ use super::*;
 use crate::app::NoticeKind;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::app::sync::validate_sync_binding;
-use crate::keymap::Action;
 use crate::layout::{Setting, SettingsPage};
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -170,14 +169,21 @@ fn editor_overlapping_edits_and_always_ask_keep_conflict_card() {
 
 #[test]
 fn settings_sync_controls_and_conflict_policy_persist() {
-    let empty = blank_app(false);
-    assert!(
-        !empty.desktop_menu_state(Action::SyncWorkspace).enabled,
-        "SyncWorkspace must be disabled without a workspace"
-    );
+    #[cfg(target_os = "macos")]
+    use crate::keymap::Action;
+
+    #[cfg(target_os = "macos")]
+    {
+        let empty = blank_app(false);
+        assert!(
+            !empty.desktop_menu_state(Action::SyncWorkspace).enabled,
+            "SyncWorkspace must be disabled without a workspace"
+        );
+    }
 
     let dir = temp_dir("settings");
     let mut app = app_with(&dir, false);
+    #[cfg(target_os = "macos")]
     assert!(app.desktop_menu_state(Action::SyncWorkspace).enabled);
 
     app.open_settings();

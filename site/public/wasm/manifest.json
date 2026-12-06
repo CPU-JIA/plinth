@@ -1,9 +1,9 @@
 {
-  "source": "46da9fc2ca1e6751222dfd22e7cdd89c44598b2130de06f30c36eac1a68cee00",
+  "source": "e1fa0e95571a3f13ad3625b2a7cbfa31324fcce6169633cf042a903be95e17d8",
   "assets": {
-    "plinth_web.js": "a06e7e592fd41df9f94d9db5d74994583f4044d3e6defd61acc2da843379e7f3",
-    "plinth_web.d.ts": "cc7a4565b94577553a0babaf53fda1aaa09a35aa2f9cc1a7661bd7ec020dbe88",
-    "plinth_web_bg.wasm": "39e4eecc06e682aa439f03a2fdbdcd094bc1d737758e939ae1cd6d288d139b7f",
-    "plinth_web_bg.wasm.d.ts": "87fdf7a3d3c20a89461bd8a486f3e0a4e8057e229a5733241ec7494685ff059c"
+    "plinth_web.js": "46db5d7633a00994c353ab98949d1d02e42136b29cdee846f2c6894027e99e4c",
+    "plinth_web.d.ts": "0f28f2079149ce02639517cd479981472f190fda205707362bc90597c442060f",
+    "plinth_web_bg.wasm": "7fde9ac65e83d792e69c555fb12bd748543f7e1aac5a003a8022fcfcbd7151ef",
+    "plinth_web_bg.wasm.d.ts": "24ebe62c4b38bc46843aac22e353899274840c620f8decbd6819d8d77a48fc67"
   }
 }

@@ -175,6 +175,7 @@ pub(crate) fn icloud_drive_root() -> Option<PathBuf> {
 #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
 pub(crate) enum IcloudFolderKind {
     /// Apple Developer ID + iCloud Entitlements 专属图标容器 (`iCloud.<bundle-id>/Documents`)。
+    #[cfg(target_os = "macos")]
     UbiquityContainer,
     /// 无签名 / ad-hoc 构建下的标准 iCloud 云盘 `Plinth` 目录。
     StandardDrive,

@@ -204,25 +204,29 @@ fn export_docx_reports_missing_pandoc_gracefully() {
 
 #[test]
 fn desktop_menu_and_export_preset_switching_work() {
-    let empty = blank_app(false);
-    for action in [
-        Action::ExportPdf,
-        Action::ExportHtml,
-        Action::ExportImage,
-        Action::ExportMarkdown,
-        Action::ExportDocx,
-        Action::MarkdownCopyRich,
-    ] {
-        assert!(
-            !empty.desktop_menu_state(action).enabled,
-            "{action:?} must be disabled without an open document"
-        );
+    #[cfg(target_os = "macos")]
+    {
+        let empty = blank_app(false);
+        for action in [
+            Action::ExportPdf,
+            Action::ExportHtml,
+            Action::ExportImage,
+            Action::ExportMarkdown,
+            Action::ExportDocx,
+            Action::MarkdownCopyRich,
+        ] {
+            assert!(
+                !empty.desktop_menu_state(action).enabled,
+                "{action:?} must be disabled without an open document"
+            );
+        }
     }
 
     let dir = temp_dir("menu-preset");
     let note = dir.join("doc.md");
     std::fs::write(&note, "# Ready\n").unwrap();
     let mut app = app_with(&note, false);
+    #[cfg(target_os = "macos")]
     for action in [
         Action::ExportPdf,
         Action::ExportHtml,

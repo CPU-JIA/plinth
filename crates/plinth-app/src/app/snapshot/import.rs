@@ -2,9 +2,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app::import::ImportFormat;
-use crate::keymap::Action;
 
-use super::{app_with, blank_app};
+use super::app_with;
 
 static IMPORT_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -20,9 +19,12 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn desktop_menu_enables_import_without_an_open_document() {
-    let empty = blank_app(false);
+    use crate::keymap::Action;
+
+    let empty = super::blank_app(false);
     for action in [
         Action::ImportAuto,
         Action::ImportNotion,

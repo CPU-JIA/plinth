@@ -61,23 +61,23 @@ fn is_mark(c: char) -> bool {
 
 /// Unicode 允许的换行机会，与输入字符位置一一对应。
 pub fn line_breaks(text: &str) -> impl Iterator<Item = bool> + '_ {
+    let breaks = analyze(text.chars())
+        .map(|(_, boundary)| matches!(boundary, Boundary::Line | Boundary::Mandatory));
     #[cfg(target_os = "macos")]
-    let native = text
-        .chars()
-        .any(has_complex_line_breaks)
-        .then(|| macos::line_breaks(text))
-        .flatten();
-    analyze(text.chars())
-        .enumerate()
-        .map(move |(_index, (_, boundary))| {
-            #[cfg(target_os = "macos")]
-            if let Some(native) = &native
-                && native.binary_search(&_index).is_ok()
-            {
-                return true;
-            }
-            matches!(boundary, Boundary::Line | Boundary::Mandatory)
+    let breaks = {
+        let native = text
+            .chars()
+            .any(has_complex_line_breaks)
+            .then(|| macos::line_breaks(text))
+            .flatten();
+        breaks.enumerate().map(move |(index, standard)| {
+            standard
+                || native
+                    .as_ref()
+                    .is_some_and(|offsets| offsets.binary_search(&index).is_ok())
         })
+    };
+    breaks
 }
 
 /// 泰文、高棉文等无空格文字，用 Unicode 的复杂上下文类别识别。
