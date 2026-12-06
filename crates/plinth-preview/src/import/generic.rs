@@ -13,8 +13,8 @@ use super::source::{
     is_markdown_path, join_posix, resolve_source_target, stem_posix,
 };
 use super::{
-    ImportOptions, ImportPlan, ImportSource, ImportWarning, relative_posix_path, sanitize_file_name,
-    unique_rel_path,
+    ImportOptions, ImportPlan, ImportSource, ImportWarning, relative_posix_path,
+    sanitize_file_name, unique_rel_path,
 };
 
 pub(crate) fn convert(
@@ -231,10 +231,8 @@ fn normalize_wiki_embeds(
                     let asset_rel = if let Some(existing) = copied_sources.get(&src_rel) {
                         existing.clone()
                     } else {
-                        let desired = join_posix(
-                            assets_dir,
-                            &sanitize_file_name(file_name_posix(&src_rel)),
-                        );
+                        let desired =
+                            join_posix(assets_dir, &sanitize_file_name(file_name_posix(&src_rel)));
                         let assigned = unique_rel_path(&desired, used_assets);
                         plan.assets.insert(assigned.clone(), bytes.clone());
                         copied_sources.insert(src_rel, assigned.clone());

@@ -115,15 +115,13 @@ impl RemoteStore for GithubApiStore {
         let payload = Json::object(fields).write(0).into_bytes();
         let mut headers = self.headers();
         headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
-        let resp = http_request(
-            "PUT",
-            &self.url_for(key, false),
-            &headers,
-            Some(&payload),
-        )?;
+        let resp = http_request("PUT", &self.url_for(key, false), &headers, Some(&payload))?;
         match resp.status {
             200..=299 => Ok(resp.etag),
-            409 | 422 => Err(format!("GitHub conflict updating {key} (HTTP {})", resp.status)),
+            409 | 422 => Err(format!(
+                "GitHub conflict updating {key} (HTTP {})",
+                resp.status
+            )),
             code => Err(format!("GitHub PUT {key} returned HTTP {code}")),
         }
     }

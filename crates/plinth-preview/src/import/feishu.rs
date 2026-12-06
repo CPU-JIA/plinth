@@ -77,7 +77,9 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
                 } else if is_image {
                     plan.warnings.push(ImportWarning {
                         path: doc_new.clone(),
-                        message: format!("Missing local attachment referenced by Markdown: {target}"),
+                        message: format!(
+                            "Missing local attachment referenced by Markdown: {target}"
+                        ),
                     });
                 }
                 None
@@ -126,11 +128,7 @@ fn clean_rel_md(rel: &str) -> String {
     join_posix(dir, &format!("{stem}.md"))
 }
 
-fn clean_feishu_markdown(
-    input: &str,
-    doc_rel: &str,
-    warnings: &mut Vec<ImportWarning>,
-) -> String {
+fn clean_feishu_markdown(input: &str, doc_rel: &str, warnings: &mut Vec<ImportWarning>) -> String {
     let mut out = String::with_capacity(input.len());
     let mut in_fence = false;
     let mut fence_char = '`';
@@ -164,8 +162,7 @@ fn clean_feishu_markdown(
             noted_raw_table = true;
             warnings.push(ImportWarning {
                 path: doc_rel.to_owned(),
-                message: "Contains raw HTML <table> block kept for manual verification."
-                    .to_owned(),
+                message: "Contains raw HTML <table> block kept for manual verification.".to_owned(),
             });
         }
 
@@ -217,7 +214,10 @@ fn strip_tag_pair(input: &str, tag: &str) -> String {
     } else {
         input
     };
-    after_open.strip_suffix(&close).unwrap_or(after_open).to_owned()
+    after_open
+        .strip_suffix(&close)
+        .unwrap_or(after_open)
+        .to_owned()
 }
 
 fn strip_redundant_inline_tags(line: &str) -> String {

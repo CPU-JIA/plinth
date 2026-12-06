@@ -1171,7 +1171,9 @@ impl App {
                         files: true,
                         directories: true,
                         dir: None,
-                        extensions: Some(&["zip", "docx", "docm", "md", "markdown", "html", "htm", "epub"]),
+                        extensions: Some(&[
+                            "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
+                        ]),
                     },
                 },
                 Pick::InsertImage(_) | Pick::ReplaceImage(..) => Panel::Open {
@@ -1257,10 +1259,8 @@ impl App {
                     (choose, t!("settings-sync-add-folder-btn"))
                 }
                 Pick::Import(format) => {
-                    let directory = matches!(
-                        format,
-                        crate::app::import::ImportFormat::MarkdownFolder
-                    );
+                    let directory =
+                        matches!(format, crate::app::import::ImportFormat::MarkdownFolder);
                     (
                         Choose::Open {
                             directory,
@@ -1334,7 +1334,9 @@ impl App {
                     _ => {
                         dialog = dialog.add_filter(
                             "Import",
-                            &["zip", "docx", "docm", "md", "markdown", "html", "htm", "epub"],
+                            &[
+                                "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
+                            ],
                         );
                     }
                 }

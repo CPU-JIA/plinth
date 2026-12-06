@@ -633,8 +633,7 @@ impl Action {
             | UninstallShellCommand => Group::General,
             NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | ImportAuto
             | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf
-            | ExportHtml | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace
-            | CloseTab
+            | ExportHtml | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
             | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
             | CloseFolder | CloseWindow | CopyPath | CopyRelativePath | RevealInFinder
             | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal | Quit => {

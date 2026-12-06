@@ -19,9 +19,9 @@ use plinth_config::sync::{
 };
 use plinth_i18n::t;
 
+use crate::app::App;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::NoticeKind;
-use crate::app::App;
 
 /// 强制校验本地路径 `path` 是否允许绑定内置远端同步：
 /// 一旦检测到目录已处于 iCloud / `OneDrive` / Dropbox / Google Drive 等系统云盘客户端托管之下，
@@ -33,10 +33,7 @@ use crate::app::App;
 pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
     let provider = crate::system::detect_sync_provider(path);
     if provider.is_system_managed() {
-        return Err(t!(
-            "sync-double-sync-blocked",
-            provider = provider.label()
-        ));
+        return Err(t!("sync-double-sync-blocked", provider = provider.label()));
     }
     Ok(())
 }
@@ -113,10 +110,7 @@ impl App {
                 let creds = CredentialStore::load();
                 let cred = creds.get(&root).cloned().unwrap_or_default();
                 let key = if profile.e2ee_enabled {
-                    let Some(pass) = cred
-                        .e2ee_passphrase
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
+                    let Some(pass) = cred.e2ee_passphrase.as_deref().filter(|s| !s.is_empty())
                     else {
                         self.notify(NoticeKind::Warning, t!("sync-e2ee-passphrase-missing"));
                         return;
@@ -127,8 +121,8 @@ impl App {
                     None
                 };
 
-                let Some(state_dir) = plinth_config::state_path()
-                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                let Some(state_dir) =
+                    plinth_config::state_path().and_then(|p| p.parent().map(Path::to_path_buf))
                 else {
                     self.notify(NoticeKind::Error, t!("sync-profiles-unavailable"));
                     return;
@@ -136,12 +130,20 @@ impl App {
                 let policy = self.config.sync_conflict_policy.unwrap_or_default();
 
                 let result: Result<SyncSummary, String> = match profile.channel {
-                    SyncChannelKind::S3 => s3::S3Store::from_profile(&profile, &cred)
-                        .and_then(|store| sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)),
+                    SyncChannelKind::S3 => {
+                        s3::S3Store::from_profile(&profile, &cred).and_then(|store| {
+                            sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)
+                        })
+                    }
                     SyncChannelKind::WebDav => webdav::WebDavStore::from_profile(&profile, &cred)
-                        .and_then(|store| sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)),
-                    SyncChannelKind::GithubApi => github::GithubApiStore::from_profile(&profile, &cred)
-                        .and_then(|store| sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)),
+                        .and_then(|store| {
+                            sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)
+                        }),
+                    SyncChannelKind::GithubApi => {
+                        github::GithubApiStore::from_profile(&profile, &cred).and_then(|store| {
+                            sync_workspace(&root, &state_dir, &store, key.as_ref(), policy)
+                        })
+                    }
                     SyncChannelKind::GitLocal => unreachable!(),
                 };
 

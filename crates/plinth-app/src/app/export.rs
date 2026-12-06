@@ -9,9 +9,9 @@ use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
+use plinth_config::ExportPreset;
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_config::{FrontMatterExport, PdfPageSize};
-use plinth_config::ExportPreset;
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_editor::DocumentId;
 use plinth_i18n::t;
@@ -22,9 +22,9 @@ use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bun
 use plinth_preview::export::rich_html::{RichStyle, render_rich_html};
 use plinth_theme::Rgba;
 
-use crate::app::{App, NoticeKind};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::workspace::files::Pick;
+use crate::app::{App, NoticeKind};
 
 const DEFAULT_BODY_FONT_STACK: &str = "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif";
 const DEFAULT_CODE_FONT_STACK: &str =
@@ -222,7 +222,13 @@ impl App {
         let options = self.effective_export_options();
 
         let result: Result<(), String> = match format {
-            ExportFormat::Html => self.export_html(&source, doc_path.as_deref(), &default_title, &target, &options),
+            ExportFormat::Html => self.export_html(
+                &source,
+                doc_path.as_deref(),
+                &default_title,
+                &target,
+                &options,
+            ),
             ExportFormat::Markdown => {
                 export_markdown_file(&source, doc_path.as_deref(), &target, &options)
             }
@@ -351,8 +357,8 @@ impl App {
             code_font: &code_font,
         };
         let (plain, html) = render_rich_html(&source, &style);
-        let copied =
-            self.clipboard.set_formatted(html, plain.clone()) || self.clipboard.set_text(plain, false);
+        let copied = self.clipboard.set_formatted(html, plain.clone())
+            || self.clipboard.set_text(plain, false);
         if copied {
             self.flash_done(t!("export-copied-rich"));
         } else {
@@ -413,5 +419,10 @@ fn export_markdown_file(
 
 fn rgba_hex(color: Rgba) -> String {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        byte(color.r),
+        byte(color.g),
+        byte(color.b)
+    )
 }

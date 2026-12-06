@@ -110,9 +110,9 @@ impl App {
             Setting::ExportPdfPageSize => {
                 pdf_page_size_label(self.config.export_pdf_page_size.unwrap_or_default())
             }
-            Setting::ExportMarkdownFrontMatter => {
-                front_matter_export_label(self.config.export_markdown_front_matter.unwrap_or_default())
-            }
+            Setting::ExportMarkdownFrontMatter => front_matter_export_label(
+                self.config.export_markdown_front_matter.unwrap_or_default(),
+            ),
             Setting::SyncConflictPolicy => {
                 sync_conflict_policy_label(self.config.sync_conflict_policy.unwrap_or_default())
             }

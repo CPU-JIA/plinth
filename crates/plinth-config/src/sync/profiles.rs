@@ -180,7 +180,10 @@ impl SyncProfiles {
 
 fn parse_profile(item: &Json) -> Option<FolderSyncProfile> {
     let obj = item.as_object()?;
-    let folder = obj.get("folder").and_then(Json::as_str).map(PathBuf::from)?;
+    let folder = obj
+        .get("folder")
+        .and_then(Json::as_str)
+        .map(PathBuf::from)?;
     let channel = obj
         .get("channel")
         .and_then(Json::as_str)

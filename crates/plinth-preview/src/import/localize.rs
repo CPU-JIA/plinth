@@ -14,11 +14,8 @@ pub(crate) fn localize_remote_images(
     assets_dir: &str,
     fetcher: ImageFetcher<'_>,
 ) -> usize {
-    let mut used_asset_paths: HashSet<String> = plan
-        .assets
-        .keys()
-        .map(|k| k.to_ascii_lowercase())
-        .collect();
+    let mut used_asset_paths: HashSet<String> =
+        plan.assets.keys().map(|k| k.to_ascii_lowercase()).collect();
     let mut url_to_asset: HashMap<String, String> = HashMap::new();
     let mut failed_urls: HashMap<String, String> = HashMap::new();
     let mut counter = 0usize;

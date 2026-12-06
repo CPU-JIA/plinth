@@ -351,11 +351,10 @@ impl App {
             MenuTarget::ExportPdfPageSize => (0..plinth_config::PdfPageSize::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportPdfPageSize(i), true))
                 .collect(),
-            MenuTarget::ExportMarkdownFrontMatter => {
-                (0..plinth_config::FrontMatterExport::ALL.len())
-                    .map(|i| MenuEntry::Item(MenuCommand::ExportMarkdownFrontMatter(i), true))
-                    .collect()
-            }
+            MenuTarget::ExportMarkdownFrontMatter => (0..plinth_config::FrontMatterExport::ALL
+                .len())
+                .map(|i| MenuEntry::Item(MenuCommand::ExportMarkdownFrontMatter(i), true))
+                .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
             MenuTarget::TerminalPosition => terminal_position_menu(),
             MenuTarget::TerminalTabPosition => terminal_tab_position_menu(),

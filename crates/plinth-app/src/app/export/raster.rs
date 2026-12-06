@@ -108,7 +108,13 @@ pub(super) fn export_pdf(
     let page_logical_h = page_h_pt * logical_per_pt;
     let content_logical_h = content_h_pt * logical_per_pt;
 
-    let bands = paginate_blocks(&doc.parsed.blocks, &doc.tops, &doc.blocks, doc.height, content_logical_h);
+    let bands = paginate_blocks(
+        &doc.parsed.blocks,
+        &doc.tops,
+        &doc.blocks,
+        doc.height,
+        content_logical_h,
+    );
     let outlines = if options.pdf_include_outline {
         extract_outlines(&doc, &bands, margin_logical, page_logical_h, page_h_pt)
     } else {
@@ -128,7 +134,8 @@ pub(super) fn export_pdf(
         renderer.draw(|frame| {
             let full = Rect::new(0.0, 0.0, page_logical_w, page_logical_h);
             frame.rect(full, bg);
-            let content_clip = Rect::new(margin_logical, margin_logical, PDF_LAYOUT_WIDTH, visible_h);
+            let content_clip =
+                Rect::new(margin_logical, margin_logical, PDF_LAYOUT_WIDTH, visible_h);
             draw_slice(
                 frame,
                 &doc,
@@ -269,7 +276,17 @@ fn layout_offscreen(
             properties: None,
             decorations: None,
         };
-        let (_, need) = Laid::build(input, frame, &parsed, key(0), 1, None, Vec::new(), None, None);
+        let (_, need) = Laid::build(
+            input,
+            frame,
+            &parsed,
+            key(0),
+            1,
+            None,
+            Vec::new(),
+            None,
+            None,
+        );
         wanted = need;
     });
 
@@ -324,7 +341,17 @@ fn layout_offscreen(
             properties: None,
             decorations: None,
         };
-        let (laid, _) = Laid::build(input, frame, &parsed, key(1), 2, None, Vec::new(), None, None);
+        let (laid, _) = Laid::build(
+            input,
+            frame,
+            &parsed,
+            key(1),
+            2,
+            None,
+            Vec::new(),
+            None,
+            None,
+        );
         built = Some(laid);
     });
 
@@ -363,7 +390,11 @@ fn paginate_blocks(
     while i < blocks.len() {
         let top = tops[i];
         let block_h = blocks[i].1.height.max(1.0);
-        let bottom = tops.get(i + 1).copied().unwrap_or(total_height).max(top + block_h);
+        let bottom = tops
+            .get(i + 1)
+            .copied()
+            .unwrap_or(total_height)
+            .max(top + block_h);
         let remaining = page_h - (top - page_start);
 
         // Single oversized block: slice across pages cleanly.
@@ -384,14 +415,12 @@ fn paginate_blocks(
 
         // Break before a heading near the bottom so headings stay attached to following content.
         let is_heading = matches!(parsed_blocks.get(i), Some(Block::Heading(..)));
-        let next_bottom = tops
-            .get(i + 2)
-            .copied()
-            .unwrap_or(total_height);
+        let next_bottom = tops.get(i + 2).copied().unwrap_or(total_height);
         let orphan_heading = is_heading
             && i + 1 < blocks.len()
             && top > page_start + 0.5
-            && (remaining < block_h + ORPHAN_HEADING_THRESHOLD || next_bottom - page_start > page_h);
+            && (remaining < block_h + ORPHAN_HEADING_THRESHOLD
+                || next_bottom - page_start > page_h);
 
         if (bottom - page_start > page_h && top > page_start + 0.5) || orphan_heading {
             pages.push(PageBand {
@@ -518,7 +547,16 @@ fn draw_slice(
                             );
                         }
                     } else {
-                        frame.text_faux(*font, *faux, *size, left + x, top + baseline, text, *color, clip);
+                        frame.text_faux(
+                            *font,
+                            *faux,
+                            *size,
+                            left + x,
+                            top + baseline,
+                            text,
+                            *color,
+                            clip,
+                        );
                     }
                 }
                 Item::Fill {
@@ -578,7 +616,15 @@ fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: 
         ];
         frame.stroke(&mark, 1.5, p.text_on_accent, clip);
     } else {
-        frame.rect_clipped(r, Color { a: 0.6, ..p.text_muted }, 3.0, clip);
+        frame.rect_clipped(
+            r,
+            Color {
+                a: 0.6,
+                ..p.text_muted
+            },
+            3.0,
+            clip,
+        );
         frame.rect_clipped(r.inset(1.0, 1.0), p.editor_bg, 2.0, clip);
     }
 }

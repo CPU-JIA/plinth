@@ -204,7 +204,11 @@ impl ExportPresets {
         if self.presets.len() == before {
             return false;
         }
-        if !self.presets.iter().any(|preset| preset.id == self.active_id) {
+        if !self
+            .presets
+            .iter()
+            .any(|preset| preset.id == self.active_id)
+        {
             self.active_id = self.presets[0].id.clone();
         }
         true
@@ -276,10 +280,7 @@ fn preset_to_json(preset: &ExportPreset) -> Json {
             "pdfPageSize",
             Json::String(preset.pdf_page_size.name().to_owned()),
         ),
-        (
-            "pdfIncludeOutline",
-            Json::Bool(preset.pdf_include_outline),
-        ),
+        ("pdfIncludeOutline", Json::Bool(preset.pdf_include_outline)),
         ("pdfHeaderFooter", Json::Bool(preset.pdf_header_footer)),
         ("htmlInlineAssets", Json::Bool(preset.html_inline_assets)),
         ("imageScale", Json::Number(f64::from(preset.image_scale))),
@@ -320,7 +321,8 @@ mod tests {
         });
         assert_eq!(presets.presets.last().unwrap().image_scale, 3.0);
 
-        let dir = std::env::temp_dir().join(format!("plinth-export-presets-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("plinth-export-presets-{}", std::process::id()));
         let path = dir.join("export-presets.json");
         let _ = std::fs::remove_dir_all(&dir);
         presets.save_to(&path).unwrap();
@@ -349,6 +351,9 @@ mod tests {
             ExportPresets::defaults()
         );
         let missing = std::env::temp_dir().join("plinth-does-not-exist-presets.json");
-        assert_eq!(ExportPresets::load_from(&missing), ExportPresets::defaults());
+        assert_eq!(
+            ExportPresets::load_from(&missing),
+            ExportPresets::defaults()
+        );
     }
 }

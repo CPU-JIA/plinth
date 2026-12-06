@@ -1417,7 +1417,10 @@ fn lightbox_zoomed_shadow_does_not_bleed_into_sidebar() {
     settle(&mut app);
 
     let first = app.hits.markdown_images[0];
-    let center = (first.rect.x + first.rect.w / 2.0, first.rect.y + first.rect.h / 2.0);
+    let center = (
+        first.rect.x + first.rect.w / 2.0,
+        first.rect.y + first.rect.h / 2.0,
+    );
     let sidebar_right = app.layout.sidebar.right();
     assert!(sidebar_right > 40.0, "应当打开左侧边栏: {sidebar_right}");
     app.on_mouse_move(center.0, center.1);

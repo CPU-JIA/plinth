@@ -15,7 +15,7 @@ use crate::config::SyncConflictPolicy;
 use crate::files::write_atomic_bytes;
 use crate::json::Json;
 
-use super::e2ee::{decrypt_blob, encrypt_blob, hmac_sha256, hex_encode, sha256_hex};
+use super::e2ee::{decrypt_blob, encrypt_blob, hex_encode, hmac_sha256, sha256_hex};
 
 /// 远端清单中单文件的元数据快照。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,8 +243,7 @@ impl RemoteStore for LocalDirStore {
                 return Err(format!("Remote manifest changed concurrently on {key}"));
             }
         }
-        write_atomic_bytes(&path, data)
-            .map_err(|e| format!("Failed writing object {key}: {e}"))?;
+        write_atomic_bytes(&path, data).map_err(|e| format!("Failed writing object {key}: {e}"))?;
         Ok(Some(sha256_hex(data)))
     }
 
@@ -274,9 +273,10 @@ pub fn sync_workspace(
     let mut summary = SyncSummary::default();
     let scanned = scan_local_workspace(root, key, &mut summary)?;
 
-    let baseline_path = state_dir
-        .join("sync-state")
-        .join(format!("{}.json", sha256_hex(root.to_string_lossy().as_bytes())));
+    let baseline_path = state_dir.join("sync-state").join(format!(
+        "{}.json",
+        sha256_hex(root.to_string_lossy().as_bytes())
+    ));
     let baseline = load_baseline(&baseline_path);
 
     let manifest_key = if key.is_some() {
@@ -507,11 +507,7 @@ fn should_ignore_entry(prefix: &str, name: &str) -> bool {
     prefix == ".plinth" && matches!(name, "cache" | "locks")
 }
 
-fn build_local_entry(
-    key: Option<&[u8; 32]>,
-    bytes: &[u8],
-    modified_unix: u64,
-) -> ManifestEntry {
+fn build_local_entry(key: Option<&[u8; 32]>, bytes: &[u8], modified_unix: u64) -> ManifestEntry {
     let blob_hash = match key {
         Some(k) => hex_encode(&hmac_sha256(k, bytes)),
         None => sha256_hex(bytes),

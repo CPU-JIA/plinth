@@ -39,7 +39,9 @@ fn sync_provider_detection_distinguishes_cloud_clients_from_local_folders() {
         SyncProvider::Dropbox
     );
     assert_eq!(
-        detect_sync_provider(Path::new("/Users/demo/Library/CloudStorage/GoogleDrive-a/My Drive")),
+        detect_sync_provider(Path::new(
+            "/Users/demo/Library/CloudStorage/GoogleDrive-a/My Drive"
+        )),
         SyncProvider::GoogleDrive
     );
     assert_eq!(

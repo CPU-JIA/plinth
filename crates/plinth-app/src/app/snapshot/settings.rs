@@ -1214,12 +1214,18 @@ fn import_and_export_settings_persist_changes() {
     paint(&mut app);
 
     assert!(app.switch_on(Setting::ImportLocalizeImages));
-    click_part(&mut app, SettingsPart::Switch(Setting::ImportLocalizeImages));
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ImportLocalizeImages),
+    );
     assert_eq!(app.config.import_localize_images, Some(false));
     assert!(!app.switch_on(Setting::ImportLocalizeImages));
 
     assert!(app.switch_on(Setting::ExportHtmlInlineAssets));
-    click_part(&mut app, SettingsPart::Switch(Setting::ExportHtmlInlineAssets));
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ExportHtmlInlineAssets),
+    );
     assert_eq!(app.config.export_html_inline_assets, Some(false));
 
     click_part(&mut app, SettingsPart::Action(Setting::ExportPdfPageSize));

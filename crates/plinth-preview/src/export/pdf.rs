@@ -52,7 +52,10 @@ pub fn write_pdf(title: &str, pages: &[PdfPage], outlines: &[PdfOutlineEntry]) -
     // 1. Catalog
     let mut catalog = format!("{catalog_id} 0 obj\n<< /Type /Catalog /Pages {pages_id} 0 R");
     if has_outlines {
-        let _ = write!(catalog, " /Outlines {outlines_root_id} 0 R /PageMode /UseOutlines");
+        let _ = write!(
+            catalog,
+            " /Outlines {outlines_root_id} 0 R /PageMode /UseOutlines"
+        );
     }
     catalog.push_str(" >>\nendobj\n");
     write_obj(&mut out, &mut offsets, catalog_id, catalog.as_bytes());
@@ -127,7 +130,12 @@ pub fn write_pdf(title: &str, pages: &[PdfPage], outlines: &[PdfOutlineEntry]) -
         let root_obj = format!(
             "{outlines_root_id} 0 obj\n<< /Type /Outlines /First {first_outline_id} 0 R /Last {last_outline_id} 0 R /Count {count} >>\nendobj\n"
         );
-        write_obj(&mut out, &mut offsets, outlines_root_id, root_obj.as_bytes());
+        write_obj(
+            &mut out,
+            &mut offsets,
+            outlines_root_id,
+            root_obj.as_bytes(),
+        );
 
         for (idx, entry) in outlines.iter().enumerate() {
             let obj_id = first_outline_id + idx;

@@ -54,8 +54,7 @@ impl App {
         }
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let terminal_module = old.terminal_enabled != new.terminal_enabled;
-        let stop_terminal =
-            terminal_module && new.terminal_enabled == Some(false);
+        let stop_terminal = terminal_module && new.terminal_enabled == Some(false);
         let attribution_enabled_changed = old.attribution_enabled != new.attribution_enabled;
         let experimental_agent_changed = old.experimental_agent != new.experimental_agent;
 

@@ -1393,7 +1393,10 @@ fn top_bar_terminal_button_ignores_input_while_fading_out() {
     app.settings_toggle(crate::layout::Setting::TerminalModule);
     let fx = &mut app.motion.module_fx.terminal;
     fx.track(true, None);
-    fx.track(false, Some(Clock::frozen(EXIT_FADE + MODULE_FADE / 3, MODULE_FADE)));
+    fx.track(
+        false,
+        Some(Clock::frozen(EXIT_FADE + MODULE_FADE / 3, MODULE_FADE)),
+    );
     app.relayout();
     paint(&mut app);
 

@@ -10,8 +10,8 @@ use std::sync::mpsc;
 use web_time::{Duration, Instant};
 
 use plinth_editor::{
-    AutoMergeOutcome, Changes, DirListing, DiskChange, DiskRead, DiskSync, DiskTaken,
-    EncodingRead, Watcher,
+    AutoMergeOutcome, Changes, DirListing, DiskChange, DiskRead, DiskSync, DiskTaken, EncodingRead,
+    Watcher,
 };
 
 use super::*;
@@ -351,10 +351,7 @@ impl App {
                         }
                         DiskSync::Done(DiskChange::Conflict) => {
                             if auto_merge_conflict
-                                && matches!(
-                                    doc.try_auto_merge_disk(),
-                                    Ok(AutoMergeOutcome::Merged)
-                                )
+                                && matches!(doc.try_auto_merge_disk(), Ok(AutoMergeOutcome::Merged))
                             {
                                 report.changed = true;
                                 report.auto_merged.push(doc.name().into_owned());
@@ -452,7 +449,10 @@ impl App {
             let names = report
                 .auto_merged
                 .join(plinth_i18n::t!("workspace-list-separator"));
-            self.flash(plinth_i18n::t!("editor-disk-conflict-auto-merged", names = names));
+            self.flash(plinth_i18n::t!(
+                "editor-disk-conflict-auto-merged",
+                names = names
+            ));
         } else if !report.reloaded.is_empty() {
             let names = report
                 .reloaded

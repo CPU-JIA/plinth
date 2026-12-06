@@ -121,12 +121,7 @@ fn load_dir(dir: &Path, prefix: &str, tree: &mut SourceTree) -> Result<(), Strin
     Ok(())
 }
 
-fn load_zip(
-    bytes: &[u8],
-    prefix: &str,
-    depth: usize,
-    tree: &mut SourceTree,
-) -> Result<(), String> {
+fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> Result<(), String> {
     let archive = Archive::open(bytes).map_err(|e| match e {
         zip::Error::Invalid => "Invalid or corrupted zip archive.".to_owned(),
         zip::Error::Unsupported => "Encrypted or zip64 archives are not supported.".to_owned(),
@@ -386,11 +381,7 @@ pub(crate) fn decode_text(
     decode_utf8_or_lossy(bytes, rel_path, warnings)
 }
 
-fn decode_utf8_or_lossy(
-    bytes: &[u8],
-    rel_path: &str,
-    warnings: &mut Vec<ImportWarning>,
-) -> String {
+fn decode_utf8_or_lossy(bytes: &[u8], rel_path: &str, warnings: &mut Vec<ImportWarning>) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
         Err(_) => {
@@ -474,7 +465,10 @@ pub(crate) fn resolve_source_target(base_dir: &str, raw_target: &str) -> Option<
 }
 
 pub(crate) fn is_markdown_path(path: &str) -> bool {
-    matches!(ext_lower(path).as_str(), "md" | "markdown" | "mkd" | "mdown")
+    matches!(
+        ext_lower(path).as_str(),
+        "md" | "markdown" | "mkd" | "mdown"
+    )
 }
 
 pub(crate) fn is_docx_path(path: &str) -> bool {

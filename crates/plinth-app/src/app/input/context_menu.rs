@@ -474,7 +474,9 @@ impl MenuCommand {
                 .map_or("", |&choice| crate::layout::auto_save_label(choice)),
             MenuCommand::SyncConflictPolicy(i) => plinth_config::SyncConflictPolicy::ALL
                 .get(i)
-                .map_or("", |&choice| crate::layout::sync_conflict_policy_label(choice)),
+                .map_or("", |&choice| {
+                    crate::layout::sync_conflict_policy_label(choice)
+                }),
             MenuCommand::ExportPdfPageSize(i) => plinth_config::PdfPageSize::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::pdf_page_size_label(choice)),
@@ -488,7 +490,9 @@ impl MenuCommand {
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RemoveTheme => t!("settings-theme-remove"),
-            MenuCommand::ThemeBuiltin(_) | MenuCommand::ThemeCustom(_) | MenuCommand::ExportPreset(_) => "",
+            MenuCommand::ThemeBuiltin(_)
+            | MenuCommand::ThemeCustom(_)
+            | MenuCommand::ExportPreset(_) => "",
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
             | MenuCommand::LineHeight(None)

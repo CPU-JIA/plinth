@@ -7,14 +7,15 @@ use plinth_config::{FrontMatterExport, PdfPageSize};
 use plinth_editor::paste::encode_png;
 
 use super::*;
+use crate::app::NoticeKind;
 use crate::app::export::ExportFormat;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::app::NoticeKind;
 use crate::keymap::Action;
 use crate::layout::{Setting, SettingsPage, SettingsPart};
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("plinth-export-test-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("plinth-export-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -107,7 +108,10 @@ fn export_png_renders_valid_hidpi_image() {
     app.finish_export(ExportFormat::Png, doc_id, out_png.clone());
 
     let bytes = std::fs::read(&out_png).unwrap();
-    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "valid PNG signature");
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "valid PNG signature"
+    );
     let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
     let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
     assert!(width >= 600 && height >= 400, "got {width}x{height}");

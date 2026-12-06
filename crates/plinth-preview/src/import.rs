@@ -131,7 +131,11 @@ impl ImportReport {
             let _ = writeln!(out, "- Entry document: `{}`", entry.display());
         }
         if !self.warnings.is_empty() {
-            let _ = writeln!(out, "\n## Warnings & Manual Review ({})\n", self.warnings.len());
+            let _ = writeln!(
+                out,
+                "\n## Warnings & Manual Review ({})\n",
+                self.warnings.len()
+            );
             for warning in &self.warnings {
                 let _ = writeln!(out, "- `{}`: {}", warning.path, warning.message);
             }
@@ -177,7 +181,10 @@ pub fn import_path(
     let mut plan = match kind {
         ImportSource::Notion => notion::convert(&tree, &assets_dir),
         ImportSource::Feishu => feishu::convert(&tree, &assets_dir),
-        ImportSource::Docx | ImportSource::Html | ImportSource::Epub | ImportSource::Markdown
+        ImportSource::Docx
+        | ImportSource::Html
+        | ImportSource::Epub
+        | ImportSource::Markdown
         | ImportSource::Auto => generic::convert(&tree, kind, &assets_dir, options),
     };
 
@@ -202,12 +209,7 @@ pub fn import_path(
         .entry_rel
         .as_deref()
         .map(|rel| target_dir.join(rel))
-        .or_else(|| {
-            plan.documents
-                .keys()
-                .next()
-                .map(|rel| target_dir.join(rel))
-        });
+        .or_else(|| plan.documents.keys().next().map(|rel| target_dir.join(rel)));
 
     let mut report = ImportReport {
         source_kind: kind,
@@ -268,10 +270,7 @@ fn allocate_non_destructive_dir(dest: &Path) -> Result<PathBuf, String> {
         let candidate = parent.join(format!("{stem}-{n}"));
         if !plinth_backend::fs::exists(&candidate) {
             plinth_backend::fs::create_dir_all(&candidate).map_err(|e| {
-                format!(
-                    "Failed to create destination {}: {e}",
-                    candidate.display()
-                )
+                format!("Failed to create destination {}: {e}", candidate.display())
             })?;
             return Ok(candidate);
         }

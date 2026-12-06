@@ -249,20 +249,17 @@ impl SettingsPage {
                         t!("settings-section-import-defaults"),
                         vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
                     ),
-                    group(
-                        t!("settings-section-export-defaults"),
-                        {
-                            let mut items = vec![Setting::ExportPreset];
-                            #[cfg(not(target_arch = "wasm32"))]
-                            items.push(Setting::ExportPresetsFile);
-                            items.extend([
-                                Setting::ExportPdfPageSize,
-                                Setting::ExportHtmlInlineAssets,
-                                Setting::ExportMarkdownFrontMatter,
-                            ]);
-                            items
-                        },
-                    ),
+                    group(t!("settings-section-export-defaults"), {
+                        let mut items = vec![Setting::ExportPreset];
+                        #[cfg(not(target_arch = "wasm32"))]
+                        items.push(Setting::ExportPresetsFile);
+                        items.extend([
+                            Setting::ExportPdfPageSize,
+                            Setting::ExportHtmlInlineAssets,
+                            Setting::ExportMarkdownFrontMatter,
+                        ]);
+                        items
+                    }),
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 sections.push(group(

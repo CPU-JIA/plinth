@@ -65,7 +65,11 @@ pub struct HtmlExportOutput {
 }
 
 /// 将 Markdown 文本渲染为带完整样式与打印分节保护的 HTML5 文档。
-pub fn render_html(source: &str, out_stem: &str, options: &HtmlExportOptions<'_>) -> HtmlExportOutput {
+pub fn render_html(
+    source: &str,
+    out_stem: &str,
+    options: &HtmlExportOptions<'_>,
+) -> HtmlExportOutput {
     let (yaml_title, body) = split_front_matter(source);
     let title = yaml_title.as_deref().unwrap_or(options.title);
     let files_dir = format!("{}_files", sanitize_stem(out_stem));
@@ -250,7 +254,13 @@ pub fn write_html_export(
 fn sanitize_stem(stem: &str) -> String {
     let clean: String = stem
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | ' ') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | ' ') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     if clean.is_empty() {
         "export".to_owned()

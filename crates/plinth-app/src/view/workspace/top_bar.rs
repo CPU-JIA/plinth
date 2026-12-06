@@ -78,25 +78,24 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
         .then_some(app.layout.terminal_button.x);
     let right_anchor = terminal_left.unwrap_or(new_tab.x);
     let focus_x = right_anchor - BUTTON_GAP - BUTTON;
-    let focus_button =
-        if app.markdown_writing() && new_tab.w > 0.0 && focus_x >= bar.x + 12.0 {
-            let rect = Rect::new(focus_x, button_y, BUTTON, BUTTON);
-            let hovered = app.pointer.hover == Hover::FocusMode;
-            let active = app.markdown_focus();
-            draw_button(frame, p, rect, bar, hovered, active);
-            let color = if active {
-                p.accent
-            } else if hovered {
-                p.text
-            } else {
-                p.text_muted
-            };
-            icons::focus_mode(frame, center(rect), color, bar);
-            app.hits.focus_mode = rect.intersect(bar);
-            rect
+    let focus_button = if app.markdown_writing() && new_tab.w > 0.0 && focus_x >= bar.x + 12.0 {
+        let rect = Rect::new(focus_x, button_y, BUTTON, BUTTON);
+        let hovered = app.pointer.hover == Hover::FocusMode;
+        let active = app.markdown_focus();
+        draw_button(frame, p, rect, bar, hovered, active);
+        let color = if active {
+            p.accent
+        } else if hovered {
+            p.text
         } else {
-            Rect::default()
+            p.text_muted
         };
+        icons::focus_mode(frame, center(rect), color, bar);
+        app.hits.focus_mode = rect.intersect(bar);
+        rect
+    } else {
+        Rect::default()
+    };
     let raw_name = doc
         .path
         .as_deref()

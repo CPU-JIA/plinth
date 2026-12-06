@@ -69,8 +69,8 @@ pub fn plan_block_convert(
                 ListMarker::Task { .. } => (Task, 1),
             };
             let rest_after_marker = &indented[skip..];
-            let marker_ws = rest_after_marker.len()
-                - rest_after_marker.trim_start_matches([' ', '\t']).len();
+            let marker_ws =
+                rest_after_marker.len() - rest_after_marker.trim_start_matches([' ', '\t']).len();
             let rest = &rest_after_marker[marker_ws..];
             let rest = if kind == Task {
                 rest.get(3..)?.trim_start_matches([' ', '\t'])

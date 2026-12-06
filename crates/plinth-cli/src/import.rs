@@ -80,7 +80,8 @@ pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)
         localize_images,
         normalize_wikilinks: false,
     };
-    let fetcher = localize_images.then_some(&curl_fetch as &dyn Fn(&str) -> std::result::Result<Vec<u8>, String>);
+    let fetcher = localize_images
+        .then_some(&curl_fetch as &dyn Fn(&str) -> std::result::Result<Vec<u8>, String>);
     let report = import_path(&source, &dest, &options, fetcher).map_err(|msg| CliError {
         code: "import_failed",
         message: msg,
@@ -129,7 +130,10 @@ fn report_json(report: &ImportReport) -> Json {
         })
         .collect();
     Json::object([
-        ("source_kind", Json::String(report.source_kind.as_str().to_owned())),
+        (
+            "source_kind",
+            Json::String(report.source_kind.as_str().to_owned()),
+        ),
         (
             "output_dir",
             Json::String(report.output_dir.display().to_string()),
@@ -143,7 +147,10 @@ fn report_json(report: &ImportReport) -> Json {
             "remote_images_localized",
             Json::Number(report.remote_images_localized as f64),
         ),
-        ("links_rewritten", Json::Number(report.links_rewritten as f64)),
+        (
+            "links_rewritten",
+            Json::Number(report.links_rewritten as f64),
+        ),
         (
             "front_matter_injected",
             Json::Number(report.front_matter_injected as f64),
@@ -195,15 +202,27 @@ mod tests {
         let src_s = src.display().to_string();
         let dest_s = dest.display().to_string();
         let (out, code) = run(
-            &[src_s.as_str(), "--to", dest_s.as_str(), "--format", "markdown"],
+            &[
+                src_s.as_str(),
+                "--to",
+                dest_s.as_str(),
+                "--format",
+                "markdown",
+            ],
             true,
         )
         .unwrap();
         assert_eq!(code, ExitCode::Ok);
         let parsed = Json::parse(&out).expect("valid json report");
         let obj = parsed.as_object().expect("json object");
-        assert_eq!(obj.get("documents_imported").and_then(Json::as_number), Some(1.0));
-        assert_eq!(obj.get("source_kind").and_then(Json::as_str), Some("markdown"));
+        assert_eq!(
+            obj.get("documents_imported").and_then(Json::as_number),
+            Some(1.0)
+        );
+        assert_eq!(
+            obj.get("source_kind").and_then(Json::as_str),
+            Some("markdown")
+        );
         assert!(dest.join("note.md").is_file());
         assert!(dest.join("import-report.md").is_file());
 

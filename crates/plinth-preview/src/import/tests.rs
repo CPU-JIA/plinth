@@ -38,7 +38,10 @@ fn notion_zip_strips_ids_decodes_cjk_links_merges_csv_and_normalizes_blocks() {
                 main_md.as_bytes(),
             ),
             ("封面图.png", png_bytes),
-            ("Projects 0123456789abcdef0123456789abcdef.csv", db_csv.as_bytes()),
+            (
+                "Projects 0123456789abcdef0123456789abcdef.csv",
+                db_csv.as_bytes(),
+            ),
             (
                 "Projects 0123456789abcdef0123456789abcdef/中文笔记 fedcba9876543210fedcba9876543210.md",
                 child_md.as_bytes(),
@@ -47,23 +50,13 @@ fn notion_zip_strips_ids_decodes_cjk_links_merges_csv_and_normalizes_blocks() {
         true,
     );
     // Simulate Notion wrapping Export-*.zip inside outer zip + malicious traversal entry
-    let outer_zip = zip::build(
-        &[
-            ("Export-block-123.zip", &inner_zip),
-        ],
-        false,
-    );
+    let outer_zip = zip::build(&[("Export-block-123.zip", &inner_zip)], false);
     let zip_path = dir.join("notion-export.zip");
     std::fs::write(&zip_path, &outer_zip).unwrap();
 
     let dest = dir.join("out");
-    let report = import_path(
-        &zip_path,
-        &dest,
-        &ImportOptions::default(),
-        None,
-    )
-    .expect("notion import succeeds");
+    let report = import_path(&zip_path, &dest, &ImportOptions::default(), None)
+        .expect("notion import succeeds");
 
     assert_eq!(report.source_kind, ImportSource::Notion);
     assert_eq!(report.documents_imported, 2);
@@ -110,7 +103,10 @@ fn minimal_docx(doc_xml: &str, media: &[(&str, &[u8])]) -> Vec<u8> {
     for (name, bytes) in media {
         files.push((format!("word/media/{name}"), bytes.to_vec()));
     }
-    let borrowed: Vec<(&str, &[u8])> = files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let borrowed: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
     zip::build(&borrowed, true)
 }
 
@@ -145,13 +141,7 @@ fn feishu_mixed_pack_extracts_docx_images_cleans_tags_and_warns_raw_tables() {
     std::fs::write(&zip_path, &archive).unwrap();
 
     let dest = dir.join("imported");
-    let report = import_path(
-        &zip_path,
-        &dest,
-        &ImportOptions::default(),
-        None,
-    )
-    .unwrap();
+    let report = import_path(&zip_path, &dest, &ImportOptions::default(), None).unwrap();
 
     assert_eq!(report.source_kind, ImportSource::Feishu);
     assert_eq!(report.documents_imported, 2);
@@ -219,8 +209,14 @@ fn generic_import_handles_html_remote_images_zip_slip_and_non_destructive_dir() 
 
     let imported = std::fs::read_to_string(report.output_dir.join("post.md")).unwrap();
     assert!(imported.contains("(media/remote-1.png)"), "{imported}");
-    assert!(imported.contains("(https://example.com/missing.jpg)"), "{imported}");
-    assert!(imported.contains("(https://example.com/code.png)"), "{imported}");
+    assert!(
+        imported.contains("(https://example.com/missing.jpg)"),
+        "{imported}"
+    );
+    assert!(
+        imported.contains("(https://example.com/code.png)"),
+        "{imported}"
+    );
 
     // Also test standalone HTML import and zip-slip rejection
     let html_file = dir.join("article.html");
@@ -234,15 +230,12 @@ fn generic_import_handles_html_remote_images_zip_slip_and_non_destructive_dir() 
     .unwrap();
     assert_eq!(html_report.source_kind, ImportSource::Html);
     let article = std::fs::read_to_string(Path::new(&dir).join("html-out/article.md")).unwrap();
-    assert!(article.contains("# Title") && article.contains("**World**"), "{article}");
-
-    let evil_zip = zip::build(
-        &[
-            ("../escape.md", b"evil"),
-            ("safe.md", b"# Safe"),
-        ],
-        false,
+    assert!(
+        article.contains("# Title") && article.contains("**World**"),
+        "{article}"
     );
+
+    let evil_zip = zip::build(&[("../escape.md", b"evil"), ("safe.md", b"# Safe")], false);
     let evil_path = dir.join("evil.zip");
     std::fs::write(&evil_path, &evil_zip).unwrap();
     let evil_report = import_path(
@@ -254,10 +247,12 @@ fn generic_import_handles_html_remote_images_zip_slip_and_non_destructive_dir() 
     .unwrap();
     assert_eq!(evil_report.documents_imported, 1);
     assert!(!dir.join("escape.md").exists());
-    assert!(evil_report
-        .warnings
-        .iter()
-        .any(|w| w.message.contains("unsafe archive path")));
+    assert!(
+        evil_report
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("unsafe archive path"))
+    );
 
     // EPUB single file import
     let opf = r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="c1" href="chap1.xhtml" media-type="application/xhtml+xml"/><item id="img1" href="fig.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/></spine></package>"#;
@@ -286,7 +281,10 @@ fn generic_import_handles_html_remote_images_zip_slip_and_non_destructive_dir() 
     assert_eq!(epub_report.documents_imported, 1);
     assert_eq!(epub_report.assets_copied, 1);
     let epub_md = std::fs::read_to_string(dir.join("epub-out/book.md")).unwrap();
-    assert!(epub_md.contains("Chapter 1") && epub_md.contains("EPUB body"), "{epub_md}");
+    assert!(
+        epub_md.contains("Chapter 1") && epub_md.contains("EPUB body"),
+        "{epub_md}"
+    );
     assert!(epub_md.contains("assets/book-fig.png"), "{epub_md}");
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -31,10 +31,7 @@ pub struct MarkdownBundleResult {
 }
 
 /// 将原始 Markdown 文本转换为可独立分发的标准 Markdown 文本与资源复制清单，绝不修改源文件。
-pub fn bundle_markdown(
-    source: &str,
-    options: &MarkdownExportOptions<'_>,
-) -> MarkdownBundleResult {
+pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> MarkdownBundleResult {
     let body = if options.strip_front_matter {
         match properties::header(source) {
             Header::Valid { end, .. } => source.get(end..).unwrap_or(""),

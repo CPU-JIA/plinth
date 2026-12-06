@@ -809,12 +809,10 @@ pub fn focus_mode(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, cli
     let phi = -FRAC_PI_4;
     let ix = ox + dist * FRAC_1_SQRT_2;
     let iy = oy - dist * FRAC_1_SQRT_2;
-    let alpha = ((outer_r * outer_r + dist * dist - inner_r * inner_r)
-        / (2.0 * outer_r * dist))
-        .acos();
-    let beta = ((inner_r * inner_r + dist * dist - outer_r * outer_r)
-        / (2.0 * inner_r * dist))
-        .acos();
+    let alpha =
+        ((outer_r * outer_r + dist * dist - inner_r * inner_r) / (2.0 * outer_r * dist)).acos();
+    let beta =
+        ((inner_r * inner_r + dist * dist - outer_r * outer_r) / (2.0 * inner_r * dist)).acos();
     let strokes = [
         Stroke::Arc(ox, oy, outer_r, phi + alpha, phi + TAU - alpha),
         Stroke::Arc(ix, iy, inner_r, phi + PI - beta, phi + PI + beta),

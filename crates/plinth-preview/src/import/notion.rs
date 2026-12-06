@@ -61,9 +61,7 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
 
         let rewritten = map_markdown_links(&raw_text, |is_image, label, target| {
             let (resolved_old, anchor) = resolve_source_target(old_dir, target)?;
-            if !is_image
-                && let Some(target_new) = lookup_mapped(&old_to_new_doc, &resolved_old)
-            {
+            if !is_image && let Some(target_new) = lookup_mapped(&old_to_new_doc, &resolved_old) {
                 let rel = relative_posix_path(new_dir, target_new);
                 let dest = destination(&format!("{rel}{anchor}"));
                 plan.links_rewritten += 1;
@@ -99,8 +97,7 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
 }
 
 fn lookup_mapped<'a>(map: &'a HashMap<String, String>, key: &str) -> Option<&'a String> {
-    map.get(key)
-        .or_else(|| map.get(&key.to_ascii_lowercase()))
+    map.get(key).or_else(|| map.get(&key.to_ascii_lowercase()))
 }
 
 fn clean_notion_rel_path(rel: &str, is_file: bool) -> String {

@@ -83,7 +83,10 @@ fn import_into_workspace_writes_non_destructively_and_respects_open_after() {
     let second_out = workspace.join("Imported/NotionExport-2");
     assert!(second_out.join("Index.md").is_file());
     assert!(second_out.join("import-report.md").is_file());
-    assert_eq!(app.editor.active().and_then(|d| d.path.clone()), active_before);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.clone()),
+        active_before
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

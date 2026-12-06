@@ -128,9 +128,7 @@ pub(crate) fn detect_sync_provider(path: &Path) -> SyncProvider {
     for comp in path.components() {
         let seg = comp.as_os_str().to_string_lossy();
         let lower = seg.to_ascii_lowercase();
-        if lower == "onedrive"
-            || lower.starts_with("onedrive - ")
-            || lower.starts_with("onedrive-")
+        if lower == "onedrive" || lower.starts_with("onedrive - ") || lower.starts_with("onedrive-")
         {
             return SyncProvider::OneDrive;
         }

@@ -58,10 +58,7 @@ fn sha256_hmac_pbkdf2_and_chacha20_poly1305_match_official_test_vectors() {
     ];
     let pt = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
     let (ct, tag) = chacha20_poly1305_seal(&key, &nonce, &aad, pt);
-    assert_eq!(
-        hex_encode(&tag),
-        "1ae10b594f09e26a7e902ecbd0600691"
-    );
+    assert_eq!(hex_encode(&tag), "1ae10b594f09e26a7e902ecbd0600691");
     assert_eq!(
         chacha20_poly1305_open(&key, &nonce, &aad, &ct, &tag).unwrap(),
         pt
@@ -86,9 +83,11 @@ fn sha256_hmac_pbkdf2_and_chacha20_poly1305_match_official_test_vectors() {
         b"cipher",
         "20261206T100000Z",
     );
-    assert!(headers
-        .iter()
-        .any(|(k, v)| k == "Authorization" && v.contains("Signature=")));
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v.contains("Signature="))
+    );
 }
 
 #[test]
@@ -205,10 +204,16 @@ fn two_device_e2ee_sync_keeps_remote_opaque_merges_cleanly_and_protects_conflict
     );
 
     // 交叉冲突同一行 -> 生成 .sync-conflict-* 副本，绝不丢失任何一边。
-    std::fs::write(dev_a.join("TopSecretNote.md"), "A conflict\nLine 2\nLine 3 (from B)\n")
-        .unwrap();
-    std::fs::write(dev_b.join("TopSecretNote.md"), "B conflict\nLine 2\nLine 3 (from B)\n")
-        .unwrap();
+    std::fs::write(
+        dev_a.join("TopSecretNote.md"),
+        "A conflict\nLine 2\nLine 3 (from B)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dev_b.join("TopSecretNote.md"),
+        "B conflict\nLine 2\nLine 3 (from B)\n",
+    )
+    .unwrap();
     sync_workspace(
         &dev_a,
         &state_a,
@@ -284,7 +289,10 @@ fn credentials_redacted_debug_permissions_and_profiles_round_trip() {
     });
     profiles.save_to(&prof_path).unwrap();
     let parsed = SyncProfiles::parse(&std::fs::read_to_string(&prof_path).unwrap());
-    assert_eq!(parsed.for_folder(&folder).unwrap().channel, SyncChannelKind::S3);
+    assert_eq!(
+        parsed.for_folder(&folder).unwrap().channel,
+        SyncChannelKind::S3
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

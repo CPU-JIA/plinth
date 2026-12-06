@@ -31,8 +31,7 @@ pub(super) fn export_docx(
     }
 
     let mut cmd = Command::new(bin);
-    cmd.args(["-f", "markdown", "-t", "docx", "-o"])
-        .arg(target);
+    cmd.args(["-f", "markdown", "-t", "docx", "-o"]).arg(target);
     if let Some(dir) = doc_path.and_then(Path::parent) {
         cmd.arg("--resource-path").arg(dir);
     }

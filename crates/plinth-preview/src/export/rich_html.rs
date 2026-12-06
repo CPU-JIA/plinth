@@ -88,7 +88,10 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                     );
                 }
                 Tag::List(Some(start)) => {
-                    let _ = write!(html, "<ol start=\"{start}\" style=\"padding-left:1.5em;margin:0.6em 0;\">");
+                    let _ = write!(
+                        html,
+                        "<ol start=\"{start}\" style=\"padding-left:1.5em;margin:0.6em 0;\">"
+                    );
                 }
                 Tag::List(None) => {
                     html.push_str("<ul style=\"padding-left:1.5em;margin:0.6em 0;\">");
@@ -113,7 +116,9 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                         esc_attr(style.accent)
                     );
                 }
-                Tag::Image { dest_url, title, .. } => {
+                Tag::Image {
+                    dest_url, title, ..
+                } => {
                     let src = if sanitize_link_url(&dest_url) {
                         dest_url.as_ref()
                     } else {

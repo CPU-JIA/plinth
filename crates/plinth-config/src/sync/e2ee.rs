@@ -396,8 +396,9 @@ fn poly1305_mac(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
 
 fn poly1305_aead_input(aad: &[u8], ciphertext: &[u8]) -> Vec<u8> {
     let pad16 = |len: usize| (16 - (len % 16)) % 16;
-    let mut mac_data =
-        Vec::with_capacity(aad.len() + pad16(aad.len()) + ciphertext.len() + pad16(ciphertext.len()) + 16);
+    let mut mac_data = Vec::with_capacity(
+        aad.len() + pad16(aad.len()) + ciphertext.len() + pad16(ciphertext.len()) + 16,
+    );
     mac_data.extend_from_slice(aad);
     mac_data.resize(mac_data.len() + pad16(aad.len()), 0);
     mac_data.extend_from_slice(ciphertext);
@@ -534,9 +535,8 @@ pub fn sigv4_headers(
 ) -> Vec<(String, String)> {
     let date_stamp = &amz_date[..amz_date.len().min(8)];
     let payload_hash = sha256_hex(payload);
-    let canonical_headers = format!(
-        "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-    );
+    let canonical_headers =
+        format!("host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n");
     let signed_headers = "host;x-amz-content-sha256;x-amz-date";
     let canonical_request = format!(
         "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"

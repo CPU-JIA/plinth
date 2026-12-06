@@ -51,7 +51,11 @@ pub(crate) fn http_request(
     cfg.push_str(&format!("url = \"{}\"\n", escape_curl_config(url)));
     cfg.push_str(&format!("request = \"{}\"\n", escape_curl_config(method)));
     for (k, v) in headers {
-        cfg.push_str(&format!("header = \"{}: {}\"\n", escape_curl_config(k), escape_curl_config(v)));
+        cfg.push_str(&format!(
+            "header = \"{}: {}\"\n",
+            escape_curl_config(k),
+            escape_curl_config(v)
+        ));
     }
 
     let mut cmd = Command::new("curl");

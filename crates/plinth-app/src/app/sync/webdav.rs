@@ -33,7 +33,9 @@ impl WebDavStore {
         } else if let Some(token) = cred.token.as_deref().filter(|s| !s.is_empty()) {
             format!("Bearer {token}")
         } else {
-            return Err("Missing WebDAV username/password or token in credentials store.".to_owned());
+            return Err(
+                "Missing WebDAV username/password or token in credentials store.".to_owned(),
+            );
         };
 
         Ok(Self {

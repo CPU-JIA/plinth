@@ -33,7 +33,13 @@ pub struct SyncCredentials {
 
 impl fmt::Debug for SyncCredentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let redact = |v: &Option<String>| if v.is_some() { Some("[REDACTED]") } else { None };
+        let redact = |v: &Option<String>| {
+            if v.is_some() {
+                Some("[REDACTED]")
+            } else {
+                None
+            }
+        };
         f.debug_struct("SyncCredentials")
             .field("token", &redact(&self.token))
             .field("username", &self.username)
@@ -96,10 +102,7 @@ impl CredentialStore {
     /// 删除工作区对应的凭据。
     pub fn remove(&mut self, folder: &Path) -> bool {
         let removed_norm = self.entries.remove(&folder_key(folder)).is_some();
-        let removed_raw = self
-            .entries
-            .remove(&folder.display().to_string())
-            .is_some();
+        let removed_raw = self.entries.remove(&folder.display().to_string()).is_some();
         removed_norm || removed_raw
     }
 
