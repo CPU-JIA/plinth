@@ -140,6 +140,9 @@ pub(crate) struct Panels {
     /// 从文件管理器等来源拖动文件经过窗口时的放置位置；未在拖动时为 `None`。
     pub(in crate::app) file_hover: Option<DropZone>,
     pub(in crate::app) file_hover_directory: bool,
+    pub(in crate::app) file_hover_image: bool,
+    /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
+    pub(crate) project_image_folder: Option<String>,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。

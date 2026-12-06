@@ -1039,7 +1039,10 @@ fn a_new_note_can_be_written_saved_and_reopened_in_the_single_view() {
     let plus = app.tabs.new_tab;
     super::click(&mut app, (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0));
     settle(&mut app);
-    assert!(app.editor.active().unwrap().path.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(app.editor.root().unwrap().join("untitled.md").as_path())
+    );
     assert!(app.markdown_live() && app.live_caret_shown());
     let _ = std::fs::remove_dir_all(&dir);
 }

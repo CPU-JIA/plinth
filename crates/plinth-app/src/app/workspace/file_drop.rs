@@ -24,6 +24,8 @@ pub enum DropZone {
     Tree(PathBuf),
     /// 我的文档：打开这个目录并切换工作区，不复制。
     NotebookSwitch,
+    /// 将图片嵌入当前正在编辑的 Markdown 笔记中。
+    EmbedImage,
     /// 终端：输入转义过的路径。
     Terminal,
     /// 其他位置：文件在编辑区打开，目录切换为工作区。落在编辑区里时记着落点所在的窗格，
@@ -41,6 +43,15 @@ pub struct PaneDrop {
 }
 
 impl App {
+    /// 当前是否可以将拖入的图片直接嵌入正在编辑的 Markdown 笔记。
+    fn can_embed_dropped_image(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                && doc.diff.is_none()
+                && doc.edits_text()
+        })
+    }
+
     /// 返回在 (`x`, `y`) 处松手时拖入的文件或目录的落点。
     ///
     /// 文件树显示搜索面板或侧栏收起时，落在侧栏位置上也算打开。
@@ -59,18 +70,31 @@ impl App {
         }
     }
 
-    fn path_drop_zone(&self, x: f32, y: f32, directory: bool) -> DropZone {
-        if self.writing_workspace() {
-            if self.terminal_takes_drop(x, y) {
-                return DropZone::Terminal;
-            }
-            return if directory {
-                DropZone::NotebookSwitch
-            } else {
-                DropZone::Open(None)
-            };
+    fn path_drop_zone(&self, x: f32, y: f32, directory: bool, image: bool) -> DropZone {
+        if self.terminal_takes_drop(x, y) {
+            return DropZone::Terminal;
         }
-        self.drop_zone(x, y)
+        if self.writing_workspace() {
+            if directory {
+                return DropZone::NotebookSwitch;
+            }
+            if image && self.can_embed_dropped_image() {
+                return DropZone::EmbedImage;
+            }
+            return DropZone::Open(None);
+        }
+        let zone = self.drop_zone(x, y);
+        if !directory
+            && image
+            && self.can_embed_dropped_image()
+            && matches!(
+                zone,
+                DropZone::Open(Some(PaneDrop { edge: None, .. })) | DropZone::Open(None)
+            )
+        {
+            return DropZone::EmbedImage;
+        }
+        zone
     }
 
     /// 拖动中的落点（见 [`DropZone`]），绘制时据此铺底色；没有拖动时为 `None`。
@@ -82,6 +106,8 @@ impl App {
     pub(in crate::app) fn hover_file(&mut self, path: &Path) {
         self.panels.file_hover_directory |=
             self.writing_workspace() && plinth_backend::fs::is_dir(path);
+        self.panels.file_hover_image |=
+            plinth_backend::fs::is_file(path) && plinth_editor::paste::is_markdown_image(path);
         self.panes.dropped_into = None;
         // 从 Plinth 拖出的文件不放回 Plinth 的窗口，不标出落点。
         #[cfg(target_os = "macos")]
@@ -94,6 +120,7 @@ impl App {
     /// 拖出了窗口或松了手：不再标出落点。
     pub(in crate::app) fn end_file_hover(&mut self) {
         self.panels.file_hover_directory = false;
+        self.panels.file_hover_image = false;
         if self.panels.file_hover.take().is_some() {
             self.request_redraw();
         }
@@ -110,7 +137,12 @@ impl App {
     /// 按鼠标当前位置重新计算落点，落点变化时才请求重绘。
     fn update_file_hover(&mut self) {
         let (x, y) = self.drop_point();
-        let zone = Some(self.path_drop_zone(x, y, self.panels.file_hover_directory));
+        let zone = Some(self.path_drop_zone(
+            x,
+            y,
+            self.panels.file_hover_directory,
+            self.panels.file_hover_image,
+        ));
         if zone != self.panels.file_hover {
             self.panels.file_hover = zone;
             self.request_redraw();
@@ -147,13 +179,22 @@ impl App {
     pub(in crate::app) fn drop_file_at(&mut self, path: &Path, x: f32, y: f32) {
         self.clear_markdown_trigger();
         self.end_file_hover();
-        let into = match self.path_drop_zone(
-            x,
-            y,
-            self.writing_workspace() && plinth_backend::fs::is_dir(path),
-        ) {
+        let is_dir = plinth_backend::fs::is_dir(path);
+        let is_image =
+            !is_dir && plinth_backend::fs::is_file(path) && plinth_editor::paste::is_markdown_image(path);
+        let into = match self.path_drop_zone(x, y, self.writing_workspace() && is_dir, is_image) {
             DropZone::NotebookSwitch => {
                 self.switch_folder(path);
+                return;
+            }
+            DropZone::EmbedImage => {
+                self.focus = Focus::Editor;
+                self.paste_files(&[path.to_path_buf()]);
+                if self.markdown_live() {
+                    self.finish_live_edit();
+                }
+                self.relayout();
+                self.request_redraw();
                 return;
             }
             DropZone::Tree(dir) => Some(dir),

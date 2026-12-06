@@ -53,6 +53,7 @@ fn notebook_places_icloud_badges_to_the_right_and_marks_an_opening_file() {
 #[test]
 fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     let (mut app, root) = note_app("minc-folder-arrow");
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
@@ -592,6 +593,7 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
 
     use_vscode_keys();
     let (mut app, root) = note_app("minc-writing-manual-save");
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
@@ -720,6 +722,7 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
 #[test]
 fn notebook_switch_prompts_to_save_when_auto_save_is_off() {
     let (mut app, root) = note_app("minc-switch-confirm");
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
     let original_tea = std::fs::read_to_string(&tea).unwrap();
@@ -969,23 +972,46 @@ fn notebook_new_tab_button_restores_multi_tab_bar_and_preserves_open_tabs() {
     assert_eq!(app.hits.tabs.len(), 2);
     assert_eq!(app.editor.documents[0].path.as_ref(), Some(&mint));
     assert_eq!(app.editor.active, Some(1));
-    assert!(app.editor.active().unwrap().path.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&root.join("untitled.md")).as_path())
+    );
+    assert!(root.join("untitled.md").exists());
 
-    // 在多标签模式下继续打开文件时保留已打开标签。
+    // 在子目录笔记中点击「+」，在当前子目录创建新笔记；再次点击自动递增文件名。
     app.open_path(&tea);
     paint(&mut app);
-    assert_eq!(app.editor.documents.len(), 2);
-    assert!(
-        app.editor
-            .documents
-            .iter()
-            .any(|d| d.path.as_ref() == Some(&mint))
+    let sub_new_tab = app.tabs.new_tab;
+    press(&mut app, sub_new_tab);
+    paint(&mut app);
+    let sub_untitled = root.join("Recipes/untitled.md");
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&sub_untitled).as_path())
     );
-    assert!(
-        app.editor
-            .documents
-            .iter()
-            .any(|d| d.path.as_ref() == Some(&tea))
+    assert!(sub_untitled.exists());
+
+    let sub_new_tab2 = app.tabs.new_tab;
+    press(&mut app, sub_new_tab2);
+    paint(&mut app);
+    let sub_untitled_2 = root.join("Recipes/untitled-2.md");
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&sub_untitled_2).as_path())
+    );
+    assert!(sub_untitled_2.exists());
+
+    // 浏览子目录书库卡片时点击「+」也在该子目录创建新笔记。
+    let notes_dir = root.join("Drafts");
+    std::fs::create_dir_all(&notes_dir).unwrap();
+    app.browse_library_folder(notes_dir.clone(), crate::app::Focus::Editor);
+    paint(&mut app);
+    let lib_new_tab = app.tabs.new_tab;
+    press(&mut app, lib_new_tab);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&notes_dir.join("untitled.md")).as_path())
     );
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
@@ -1343,4 +1369,141 @@ fn standalone_markdown_outline_respects_the_outline_setting() {
     assert!(!app.outline_shown());
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn auto_save_defaults_on_and_persistent_tabs_and_status_behave_as_configured() {
+    use plinth_config::AutoSave;
+
+    let (mut app, root) = note_app("minc-autosave-tabs-status");
+    let mint = root.join("薄荷.md");
+    let tea = root.join("Recipes/茶.md");
+
+    // Auto-Save defaults to ON (AfterDelay), and Settings toggle switches Off <-> AfterDelay.
+    assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
+    assert!(app.switch_on(crate::layout::Setting::AutoSave));
+    assert!(!app.persistent_tabs());
+    app.open_path(&mint);
+    paint(&mut app);
+    assert!(app.hits.tabs.is_empty());
+
+    app.settings_toggle(crate::layout::Setting::AutoSave);
+    assert_eq!(app.config.auto_save, Some(AutoSave::Off));
+    assert_eq!(app.effective_auto_save(), AutoSave::Off);
+    assert!(!app.switch_on(crate::layout::Setting::AutoSave));
+
+    app.settings_toggle(crate::layout::Setting::AutoSave);
+    assert_eq!(app.config.auto_save, Some(AutoSave::AfterDelay));
+    assert!(app.switch_on(crate::layout::Setting::AutoSave));
+
+    // Persistent Tabs keeps the tab bar visible even for 1 doc and opens sidebar clicks in new tabs.
+    app.settings_toggle(crate::layout::Setting::PersistentTabs);
+    assert!(app.persistent_tabs());
+    paint(&mut app);
+    assert_eq!(app.hits.tabs.len(), 1);
+    app.open_path(&tea);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.hits.tabs.len(), 2);
+
+    // Status state reflects Editing (auto-save ON), Unsaved (auto-save OFF), and Saved notice.
+    app.run(Command::Insert("hello ".into()));
+    paint(&mut app);
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.save_active();
+    app.wait_for_saves();
+    paint(&mut app);
+    let doc_id = app.editor.active().unwrap().id;
+    assert!(app.saved_notice_visible(doc_id));
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
+    let dir = sample_folder("ws-image-drop");
+    let root = dir.join("note-root");
+    let sub = root.join("notes");
+    std::fs::create_dir_all(&sub).unwrap();
+    let note = sub.join("post.md");
+    std::fs::write(&note, "# Post\n\n").unwrap();
+    let internal_img = root.join("local.png");
+    let external_dir = dir.join("outside");
+    std::fs::create_dir_all(&external_dir).unwrap();
+    let external_img = external_dir.join("cover.png");
+    let png = include_bytes!("../../../../../plinth-preview/testdata/red-8x8.jpg");
+    std::fs::write(&internal_img, png).unwrap();
+    std::fs::write(&external_img, png).unwrap();
+
+    let mut app = blank_app(false);
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&root);
+    app.open_path(&note);
+    paint(&mut app);
+
+    // Set workspace attachments folder in .plinth/config.json via settings.
+    app.open_settings();
+    app.settings_show_page(crate::layout::SettingsPage::Workspace);
+    paint(&mut app);
+    let settings_layout = app.settings_layout();
+    let row_y = settings_layout
+        .row(crate::layout::Setting::WorkspaceImageFolder)
+        .unwrap()
+        .control
+        .y;
+    let max_scroll = app.settings_scroll_area().1;
+    app.settings.scroll = (row_y - settings_layout.body.y - 40.0).clamp(0.0, max_scroll);
+    paint(&mut app);
+    click_part(
+        &mut app,
+        crate::layout::SettingsPart::Field(crate::layout::Setting::WorkspaceImageFolder),
+    );
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("attachments")
+    });
+    app.settings_commit_field();
+    app.close_settings();
+    paint(&mut app);
+    assert_eq!(app.panels.project_image_folder.as_deref(), Some("attachments"));
+
+    let editor = app.layout.editor;
+    let center = (editor.x + editor.w / 2.0, editor.y + editor.h / 2.0);
+    app.on_mouse_move(center.0, center.1);
+
+    // Hovering & dropping an external image embeds it into workspace attachments folder without deleting original.
+    app.hover_file(&external_img);
+    assert_eq!(app.file_hover(), Some(&crate::app::DropZone::EmbedImage));
+    app.drop_file_at(&external_img, center.0, center.1);
+    assert!(external_img.exists());
+    assert!(root.join("attachments/cover.png").exists());
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+            .contains("![cover](../attachments/cover.png)")
+    );
+    assert_eq!(app.editor.documents.len(), 1);
+
+    // Dropping an internal workspace image references it in place without copying.
+    app.run(Command::Insert("\n".into()));
+    app.drop_file_at(&internal_img, center.0, center.1);
+    assert!(internal_img.exists());
+    assert!(!root.join("attachments/local.png").exists());
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+            .contains("![local](../local.png)")
+    );
+    assert_eq!(app.editor.documents.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

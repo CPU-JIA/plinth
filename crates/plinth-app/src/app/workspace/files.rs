@@ -3,6 +3,8 @@
 //! 系统文件面板由 [`Pick`] 描述用途，[`App::pick`] 弹出，选择结果经事件循环回到
 //! [`App::on_picked`]。保存有界面线程与后台两条路径，后台保存见 `background_save.rs`。
 
+use std::io;
+
 use web_time::{Duration, Instant};
 
 use plinth_config::AutoSave;
@@ -256,14 +258,24 @@ impl App {
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]）。
     pub(in crate::app) fn open_file(&mut self, path: &Path, preview: bool) -> bool {
+        self.open_file_with(path, preview, false)
+    }
+
+    pub(in crate::app) fn open_file_with(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        force_new_tab: bool,
+    ) -> bool {
         if self.is_folder(path) {
             self.open_folder(path);
             return true;
         }
 
         let writing = self.writing_workspace();
-        let multi_tab = writing && self.editor.documents.len() > 1;
-        let pristine_untitled = if multi_tab {
+        let multi_tab =
+            force_new_tab || (writing && (self.persistent_tabs() || self.editor.documents.len() > 1));
+        let pristine_untitled = if multi_tab && !force_new_tab {
             let canonical = plinth_editor::canonical_path(path);
             let already_open = self
                 .editor
@@ -369,7 +381,7 @@ impl App {
         if closing.is_empty() {
             return true;
         }
-        if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
+        if self.effective_auto_save() == AutoSave::Off {
             for &id in &closing {
                 self.wait_for_save(id);
             }
@@ -733,9 +745,124 @@ impl App {
         self.request_redraw();
     }
 
-    /// 新建标签页（保留已有标签页，不关闭当前文档），切入多标签模式并聚焦新笔记。
+    /// 按纯 `.md` 模板内容新建未命名笔记。
+    pub(in crate::app) fn new_file_from_template(&mut self, content: &str) {
+        if !self.prepare_writing_switch(None, Some(CloseRequest::NewFile)) {
+            return;
+        }
+        self.editor.new_untitled_note();
+        if !content.is_empty() {
+            self.run_source_edit(plinth_editor::Command::Insert(content.to_owned()));
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = plinth_core::Selection::point(0);
+                doc.history.seal();
+            }
+        }
+        self.focus = Focus::Editor;
+        self.relayout();
+        if self.markdown_live() {
+            self.start_live_editing();
+            self.reset_blink();
+        }
+        self.request_redraw();
+    }
+
+    /// 返回新建笔记应落入的目录：正在浏览书库子目录时取该子目录，否则取当前文档所在的
+    /// 工作区子目录，最后回退到工作区根目录；无工作区时返回 `None`。
+    pub(in crate::app) fn current_note_dir(&self) -> Option<PathBuf> {
+        let root = self.editor.root()?;
+        let root_canon = plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        if self.library_shown()
+            && let Some(folder) = self.library.folder.as_deref()
+        {
+            let folder_canon =
+                plinth_config::files::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+            if folder_canon.starts_with(&root_canon) {
+                return Some(folder_canon);
+            }
+        }
+        if let Some(dir) = self
+            .editor
+            .active()
+            .and_then(|doc| doc.path.as_deref())
+            .and_then(Path::parent)
+        {
+            let dir_canon =
+                plinth_config::files::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            if dir_canon.starts_with(&root_canon) {
+                return Some(dir_canon);
+            }
+        }
+        if let Some(ws) = self.editor.workspace.as_ref() {
+            let dir = ws.target_dir();
+            let dir_canon =
+                plinth_config::files::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if dir_canon.starts_with(&root_canon) {
+                return Some(dir_canon);
+            }
+        }
+        Some(root_canon)
+    }
+
+    /// 直接在 `dir` 中创建一篇空笔记（`untitled.md` / `untitled-2.md` …）并在编辑区打开；
+    /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
+    pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return false;
+        };
+        let created = (|| {
+            let root = plinth_config::files::canonicalize(&root)?;
+            let dir = plinth_config::files::canonicalize(&dir)?;
+            if !dir.starts_with(&root) {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            for n in 1..=1000 {
+                let name = if n == 1 {
+                    "untitled.md".to_owned()
+                } else {
+                    format!("untitled-{n}.md")
+                };
+                match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, &[]) {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    result => return result,
+                }
+            }
+            Err(io::Error::from(io::ErrorKind::AlreadyExists))
+        })();
+        match created {
+            Ok(path) => {
+                if let Some(ws) = &mut self.editor.workspace {
+                    ws.created(&path);
+                }
+                self.picker_touched(vec![path.clone()]);
+                self.library_paths_changed(false, std::slice::from_ref(&path));
+                self.open_then_with(&path, false, new_tab, |app| {
+                    if app.markdown_live() {
+                        app.start_live_editing();
+                        app.reset_blink();
+                    }
+                });
+                true
+            }
+            Err(error) => {
+                self.flash(t!(
+                    "workspace-library-create-failed",
+                    error = error.to_string()
+                ));
+                false
+            }
+        }
+    }
+
+    /// 新建标签页（保留已有标签页，不关闭当前文档），优先在当前目录创建 `.md` 笔记文件；
+    /// 无工作区时回退到未命名草稿标签。
     pub(in crate::app) fn new_tab(&mut self) {
         self.auto_save_active();
+        if let Some(dir) = self.current_note_dir()
+            && self.create_note_in_dir(dir, true)
+        {
+            return;
+        }
         self.editor.new_untitled_note();
         self.focus = Focus::Editor;
         self.relayout();
@@ -793,11 +920,14 @@ impl App {
         }
     }
 
-    /// 设置什么时候自动保存。
-    pub(in crate::app) fn set_auto_save(&mut self, choice: AutoSave) {
-        self.config.auto_save = Some(choice);
-        self.save_config();
-        self.request_redraw();
+    /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
+    pub(crate) fn effective_auto_save(&self) -> AutoSave {
+        self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
+    }
+
+    /// 是否开启「常驻标签页」：即使只有一篇文档也显示标签栏，侧栏点击在新标签页打开。
+    pub(crate) fn persistent_tabs(&self) -> bool {
+        self.config.ui_persistent_tabs == Some(true)
     }
 
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
@@ -815,8 +945,9 @@ impl App {
         }
 
         let writing = self.writing_workspace();
+        let auto_save = self.effective_auto_save();
         let watch = &mut self.auto_save_watch;
-        if self.config.auto_save != Some(AutoSave::AfterDelay) {
+        if auto_save != AutoSave::AfterDelay {
             watch.due = None;
             return None;
         }
@@ -866,7 +997,7 @@ impl App {
     /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
     /// 时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
-        if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
+        if self.effective_auto_save() == AutoSave::Off {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -1040,6 +1171,7 @@ impl App {
             Ok(()) => {
                 self.save_document_attribution(id, lock.as_ref());
                 drop(lock);
+                self.mark_document_saved(id);
                 if !quiet && !self.writing_workspace() {
                     self.flash(t!("workspace-saved", name = name));
                 }

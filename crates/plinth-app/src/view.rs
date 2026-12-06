@@ -34,7 +34,6 @@ mod note_property;
 mod overlays;
 #[cfg(all(test, unix))]
 pub(crate) use overlays::NOTICE_TEXT_X;
-mod perf_hud;
 mod popup_menu;
 pub(crate) mod preview;
 pub(crate) mod settings;
@@ -291,7 +290,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     {
         app.frame.backdrop.capture(frame, frame.bounds(), ());
     }
-    app.hits.perf_hud = None;
     dialog::draw_ghost(app, frame);
     if dialog_open {
         app.overlays.tooltip.link.take();
@@ -312,7 +310,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.settings.motion.is_some() {
         settings::draw(app, frame);
     }
-    app.hits.perf_hud = perf_hud::draw(app, frame);
 
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。
@@ -390,6 +387,7 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
             };
             area
         }
+        Some(DropZone::EmbedImage) => l.editor,
         Some(DropZone::Open(None)) => Rect::new(
             l.top_bar.x,
             l.top_bar.y,

@@ -80,24 +80,31 @@ pub(crate) fn detect_clipboard_ai_hint(
 }
 
 impl App {
-    /// 重新读取当前工作区 `.plinth/config.json` 中的 `attribution` 开关缓存。
-    pub(in crate::app) fn refresh_project_attribution(&mut self) {
-        let root = if self.settings.standalone {
+    /// 返回读写工作区 `.plinth/config.json` 所用的根目录（独立设置窗口优先取关联项目）。
+    pub(crate) fn workspace_config_root(&self) -> Option<&Path> {
+        if self.settings.standalone {
             self.settings.project.0.as_deref()
         } else {
             self.editor.root()
-        };
-        let Some(root) = root else {
+        }
+    }
+
+    /// 重新读取当前工作区 `.plinth/config.json` 中的项目级配置缓存（`attribution` 与附件目录）。
+    pub(in crate::app) fn refresh_project_attribution(&mut self) {
+        let Some(root) = self.workspace_config_root() else {
             self.attribution.project_enabled = None;
             self.attribution.project_show_highlights = None;
+            self.panels.project_image_folder = None;
             return;
         };
         if let Some((project, _)) = Config::load_project(root) {
             self.attribution.project_enabled = project.attribution_enabled;
             self.attribution.project_show_highlights = project.attribution_show_highlights;
+            self.panels.project_image_folder = project.markdown_image_folder;
         } else {
             self.attribution.project_enabled = None;
             self.attribution.project_show_highlights = None;
+            self.panels.project_image_folder = None;
         }
     }
 

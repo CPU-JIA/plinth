@@ -76,7 +76,7 @@ impl App {
         let open_after = self.config.import_open_after.unwrap_or(true);
         let options = ImportOptions {
             source: format.to_source(),
-            assets_dir: resolve_import_assets_dir(self.config.markdown_image_folder.as_deref()),
+            assets_dir: resolve_import_assets_dir(self.effective_image_folder_setting()),
             localize_images,
             normalize_wikilinks: false,
         };

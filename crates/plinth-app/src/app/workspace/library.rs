@@ -545,44 +545,7 @@ impl App {
 
     /// 同 Quiet MD 的卡片加号：直接在该目录创建并打开一篇笔记。
     fn create_folder_note(&mut self, dir: PathBuf) {
-        let Some(root) = self.library_root().map(Path::to_path_buf) else {
-            return;
-        };
-        let created = (|| {
-            if plinth_config::files::canonicalize(&dir)? != dir || !dir.starts_with(&root) {
-                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-            }
-            for n in 1..=1000 {
-                let name = if n == 1 {
-                    "untitled.md".to_owned()
-                } else {
-                    format!("untitled-{n}.md")
-                };
-                match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, &[]) {
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                    result => return result,
-                }
-            }
-            Err(io::Error::from(io::ErrorKind::AlreadyExists))
-        })();
-        match created {
-            Ok(path) => {
-                if let Some(ws) = &mut self.editor.workspace {
-                    ws.created(&path);
-                }
-                self.picker_touched(vec![path.clone()]);
-                self.library_paths_changed(false, std::slice::from_ref(&path));
-                self.open_path_then(&path, |app| {
-                    if app.markdown_live() {
-                        app.start_live_editing();
-                    }
-                });
-            }
-            Err(error) => self.flash(t!(
-                "workspace-library-create-failed",
-                error = error.to_string()
-            )),
-        }
+        let _ = self.create_note_in_dir(dir, false);
     }
 
     /// 切换目录时保留展开状态，再次选中当前目录时只切换侧栏的展开状态。
