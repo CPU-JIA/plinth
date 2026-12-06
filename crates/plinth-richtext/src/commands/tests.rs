@@ -298,3 +298,39 @@ fn list_backspace_and_tab_shift_preserve_clean_markers_and_numbering() {
         .expect("Tab 应能将 2. 缩进为子项");
     assert_eq!(apply_plan(shift_src, &plan), "1. 甲\n   1. 乙\n2. 丙\n");
 }
+
+#[test]
+fn select_all_two_stage_handles_paragraph_cell_fenced_and_frontmatter() {
+    let doc = "---\ntitle: demo\n---\n\nFirst block\n\n| Col1 | Col2 |\n| --- | --- |\n| cell text | other |\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n";
+    let rope = Rope::from_str(doc);
+    let parsed = markdown::parse(doc);
+    let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
+    let body_start = rope.byte_to_char(doc.find("First").unwrap());
+
+    // 1. 段落中首次全选只选中当前段落，再次全选扩展到正文全部
+    let p_at = doc.find("block").unwrap();
+    let p_leaf = bridge.leaf_at(p_at).unwrap();
+    let p_char = rope.byte_to_char(p_at);
+    let s1 = plan_select_all(&rope, Some(&p_leaf), Selection::point(p_char), body_start);
+    assert_eq!(rope.slice(s1.range()).to_string(), "First block");
+    let s2 = plan_select_all(&rope, Some(&p_leaf), s1, body_start);
+    assert_eq!(s2.range(), body_start..rope.len_chars());
+
+    // 2. 表格单元格中首次全选仅选中格内文字，再次全选扩展到正文全部
+    let c_at = doc.find("cell text").unwrap() + 2;
+    let c_leaf = bridge.leaf_at(c_at).unwrap();
+    let c_char = rope.byte_to_char(c_at);
+    let c1 = plan_select_all(&rope, Some(&c_leaf), Selection::point(c_char), body_start);
+    assert_eq!(rope.slice(c1.range()).to_string(), "cell text");
+    let c2 = plan_select_all(&rope, Some(&c_leaf), c1, body_start);
+    assert_eq!(c2.range(), body_start..rope.len_chars());
+
+    // 3. 围栏代码块中首次全选只选中代码正文，再次全选扩展到正文全部
+    let f_at = doc.find("let a").unwrap();
+    let f_leaf = bridge.leaf_at(f_at).unwrap();
+    let f_char = rope.byte_to_char(f_at);
+    let f1 = plan_select_all(&rope, Some(&f_leaf), Selection::point(f_char), body_start);
+    assert_eq!(rope.slice(f1.range()).to_string(), "let a = 1;\nlet b = 2;");
+    let f2 = plan_select_all(&rope, Some(&f_leaf), f1, body_start);
+    assert_eq!(f2.range(), body_start..rope.len_chars());
+}

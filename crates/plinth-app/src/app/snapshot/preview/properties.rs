@@ -4,18 +4,14 @@ use super::*;
 
 #[test]
 fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
-    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-    use plinth_preview::markdown::properties::{Kind, PROPERTY};
-    let source = "---\nkind: 文章 # 原注释\nauthor:\n  - Dan Abramov\ntags:\n  - 技术\ncomplex: {a: 2}\n---\n\n正文 **保留**\n";
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+    use plinth_preview::markdown::properties::PROPERTY;
+    use plinth_preview::markdown::properties::path::ValueKind;
+    let source = "---\nkind: 文章 # 原注释\nauthor:\n  - Dan Abramov\ntags:\n  - 技术\ncomplex: {a: 2} # 别动\n---\n\n正文 **保留**\n";
     let (mut app, dir) = live_doc("md-properties-form", source);
-    let root = app.library_root().unwrap().to_path_buf();
-    std::fs::create_dir_all(root.join(".obsidian")).unwrap();
-    std::fs::write(
-        root.join(".obsidian/types.json"),
-        r#"{"types":{"kind":"select"}}"#,
-    )
-    .unwrap();
-    app.property_types_changed(false, &[root.join(".obsidian/types.json")]);
+
+    // Clicking any top-level property type icon opens the unified 6-type YAML menu
+    // grouped under `Convert to` / `Reset to` plus `Insert above` / `Insert below`.
     let hit = app
         .hits
         .markdown_links
@@ -26,39 +22,52 @@ fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
     super::click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
     assert!(matches!(
         app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(MenuTarget::NoteProperty(menu)) if menu.index == Some(0)
+        Some(MenuTarget::NoteProperty(menu))
+            if menu.index == Some(0) && menu.value_kind == Some(ValueKind::String)
     ));
-    app.run_menu_command(MenuCommand::EditProperty);
-    let dialog = app.overlays.form_dialog.as_mut().unwrap();
-    assert!(
-        matches!(&dialog.kind, crate::app::dialog::FormKind::Property(edit) if edit.kind == Kind::Select)
-    );
-    dialog.name.set_text("教程");
-    dialog.second.set_text("文章，教程，工具");
-    app.submit_form_dialog();
-    assert!(app.overlays.form_dialog.is_none());
-    let expected = source.replace("kind: 文章", "kind: \"教程\"");
-    assert_eq!(doc_text(&app), expected);
+    let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
+    assert!(matches!(&entries[0], MenuEntry::Heading(_)));
+    assert!(entries.contains(&MenuEntry::Item(
+        MenuCommand::PropertyNestedType(ValueKind::Object),
+        true
+    )));
+    assert!(entries.contains(&MenuEntry::Item(
+        MenuCommand::PropertyNestedInsert(-1),
+        true
+    )));
+    assert!(entries.contains(&MenuEntry::Item(MenuCommand::PropertyNestedInsert(1), true)));
+
+    // Convert top-level scalar `kind` into an Object and verify sibling comments stay intact.
+    app.run_menu_command(MenuCommand::PropertyNestedType(ValueKind::Object));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("kind: {value: 文章}"));
+    assert!(doc_text(&app).contains("complex: {a: 2} # 别动"));
+
+    // Undo restores the original YAML header; Redo reapplies and persists cleanly to disk.
     app.run(plinth_editor::Command::Undo);
     assert_eq!(doc_text(&app), source);
     app.run(plinth_editor::Command::Redo);
+    let expected = doc_text(&app);
     let id = app.editor.active().unwrap().id;
     assert!(app.save_document(id, None));
     assert_eq!(
         std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
         expected
     );
-    let spec = app
-        .state
-        .note_property_schema
-        .get(root.to_str().unwrap())
+
+    // Top-level `Insert above` inserts a blank sibling property before `kind`.
+    settle(&mut app);
+    let hit = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, target)| target == &format!("{PROPERTY}type:0"))
         .unwrap()
-        .as_object()
-        .unwrap()["kind"]
-        .as_object()
-        .unwrap();
-    assert_eq!(spec["kind"].as_str(), Some("select"));
-    assert_eq!(spec["options"].as_array().unwrap().len(), 3);
+        .0;
+    super::click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
+    app.run_menu_command(MenuCommand::PropertyNestedInsert(-1));
+    assert!(doc_text(&app).starts_with("---\nproperty: \"\"\nkind:"));
+
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -314,8 +323,26 @@ fn property_list_reserves_inline_editing_space_in_a_narrow_note() {
             .unwrap()
             .0
     };
-    let (add, fields, source) = (hit(&app, ADD), hit(&app, FIELDS), hit(&app, SOURCE));
-    assert!(add.right() <= fields.x && fields.right() <= source.x);
+    let (add, source) = (hit(&app, ADD), hit(&app, SOURCE));
+    assert!(add.y > source.bottom(), "add={add:?}, source={source:?}");
+    assert!(
+        !app.hits.markdown_links.iter().any(|(_, url)| url == FIELDS),
+        "fields mode only shows SOURCE toggle in header"
+    );
+    super::click(
+        &mut app,
+        (source.x + source.w * 0.5, source.y + source.h * 0.5),
+    );
+    settle(&mut app);
+    let _fields_btn = hit(&app, FIELDS);
+    let fields_idx = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url)| url == FIELDS)
+        .unwrap();
+    app.open_markdown_link(fields_idx);
+    settle(&mut app);
     let plus = hit(&app, &format!("{PROPERTY}list:3"));
     let chip = hit(&app, &format!("{PROPERTY}item:3:0"));
     assert!(plus.y >= chip.bottom());
@@ -352,6 +379,7 @@ fn adding_properties_to_a_note_without_yaml_does_not_change_the_body() {
     assert!(
         app.preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .unwrap()
@@ -359,4 +387,136 @@ fn adding_properties_to_a_note_without_yaml_does_not_change_the_body() {
             .is_some()
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn datetime_preserves_time_and_wikilink_navigates_on_cmd_click() {
+    use crate::app::PickerPart;
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::preview::markdown::properties::popup::CalendarPart;
+    use plinth_preview::markdown::properties::path::ValueKind;
+    use plinth_preview::markdown::properties::{ADD, Kind, PROPERTY};
+
+    let dir = sample_folder("md-properties-datetime-link");
+    let target = dir.join("TargetNote.md");
+    std::fs::write(&target, "# Target Note\n").unwrap();
+    let live = dir.join("LIVE.md");
+    let source = "---\nscheduled: 2026-12-05 14:30\nrelated: \"[[TargetNote]]\"\n---\n\n正文\n";
+    std::fs::write(&live, source).unwrap();
+
+    let mut app = app_with(&live, true);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let center = |r: plinth_render::Rect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+    let value_hit = |app: &App, index| {
+        app.hits
+            .markdown_links
+            .iter()
+            .find(|(_, link)| link == &format!("{PROPERTY}{index}"))
+            .unwrap()
+            .0
+    };
+
+    // DateTime opens calendar popover and preserves ` 14:30` suffix when choosing another day.
+    let dt_rect = value_hit(&app, 0);
+    super::click(&mut app, center(dt_rect));
+    settle(&mut app);
+    assert_eq!(
+        app.overlays.picker.property.as_ref().unwrap().kind(),
+        Kind::Date
+    );
+    let day_12 = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, p)| *p == PickerPart::PropertyCalendar(CalendarPart::Day(12)))
+        .unwrap()
+        .0;
+    super::click(&mut app, center(day_12));
+    assert!(doc_text(&app).contains("scheduled: \"2026-12-12 14:30\""));
+
+    settle(&mut app);
+
+    // `+ Add property` menu lists the 6 pure YAML types and adds via inline key input.
+    let add_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, link)| link == ADD)
+        .unwrap()
+        .0;
+    super::click(&mut app, center(add_rect));
+    let add_entries = &app.overlays.context_menu.as_ref().unwrap().entries;
+    assert_eq!(add_entries.len(), 6);
+    app.run_menu_command(MenuCommand::PropertyAddKind(ValueKind::Null));
+    app.edit_field(|f| f.insert("nullable"));
+    app.accept_property_picker();
+    assert!(doc_text(&app).contains("nullable: null"));
+
+    settle(&mut app);
+
+    // Cmd-clicking a `[[TargetNote]]` property navigates to TargetNote.md.
+    let link_rect = value_hit(&app, 1);
+    app.pointer.modifiers = command_modifiers();
+    super::click(&mut app, center(link_rect));
+    app.pointer.modifiers = Default::default();
+    let expected = plinth_config::files::canonicalize(&target).unwrap();
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(expected.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn yaml_fence_paste_into_a_note_without_properties_is_atomic() {
+    let original = "正文 🦀\r\n";
+    let (mut app, dir) = live_doc("property-fence-paste", original);
+    app.clipboard.copied = Some("\x60\x60\x60yaml\nname: new\n\x60\x60\x60".into());
+    app.paste_property_yaml();
+    assert_eq!(doc_text(&app), "---\r\nname: new\r\n---\r\n\r\n正文 🦀\r\n");
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_property_picker_releases_slash_overlay_during_preedit() {
+    use crate::app::preview::markdown::properties::popup::PropertyInput;
+    use plinth_richtext::overlay::{ActiveOverlay, ControlOverlay};
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = live_doc("property-replaces-slash", "---\nname: 原文\n---\n\n");
+    app.run(plinth_editor::Command::DocEnd { extend: false });
+    app.start_live_editing();
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("/".into()));
+    app.track_suggest();
+    paint(&mut app);
+    assert!(app.hits.suggest_card.is_some());
+    app.on_ime(winit::event::Ime::Preedit("zhong".into(), Some((5, 5))));
+    for key in [NamedKey::Space, NamedKey::Enter, NamedKey::Escape] {
+        assert!(!app.suggest_key(&Key::Named(key)));
+    }
+    assert!(app.preview.markdown.suggest.at.is_some());
+    app.on_ime(winit::event::Ime::Preedit(String::new(), None));
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
+    let index = app
+        .hits
+        .markdown_controls
+        .keys()
+        .copied()
+        .find(|&index| {
+            app.hits.property_control(index) == Some(&PropertyControl::Row(0, RowAction::Value))
+        })
+        .unwrap();
+    let rect = app.hits.markdown_links[index].0;
+    app.open_property_value(0, rect, PropertyInput::Value);
+    assert!(app.preview.markdown.suggest.at.is_none());
+    assert!(
+        matches!(app.preview.markdown.session.overlays.active, ActiveOverlay::Control(control) if control.kind == ControlOverlay::Picker)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

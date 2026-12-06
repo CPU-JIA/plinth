@@ -59,6 +59,7 @@ impl Cx<'_, '_> {
             weight: heading.weight,
             size,
             bold: true,
+            strike: false,
             color: self.colors.elements.headings[index].unwrap_or(color),
             line: heading.line_height,
             align: match heading.align {
@@ -156,6 +157,7 @@ impl Cx<'_, '_> {
                 self.colors.elements.quote_bar.unwrap_or(self.colors.border),
                 Env {
                     color: self.colors.elements.quote_text.unwrap_or(self.colors.muted),
+                    strike: false,
                     ..env
                 },
                 0.0,
@@ -190,13 +192,7 @@ impl Cx<'_, '_> {
         let mut top = y + pad_y;
         let mut title_baseline = None;
         if let Some(alert) = alert {
-            let title = match alert {
-                Alert::Note => "Note",
-                Alert::Tip => "Tip",
-                Alert::Important => "Important",
-                Alert::Warning => "Warning",
-                Alert::Caution => "Caution",
-            };
+            let title = alert.title();
             let inline = Inline {
                 text: title.to_owned(),
                 runs: vec![plinth_preview::markdown::Run {
@@ -207,11 +203,36 @@ impl Cx<'_, '_> {
             };
             let para = Para {
                 bold: true,
+                strike: false,
                 color: bar_color,
                 ..para
             };
-            let flow = self.flow(&inline, inner, top, room, para, &mut out.items);
+            let icon_room = (base * 1.25).round();
+            let flow = self.flow(
+                &inline,
+                inner + icon_room,
+                top,
+                (room - icon_room).max(1.0),
+                para,
+                &mut out.items,
+            );
             title_baseline = flow.first_baseline;
+            let cy = title_baseline.map_or(top + base * 0.55, |b| b - base * 0.34);
+            let cx = inner + base * 0.42;
+            out.items
+                .push(callout_icon(alert, cx, cy, base * 0.85, bar_color));
+            let title_w = self.frame.measure(FontKind::Body, base, title) + icon_room + 10.0;
+            let rel_hint = first_block_source(blocks).unwrap_or(0);
+            out.items.push(Item::Link {
+                rect: Rect::new(
+                    inner - 3.0,
+                    top - 2.0,
+                    title_w.min(room + 3.0),
+                    flow.height + 4.0,
+                ),
+                url: format!("{CALLOUT}{rel_hint}").into(),
+                underline: None,
+            });
             top += flow.height + if blocks.is_empty() { 0.0 } else { base * 0.25 };
         }
         let previous_blank_origin = self.raw.as_mut().map(|raw| {
@@ -358,6 +379,7 @@ impl Cx<'_, '_> {
             weight: None,
             size: self.base,
             bold: false,
+            strike: env.strike,
             color: env.color,
             line: self.line_height,
             align: Align::None,
@@ -678,6 +700,11 @@ fn hash_inline_content(inline: &Inline, h: &mut u64) {
 
 /// 计算单条列表项与原文偏移无关的内容哈希（仅针对常见段落/标题项，嵌套复杂块返回 `None`）。
 pub(crate) fn list_item_content_hash(item: &ListItem) -> Option<u64> {
+    if let Some(meta) = &item.meta
+        && meta.is_plain_line()
+    {
+        return Some(meta.hash);
+    }
     let mut h = 14_695_981_039_346_656_037u64;
     h ^= u64::from(item.bare);
     h = h.wrapping_mul(1_099_511_628_211);
@@ -996,6 +1023,17 @@ impl LaidBlock {
             .collect()
     }
 
+    /// 返回指定属性控件在块内的上边缘和高度。
+    pub fn property_control_box(
+        &self,
+        wanted: &plinth_preview::markdown::properties::control::PropertyControl,
+    ) -> Option<(f32, f32)> {
+        self.items.iter().find_map(|item| match item {
+            Item::Control { rect, handle } if handle == wanted => Some((rect.y, rect.h)),
+            _ => None,
+        })
+    }
+
     /// 返回块里第一个指向 `url` 的链接的上边缘和高度（块里的坐标，逻辑像素）。
     pub fn link_box(&self, url: &str) -> Option<(f32, f32)> {
         let kept = self.shed.iter().flat_map(|shed| shed.links.iter());
@@ -1214,4 +1252,48 @@ impl LaidBlock {
         );
         out.sort_unstable();
     }
+}
+
+/// 提示块标题（图标 + 标题文字）控件链接前缀，后接提示块内容在当前顶层块中的参考字节偏移。
+pub const CALLOUT: &str = "\u{1}callout:";
+
+fn callout_icon(alert: Alert, cx: f32, cy: f32, size: f32, color: Color) -> Item {
+    let r = size * 0.44;
+    let strokes = match alert {
+        Alert::Note => vec![
+            Stroke::Circle(cx, cy, r),
+            Stroke::Line(cx, cy - r * 0.42, cx, cy - r * 0.40),
+            Stroke::Line(cx, cy - r * 0.05, cx, cy + r * 0.48),
+        ],
+        Alert::Tip => vec![
+            Stroke::Circle(cx, cy - r * 0.12, r * 0.62),
+            Stroke::Line(cx - r * 0.28, cy + r * 0.72, cx + r * 0.28, cy + r * 0.72),
+            Stroke::Line(cx - r * 0.2, cy + r * 0.96, cx + r * 0.2, cy + r * 0.96),
+        ],
+        Alert::Important => vec![
+            Stroke::Circle(cx, cy, r),
+            Stroke::Line(cx, cy - r * 0.46, cx, cy + r * 0.12),
+            Stroke::Line(cx, cy + r * 0.42, cx, cy + r * 0.45),
+        ],
+        Alert::Warning => vec![
+            Stroke::Line(cx, cy - r, cx + r * 0.96, cy + r * 0.82),
+            Stroke::Line(cx + r * 0.96, cy + r * 0.82, cx - r * 0.96, cy + r * 0.82),
+            Stroke::Line(cx - r * 0.96, cy + r * 0.82, cx, cy - r),
+            Stroke::Line(cx, cy - r * 0.34, cx, cy + r * 0.22),
+            Stroke::Line(cx, cy + r * 0.5, cx, cy + r * 0.53),
+        ],
+        Alert::Caution => vec![
+            Stroke::Line(cx - r * 0.45, cy - r, cx + r * 0.45, cy - r),
+            Stroke::Line(cx + r * 0.45, cy - r, cx + r, cy - r * 0.45),
+            Stroke::Line(cx + r, cy - r * 0.45, cx + r, cy + r * 0.45),
+            Stroke::Line(cx + r, cy + r * 0.45, cx + r * 0.45, cy + r),
+            Stroke::Line(cx + r * 0.45, cy + r, cx - r * 0.45, cy + r),
+            Stroke::Line(cx - r * 0.45, cy + r, cx - r, cy + r * 0.45),
+            Stroke::Line(cx - r, cy + r * 0.45, cx - r, cy - r * 0.45),
+            Stroke::Line(cx - r, cy - r * 0.45, cx - r * 0.45, cy - r),
+            Stroke::Line(cx, cy - r * 0.46, cx, cy + r * 0.14),
+            Stroke::Line(cx, cy + r * 0.44, cx, cy + r * 0.47),
+        ],
+    };
+    Item::path(strokes, (size * 0.1).max(1.2), color)
 }

@@ -74,8 +74,28 @@ fn block_may_affect_boundary(block: &Block) -> bool {
     )
 }
 
-fn is_list(block: &Block) -> bool {
-    matches!(block, Block::List(..))
+fn continues_or_merges_list(window: &str, prev_ordered: bool) -> bool {
+    for line in window.split('\n') {
+        let content = line.trim_end_matches('\r');
+        if content.trim().is_empty() {
+            continue;
+        }
+        let bytes = content.as_bytes();
+        if matches!(bytes.first(), Some(b' ' | b'\t')) {
+            return true;
+        }
+        if !prev_ordered {
+            return matches!(bytes.first(), Some(b'-' | b'*' | b'+'))
+                && bytes.get(1).is_none_or(|b| matches!(b, b' ' | b'\t'));
+        }
+        let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+        return (1..=9).contains(&digits)
+            && matches!(bytes.get(digits), Some(b'.' | b')'))
+            && bytes
+                .get(digits + 1)
+                .is_none_or(|b| matches!(b, b' ' | b'\t'));
+    }
+    false
 }
 
 struct LocalPlan {
@@ -128,16 +148,13 @@ fn plan_local(
     let mut b0 = doc.ranges[..main]
         .partition_point(|r| r.end < old_edit.start)
         .min(main);
-    // 向前找到与前一块之间存在空行隔离的安全起点。
-    // 若紧邻前一块是列表，空行不能隔离列表（CommonMark 宽松列表与缩进续行会跨空行合并），继续向左扩展。
+    // 向前找到与前一块之间存在空行隔离的安全起点（含前一块为列表时先停在空行，稍后再校验首行是否续接列表）。
     while b0 > 0 {
-        if !is_list(&doc.blocks[b0 - 1]) || doc.has_toc {
-            let gap = doc.blank_rows.before(b0);
-            if !gap.is_empty() {
-                let gap_start = doc.blank_rows.offsets()[gap.start];
-                if gap_start < old_edit.start && gap_start >= prop_end {
-                    break;
-                }
+        let gap = doc.blank_rows.before(b0);
+        if !gap.is_empty() {
+            let gap_start = doc.blank_rows.offsets()[gap.start];
+            if gap_start < old_edit.start && gap_start >= prop_end {
+                break;
             }
         }
         b0 -= 1;
@@ -152,24 +169,17 @@ fn plan_local(
     };
 
     // 向后找到与后一块之间存在空行隔离的安全终点。
-    // 若后一块为列表（且非 `[TOC]` 生成的目录列表，可通过源文本是否以列表/缩进起头区分，
-    // 这里保守仅当当前或后一块是源码列表、即不以 `[` 起头或无 `doc.has_toc` 时扩展；
-    // 实际上 `[TOC]` 块不参与跨空行宽松列表合并，只需扩展真实源码列表）。
     let mut b1 = doc.ranges[..main]
         .partition_point(|r| r.start <= old_edit.end)
         .max(b0);
     while b1 < main {
         let gap = doc.blank_rows.before(b1);
         if !gap.is_empty() && doc.blank_rows.offsets()[gap.start] > old_edit.end {
-            let next_is_source_list = is_list(&doc.blocks[b1]) && !doc.has_toc;
-            if !next_is_source_list {
-                break;
-            }
+            break;
         }
         b1 += 1;
     }
-    // 若到达正文末尾且文末存在移位脚注（注意：在有脚注定义的文档里，若前面存在 `[TOC]` 导致
-    // 空行后块被向右吞并到列表，仅在最后一块直接到达 `main` 时才回退）。
+    // 若到达正文末尾且文末存在移位脚注，保守回退全文解析。
     if b1 == main && main < doc.blocks.len() {
         return None;
     }
@@ -188,8 +198,10 @@ fn plan_local(
     {
         return None;
     }
-    // 被替换的旧块若含代码块/公式/HTML/折叠块，保守回退全文解析。
-    if doc.blocks[b0..b1].iter().any(block_may_affect_boundary) {
+    let editing_closed_fence =
+        b1 == b0 + 1 && matches!(&doc.blocks[b0], Block::Code { fence: Some(_), .. });
+    // 被替换的旧块若含代码块/公式/HTML/折叠块（已闭合围栏代码块内部编辑除外），保守回退全文解析。
+    if !editing_closed_fence && doc.blocks[b0..b1].iter().any(block_may_affect_boundary) {
         return None;
     }
     let old_has_heading = doc.blocks[b0..b1]
@@ -207,14 +219,20 @@ fn plan_local(
     if b1 < main && !ends_with_blank_line(window_text.as_bytes()) {
         return None;
     }
+    if b0 > 0
+        && let Block::List(prev_start, _) = &doc.blocks[b0 - 1]
+        && continues_or_merges_list(&window_text, prev_start.is_some())
+    {
+        return None;
+    }
     if old_start == 0 && window_text.starts_with("---") {
         return None;
     }
-    if has_global_or_fence_syntax(&window_text) {
+    if !editing_closed_fence && has_global_or_fence_syntax(&window_text) {
         return None;
     }
     if doc.has_link_defs
-        && (window_text.contains('[')
+        && ((!editing_closed_fence && window_text.contains('['))
             || doc
                 .link_def_ranges
                 .iter()
@@ -229,8 +247,24 @@ fn plan_local(
         || local.has_link_defs
         || local.has_toc
         || local.blank_rows.before_len() != local.blocks.len()
-        || local.blocks.iter().any(block_may_affect_boundary)
     {
+        return None;
+    }
+    if editing_closed_fence {
+        if local.blocks.len() != 1
+            || !matches!(
+                local.blocks.first(),
+                Some(Block::Code { fence: Some(_), .. })
+            )
+            || !local
+                .ranges
+                .first()
+                .and_then(|r| window_text.get(r.clone()))
+                .is_some_and(super::transient::is_closed_fence_block)
+        {
+            return None;
+        }
+    } else if local.blocks.iter().any(block_may_affect_boundary) {
         return None;
     }
     if b1 < main {
@@ -239,10 +273,11 @@ fn plan_local(
         if local_last_end > next_start {
             return None;
         }
-        // 当后继块本身带前导缩进时，全文 `blank_rows.before(b1)` 的末尾偏移会落在缩进空格之前；
-        // 仅在后继块前导字符会影响空白行偏移或紧跟在列表后时回退全文解析。
-        if is_list(local.blocks.last().unwrap()) {
-            if is_list(&doc.blocks[b1]) {
+        // 当后继块与局部尾块为同类型列表（均有序或均无序），或后继块带前导缩进可能并入列表时回退全文解析。
+        if let Block::List(a_start, _) = local.blocks.last().unwrap() {
+            if let Block::List(b_start, _) = &doc.blocks[b1]
+                && a_start.is_some() == b_start.is_some()
+            {
                 return None;
             }
             let next_end = shift_byte(doc.ranges[b1].end, byte_delta);
@@ -334,6 +369,200 @@ pub fn reparse_local_in_place(
     )
 }
 
+pub(super) fn plain_list_content(raw: &str) -> Option<usize> {
+    let first = raw.trim_end_matches(['\r', '\n']);
+    // Only single-line text can be proved independent of the other items without reading them.
+    let (indent, _, content_at) = super::blocks::parse_list_marker_line(first)?;
+    let text = first.get(content_at..)?;
+    (indent == 0
+        && !text.is_empty()
+        && text == text.trim()
+        && text.chars().all(|ch| {
+            ch == ' '
+                || ch.is_alphanumeric()
+                || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
+        }))
+    .then_some(content_at)
+}
+
+fn shift_item(item: &mut super::Item, delta: isize) {
+    if let Some(meta) = &mut item.meta {
+        meta.range = shift_range(&meta.range, delta);
+    }
+    if item.task.is_some() {
+        item.task_source = shift_byte(item.task_source, delta);
+    }
+    for block in &mut item.blocks {
+        shift_block(block, delta);
+    }
+}
+
+fn shift_block(block: &mut Block, delta: isize) {
+    let inline = |inline: &mut super::Inline| {
+        inline.source = shift_byte(inline.source, delta);
+    };
+    match block {
+        Block::Paragraph(text) | Block::Heading(_, text) => inline(text),
+        Block::Code { map, fence, .. } => {
+            map.shift_source(delta);
+            if let Some(fence) = fence {
+                *fence = shift_byte(*fence, delta);
+            }
+        }
+        Block::Quote(_, children) | Block::Footnote(_, children) => {
+            for child in children {
+                shift_block(child, delta);
+            }
+        }
+        Block::List(_, items) => {
+            for item in items {
+                shift_item(item, delta);
+            }
+        }
+        Block::Table(_, rows, _) => rows.iter_mut().flatten().for_each(inline),
+        Block::Details {
+            summary, blocks, ..
+        } => {
+            inline(summary);
+            for child in blocks {
+                shift_block(child, delta);
+            }
+        }
+        Block::Math(_, at) | Block::Rule(Some(at)) => *at = shift_byte(*at, delta),
+        Block::Rule(None) => {}
+    }
+}
+
+/// 尝试增量更新一个独立的顶层列表项。遇到结构编辑时保留原解析结果，交给外层重解析。
+pub fn reparse_list_items_local(
+    doc: &mut Markdown,
+    old_edit: Range<usize>,
+    new_edit: Range<usize>,
+    new_len: usize,
+    slice: impl Fn(Range<usize>) -> String,
+    max_window_bytes: usize,
+) -> bool {
+    fn plan(
+        doc: &Markdown,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        new_len: usize,
+        slice: impl Fn(Range<usize>) -> String,
+        max_window_bytes: usize,
+    ) -> Option<(usize, usize, super::Item, LeafRange, usize, isize)> {
+        let delta = new.end as isize - old.end as isize;
+        if old.start != new.start
+            || old.start > old.end
+            || new.start > new.end
+            || old.end > doc.len
+            || new.end > new_len
+            || doc.len.checked_add_signed(delta)? != new_len
+            || doc.has_toc
+            || doc.has_link_defs
+        {
+            return None;
+        }
+        let ranges = &doc.ranges[..doc.blank_rows.before_len()];
+        let block_index = ranges.partition_point(|r| r.end <= old.start);
+        let base = ranges.get(block_index)?.start;
+        if old.start <= base || old.end >= ranges[block_index].end {
+            return None;
+        }
+        let Block::List(_, items) = &doc.blocks[block_index] else {
+            return None;
+        };
+        if items.len() < 3 || items.iter().any(|item| item.meta.is_none()) {
+            return None;
+        }
+        let rel = old.start - base;
+        let index = items
+            .partition_point(|item| item.meta.as_ref().is_some_and(|meta| meta.range.end < rel));
+        // Boundary items may also carry information about adjacent blocks or the list start.
+        if index == 0 || index + 1 >= items.len() {
+            return None;
+        }
+        let meta = items[index].meta.as_ref()?;
+        let start = base + meta.range.start;
+        let leaf_index = doc.leaves.partition_point(|leaf| leaf.range.end <= start);
+        let previous = doc.leaves.get(leaf_index)?;
+        let end = base + meta.range.end;
+        let read_end = end.max(previous.range.end);
+        let new_end = end.checked_add_signed(delta)?;
+        if !meta.plain_line
+            || old.end > end
+            || meta.range.len().max(new_end.checked_sub(start)?) > max_window_bytes
+        {
+            return None;
+        }
+        let raw = slice(start..read_end.checked_add_signed(delta)?);
+        let content_at = plain_list_content(&raw)?;
+        let text_end = start + raw.trim_end_matches(['\r', '\n']).len();
+        if new.start < start + content_at
+            || new.end > text_end
+            || old.end > text_end.checked_add_signed(-delta)?
+        {
+            return None;
+        }
+        let local = parse(&raw);
+        let [Block::List(_, items)] = local.blocks.as_slice() else {
+            return None;
+        };
+        let [item] = items.as_slice() else {
+            return None;
+        };
+        let [leaf] = local.leaves.as_slice() else {
+            return None;
+        };
+        let mut item = item.clone();
+        let shift = (start - base) as isize;
+        shift_item(&mut item, shift);
+        if new_end - start != raw.trim_end_matches(['\r', '\n']).len()
+            || item.meta.as_ref()?.range != (meta.range.start..shift_byte(meta.range.end, delta))
+        {
+            return None;
+        }
+        if previous.range.start != start + leaf.range.start
+            || previous.range.end > read_end
+            || shift_byte(previous.range.end, delta) != start + leaf.range.end
+        {
+            return None;
+        }
+        let leaf = LeafRange {
+            range: start + leaf.range.start..start + leaf.range.end,
+            prose: leaf.prose,
+            table: leaf.table,
+        };
+        Some((block_index, index, item, leaf, leaf_index, delta))
+    }
+    let Some((block_index, index, item, leaf, leaf_index, delta)) =
+        plan(doc, &old_edit, &new_edit, new_len, slice, max_window_bytes)
+    else {
+        return false;
+    };
+    let block = &mut doc.blocks[block_index];
+    let Block::List(_, items) = block else {
+        return false;
+    };
+    items[index] = item;
+    if delta != 0 {
+        for item in &mut items[index + 1..] {
+            shift_item(item, delta);
+        }
+        doc.ranges[block_index].end = shift_byte(doc.ranges[block_index].end, delta);
+        for range in &mut doc.ranges[block_index + 1..] {
+            *range = shift_range(range, delta);
+        }
+        for leaf in &mut doc.leaves[leaf_index + 1..] {
+            leaf.range = shift_range(&leaf.range, delta);
+        }
+        doc.blank_rows.shift_after(old_edit.end, delta);
+    }
+    doc.leaves[leaf_index] = leaf;
+    doc.hashes[block_index] = super::block_hash(block, None);
+    doc.len = new_len;
+    true
+}
+
 /// 在旧、新窗口均不超过 `max_window_bytes` 时尝试就地局部重解析。
 /// 窗口超限时在读取切片前返回 `false`，文档保持原样。
 pub fn reparse_local_bounded(
@@ -345,6 +574,16 @@ pub fn reparse_local_bounded(
     slice: impl Fn(Range<usize>) -> String,
     max_window_bytes: usize,
 ) -> bool {
+    if reparse_list_items_local(
+        doc,
+        old_edit.clone(),
+        new_edit.clone(),
+        new_len,
+        &slice,
+        max_window_bytes,
+    ) {
+        return true;
+    }
     let Some(plan) = plan_local(
         doc,
         old_edit,
@@ -489,6 +728,111 @@ pub fn reparse_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_list_item_fast_path_matches_full_parse_under_a_small_window() {
+        let mut source = String::from("intro\r\n\r\n");
+        for item in 0..550 {
+            use std::fmt::Write;
+            write!(source, "{}. 第{item}条记录 🦀\r\n", item + 7).unwrap();
+        }
+        source.push_str("\r\nend\r\n\r\n");
+        let mut doc = parse(&source);
+        let mut seed = 10u32;
+        for sample in 0..48 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let item = 1 + seed as usize % 548;
+            let prefix = format!("{}. 第{item}", item + 7);
+            let start = source.find(&prefix).unwrap() + prefix.len();
+            let insert = if sample % 2 == 0 { "新" } else { "abc" };
+            source.insert_str(start, insert);
+            assert!(reparse_list_items_local(
+                &mut doc,
+                start..start,
+                start..start + insert.len(),
+                source.len(),
+                |range| {
+                    assert!(range.len() < 64);
+                    source[range].to_owned()
+                },
+                64,
+            ));
+            assert_eq!(doc, parse(&source), "item {item}, sample {sample}");
+        }
+    }
+
+    #[test]
+    fn list_item_updates_preserve_nested_code_table_and_task_offsets() {
+        use std::fmt::Write;
+        let mut source = String::new();
+        for index in 0..550 {
+            writeln!(source, "- 第{index}条记录").unwrap();
+            match index % 5 {
+                1 => source.push_str("  - [x] child\n    - grandchild\n"),
+                2 => source.push_str("  ```text\n  literal\n  ```\n"),
+                3 => source.push_str("  | a | b |\n  | - | - |\n  | c | d |\n"),
+                _ => {}
+            }
+        }
+        let mut doc = parse(&source);
+        let mut seed = 1234u32;
+        for sample in 0..20 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let target = 5 + (seed as usize % 108) * 5;
+            let prefix = format!("- 第{target}");
+            let start = source.find(&prefix).unwrap() + prefix.len();
+            let insert = if sample % 2 == 0 { "新" } else { "abc" };
+            source.insert_str(start, insert);
+            assert!(reparse_list_items_local(
+                &mut doc,
+                start..start,
+                start..start + insert.len(),
+                source.len(),
+                |range| source[range].to_owned(),
+                64,
+            ));
+            assert_eq!(doc, parse(&source), "sample {sample}, item {target}");
+        }
+        let start = source.find("literal").unwrap();
+        source.insert(start, 'x');
+        assert!(!reparse_list_items_local(
+            &mut doc,
+            start..start,
+            start..start + 1,
+            source.len(),
+            |range| source[range].to_owned(),
+            64,
+        ));
+        let updated = reparse_local(
+            &doc,
+            start..start,
+            start..start + 1,
+            source.len(),
+            |byte| source[..byte].bytes().filter(|&b| b == b'\n').count(),
+            |range| source[range].to_owned(),
+        );
+        if let Some(updated) = updated {
+            assert_eq!(updated, parse(&source));
+        }
+    }
+
+    #[test]
+    fn item_fast_path_rejects_structure_and_scope_changes() {
+        let old = "- first\n- second\n- third\n";
+        let mut doc = parse(old);
+        let start = old.find("second").unwrap() + 3;
+        let mut new = old.to_owned();
+        new.insert(start, '\n');
+        assert!(!reparse_list_items_local(
+            &mut doc,
+            start..start,
+            start..start + 1,
+            new.len(),
+            |range| new[range].to_owned(),
+            64,
+        ));
+        assert_eq!(doc, parse(old));
+    }
 
     #[test]
     fn oversized_list_window_is_rejected_before_reading_the_source() {
@@ -712,5 +1056,49 @@ mod tests {
         let trailing_empty_item = "- 一级\n- \n\n段落\n";
         let at = trailing_empty_item.find("段落").unwrap();
         apply_and_check(trailing_empty_item, at..at, "**", true);
+    }
+
+    #[test]
+    fn incremental_reparse_handles_paragraphs_adjacent_to_lists_and_closed_fences() {
+        let doc = concat!(
+            "---\n",
+            "title: 测试\n",
+            "---\n\n",
+            "- 列表甲\n",
+            "- 列表乙\n\n",
+            "列表后的正文段落。\n\n",
+            "```rust\n",
+            "let x = 1;\n",
+            "```\n\n",
+            "- 无序一\n\n",
+            "1. 有序二\n",
+        );
+        // 带 YAML 头 + 列表之后的段落仍走局部增量解析，不回退整篇。
+        let at_para = doc.find("正文段落").unwrap();
+        apply_and_check(doc, at_para..at_para, "新增", true);
+
+        // 在紧跟列表的段落首字节插入 `- ` 时：包含前列表的窗口可直接得出与全文一致的结果。
+        let at_para_start = doc.find("列表后的正文段落").unwrap();
+        apply_and_check(doc, at_para_start..at_para_start, "- ", true);
+
+        // 在隔空行列表之后修改为缩进续行（`b0` 未包含前列表）时，安全回退全文解析并保持一致。
+        let indented_after_list = "- 列表甲\n\n前缀 正文段落。\n";
+        let at_prefix = indented_after_list.find("前缀").unwrap();
+        apply_and_check(indented_after_list, at_prefix..at_prefix, "    ", true);
+        let after_second_blank = "- 列表甲\n\n正文一。\n\n正文二。\n";
+        let at_first = after_second_blank.find("正文一").unwrap();
+        apply_and_check(after_second_blank, at_first..at_first, "  ", true);
+
+        // 编辑已闭合围栏代码块内部直接走局部增量解析；若把闭围栏删残则安全回退全文解析。
+        let at_code = doc.find("let x = 1;").unwrap() + "let x = 1".len();
+        apply_and_check(doc, at_code..at_code, "23", true);
+        let at_close = doc.rfind("```").unwrap();
+        apply_and_check(doc, at_close..at_close + 1, "", false);
+
+        // 不同类型列表（无序 + 有序）相邻时互不合并，各自保持独立增量解析。
+        let at_unordered = doc.find("无序一").unwrap();
+        apply_and_check(doc, at_unordered..at_unordered, "补充", true);
+        let at_ordered = doc.find("有序二").unwrap();
+        apply_and_check(doc, at_ordered..at_ordered, "补充", true);
     }
 }

@@ -137,6 +137,9 @@ impl App {
         }
         self.drag_terminal_tab(self.terminal.strip.along((x, y)));
 
+        if self.pointer.drag == Drag::None {
+            self.update_block_hover(x, y);
+        }
         let hover = self.hover_here(x, y);
         self.set_hover(hover);
         if self.terminal.link.is_some() || self.layout.terminal.contains(x, y) {
@@ -437,8 +440,22 @@ impl App {
             } => {}
             Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),
             Drag::MarkdownText => self.drag_markdown(x, y),
+            Drag::MarkdownLink {
+                start, click_count, ..
+            }
+            | Drag::MarkdownImage {
+                start, click_count, ..
+            } => {
+                if (x - start.0).hypot(y - start.1) > 4.0 {
+                    self.click_markdown(start.0, start.1, click_count);
+                    self.drag_markdown(x, y);
+                }
+            }
             Drag::ImageResize => self.drag_image_resize(x),
             Drag::TableCells => self.drag_table(x, y),
+            Drag::TableHandle => self.drag_table_handle(x, y),
+            Drag::BlockHandle => self.drag_block_handle(x, y),
+            Drag::MarginMarquee => self.drag_margin_marquee(x, y),
             Drag::Field => {
                 if let Some(field) = self.focused_field() {
                     let pos = field.view.position_at_point(x, y);

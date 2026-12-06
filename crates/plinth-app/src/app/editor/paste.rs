@@ -22,6 +22,7 @@ impl App {
     ///
     /// 焦点在输入框时插入文本；在编辑区时粘贴文件、文本或图片，在文件树中粘贴文件或图片。
     pub(in crate::app) fn paste(&mut self) {
+        self.clear_markdown_trigger();
         match self.focus {
             focus if focus.is_field() => {
                 if let Some(content) = self.clipboard_text() {
@@ -34,6 +35,7 @@ impl App {
             _ => {}
         }
 
+        self.clear_markdown_trigger();
         self.request_redraw();
     }
 
@@ -115,22 +117,46 @@ impl App {
 
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
     pub(super) fn paste_into_editor(&mut self) {
-        if let Some(sel) = self.active_table_selection() {
-            let _ = self.clear_table_selection(sel);
-        }
+        let table_sel = self.active_table_selection();
         let files = self.clipboard_files();
         if !files.is_empty() {
+            if let Some(sel) = table_sel {
+                let _ = self.clear_table_selection(sel);
+            }
             self.paste_files(&files);
             return;
         }
         let text = self.clipboard_text();
+        let raw_markdown = text.as_ref().is_some_and(|text| !text.is_empty())
+            && self.clipboard.has_markdown_source();
+        if let Some(sel) = table_sel {
+            if !raw_markdown
+                && let Some(tsv) = text.as_deref().filter(|t| !t.is_empty())
+                && self.paste_into_table_selection(sel.clone(), tsv)
+            {
+                return;
+            }
+            let _ = self.clear_table_selection(sel);
+        }
         // Preserve link-over-selection, then prefer real HTML structure over plain-text TSV.
-        let markdown = text
+        let url_paste = text
             .as_deref()
-            .and_then(|text| self.markdown_url_paste(text))
-            .or_else(|| {
-                self.markdown_html_paste(text.as_deref().is_some_and(|text| !text.is_empty()))
-            });
+            .filter(|_| !raw_markdown)
+            .and_then(|text| self.markdown_url_paste(text));
+        if !raw_markdown
+            && url_paste.is_none()
+            && self.markdown_live()
+            && let Some(tsv) = text.as_deref().filter(|t| t.contains('\t'))
+            && self.paste_tsv_at_table_caret(tsv)
+        {
+            return;
+        }
+        let markdown = url_paste.or_else(|| {
+            if raw_markdown {
+                return None;
+            }
+            self.markdown_html_paste(text.as_deref().is_some_and(|text| !text.is_empty()))
+        });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
         let hint_meta = self
             .attribution_enabled()
@@ -148,7 +174,11 @@ impl App {
                 );
             }
         } else if let Some(text) = text.filter(|text| !text.is_empty()) {
-            self.paste_text(text.clone());
+            if raw_markdown {
+                self.run(Command::Paste(text.clone()));
+            } else {
+                self.paste_text(text.clone());
+            }
             if let Some((doc_id, before_start)) = doc_before {
                 let (source_bundle, html) = hint_meta.unwrap_or((None, None));
                 self.note_normal_paste(
@@ -291,7 +321,7 @@ impl App {
     }
 
     /// 返回当前文档的图片目录（`markdown.imageFolder`）；文档尚未保存时为 `None`。
-    fn markdown_image_folder(&self) -> Option<PathBuf> {
+    pub(in crate::app) fn markdown_image_folder(&self) -> Option<PathBuf> {
         let doc = self.editor.active()?.path.as_deref()?;
         let setting = self.config.markdown_image_folder.as_deref();
         Some(paste::image_folder(doc, setting))
@@ -308,7 +338,7 @@ impl App {
     }
 
     /// 粘贴时在磁盘上新建了文件 `paths`：更新文件树和快速打开的文件表。
-    fn files_created(&mut self, paths: Vec<PathBuf>) {
+    pub(in crate::app) fn files_created(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }

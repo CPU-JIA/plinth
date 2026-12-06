@@ -120,3 +120,29 @@ fn deep_nesting_stops_and_shows_the_rest_as_is() {
         None
     );
 }
+
+#[test]
+fn finds_active_inline_math_around_caret() {
+    let line = r"价格 \$5，行内 `$skip$`，公式 $E = mc^2$ 和 $\frac{1}{2}$ 结尾";
+    let first = line.find("$E = mc^2$").unwrap();
+    assert_eq!(
+        active_inline_math(line, first),
+        Some((first..first + "$E = mc^2$".len(), "E = mc^2".to_owned()))
+    );
+    assert_eq!(
+        active_inline_math(line, first + "$E = mc^2$".len()),
+        Some((first..first + "$E = mc^2$".len(), "E = mc^2".to_owned()))
+    );
+    assert_eq!(active_inline_math(line, line.find("5").unwrap()), None);
+    assert_eq!(active_inline_math(line, line.find("skip").unwrap()), None);
+    let second = line.find(r"\frac").unwrap();
+    assert_eq!(
+        active_inline_math(line, second),
+        Some((
+            line.find(r"$\frac{1}{2}$").unwrap()
+                ..line.find(r"$\frac{1}{2}$").unwrap() + r"$\frac{1}{2}$".len(),
+            r"\frac{1}{2}".to_owned()
+        ))
+    );
+    assert_eq!(active_inline_math("$$x^2$$", 3), None);
+}

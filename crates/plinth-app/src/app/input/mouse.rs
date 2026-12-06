@@ -91,16 +91,47 @@ impl App {
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
         }
-        if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
-            self.finish_markdown_drag();
-            self.offer_selection_toolbar();
+        let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
+        let finish_block_drag = matches!(self.pointer.drag, Drag::BlockHandle);
+        let finish_marquee = matches!(self.pointer.drag, Drag::MarginMarquee);
+        let mut pending_link = None;
+        let mut pending_image = None;
+        if button == MouseButton::Left {
+            match self.pointer.drag {
+                Drag::MarkdownText => {
+                    self.finish_markdown_drag();
+                    self.offer_selection_toolbar();
+                }
+                Drag::MarkdownLink { index, .. } => {
+                    pending_link = Some(index);
+                }
+                Drag::MarkdownImage { image, .. } => {
+                    pending_image = Some(image);
+                }
+                _ => {}
+            }
         }
         self.pointer.drag = Drag::None;
+        if button == MouseButton::Left && finish_table_drag {
+            self.finish_table_handle_drag();
+        }
+        if button == MouseButton::Left && finish_block_drag {
+            self.finish_block_handle_drag();
+        }
+        if button == MouseButton::Left && finish_marquee {
+            self.finish_margin_marquee();
+        }
+        if let Some(link) = pending_link {
+            self.open_markdown_link(link);
+        }
+        if let Some(image) = pending_image {
+            self.open_image_view(image);
+        }
         // 拖动分隔条期间不重新断行（`sync_wrap`）；松开后重绘，重绘前的布局按最终宽度断行。
         if was_divider {
             self.request_redraw();
         }
-        if was_scrollbar || was_tab {
+        if was_scrollbar || was_tab || finish_block_drag || finish_marquee {
             self.refresh_pointer_hover();
         }
         self.update_cursor_icon();

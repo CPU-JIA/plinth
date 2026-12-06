@@ -884,5 +884,84 @@ fn negate(s: &str) -> String {
     negated.to_owned()
 }
 
+/// 检测行 `line` 中光标位置 `caret_byte` 是否处于单个行内公式 `$...$` 内，
+/// 返回该公式（含定界符）的字节范围及内部 LaTeX 原文。跳过转义 `\$`、行内代码 `` `…` `` 与 `$$`。
+pub fn active_inline_math(
+    line: &str,
+    caret_byte: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'`' && !escaped {
+            let mut open_end = i + 1;
+            while open_end < bytes.len() && bytes[open_end] == b'`' {
+                open_end += 1;
+            }
+            let len = open_end - i;
+            let mut j = open_end;
+            let mut closed = None;
+            while j < bytes.len() {
+                if bytes[j] == b'`' {
+                    let mut end = j + 1;
+                    while end < bytes.len() && bytes[end] == b'`' {
+                        end += 1;
+                    }
+                    if end - j == len {
+                        closed = Some(end);
+                        break;
+                    }
+                    j = end;
+                } else {
+                    j += 1;
+                }
+            }
+            i = closed.unwrap_or(open_end);
+            escaped = false;
+            continue;
+        }
+        if b == b'$' && !escaped {
+            if bytes.get(i + 1) == Some(&b'$') {
+                // Skip `$$...$$` display delimiters.
+                i += 2;
+                escaped = false;
+                continue;
+            }
+            let inner_start = i + 1;
+            let mut j = inner_start;
+            let mut close_esc = false;
+            let mut closing = None;
+            while j < bytes.len() {
+                let cb = bytes[j];
+                if cb == b'$' && !close_esc {
+                    if bytes.get(j + 1) == Some(&b'$') {
+                        closing = None;
+                        break;
+                    }
+                    closing = Some(j);
+                    break;
+                }
+                close_esc = cb == b'\\' && !close_esc;
+                j += 1;
+            }
+            if let Some(end) = closing {
+                let span = i..end + 1;
+                let inner = &line[inner_start..end];
+                if span.start <= caret_byte && caret_byte <= span.end && !inner.trim().is_empty() {
+                    return Some((span, inner.to_owned()));
+                }
+                i = end + 1;
+                escaped = false;
+                continue;
+            }
+        }
+        escaped = b == b'\\' && !escaped;
+        i += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests;

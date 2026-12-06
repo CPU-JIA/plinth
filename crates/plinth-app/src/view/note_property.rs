@@ -3,6 +3,8 @@
 //! 选择列表与日期日历浮层使用 [`crate::ui`] 声明式 Flexbox 布局构建，内嵌既有 `TextField`
 //! 输入槽，并自动产出日历按钮的命中区域。
 
+use plinth_render::rounded_outline;
+
 use super::*;
 use crate::app::preview::markdown::properties::popup::{
     CALENDAR_FOOTER, CALENDAR_HEADER, CALENDAR_PAD, CALENDAR_WEEK, CALENDAR_WEEKDAYS, CHOICE_ROW,
@@ -12,7 +14,7 @@ use crate::app::{Focus, PickerPart};
 use crate::layout::PickerParts;
 use crate::ui::widgets;
 use crate::ui::{self, Node, TextAlign, TextBasis};
-use plinth_preview::markdown::properties::{date_parts, days_in_month};
+use plinth_preview::markdown::properties::{Kind, date_parts, datetime_parts, days_in_month};
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let rect = app.layout.picker;
@@ -23,26 +25,65 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let Some(popup) = &app.overlays.picker.property else {
         return;
     };
-    let (input, anchor, choices, calendar) =
-        (popup.input, popup.anchor, popup.choices(), popup.calendar());
+    let source_error = popup.source_error.clone();
+    let (input, anchor, choices, calendar, kind) = (
+        popup.input,
+        popup.anchor,
+        popup.choices(),
+        popup.calendar(),
+        popup.kind(),
+    );
     let placeholder = match input {
-        PropertyInput::Name => t!("properties-name-placeholder"),
-        PropertyInput::ListItem => t!("properties-item-placeholder"),
+        PropertyInput::Name
+        | PropertyInput::NestedKey
+        | PropertyInput::NestedAddKey
+        | PropertyInput::NestedAddTop(_) => {
+            t!("properties-name-placeholder")
+        }
+        PropertyInput::ListItem | PropertyInput::NestedAddItem => t!("properties-item-placeholder"),
         PropertyInput::Source => "",
         PropertyInput::Value if choices => t!("properties-choice-placeholder"),
-        PropertyInput::Value => popup.kind().sample(),
+        PropertyInput::Value | PropertyInput::NestedValue => kind.sample(),
     };
     if !choices {
         let source = input == PropertyInput::Source;
+        let base_size = app.markdown_base_size() * 0.83;
+        let (inline_font, inline_size) = match input {
+            PropertyInput::Value if matches!(kind, Kind::Number | Kind::Date) => {
+                (FontKind::Mono, base_size * 0.92)
+            }
+            PropertyInput::NestedAddTop(_) => (FontKind::Ui, app.markdown_base_size() * 0.84),
+            _ => (FontKind::Ui, base_size),
+        };
         let field = if source {
-            anchor.inset(10.0, 5.0)
+            if source_error.is_some() {
+                let p = &app.palette;
+                frame.stroke(
+                    &rounded_outline(anchor.x, anchor.y, anchor.w, anchor.h, 8.0),
+                    1.2,
+                    p.error.alpha(0.85),
+                    anchor.inset(-2.0, -2.0),
+                );
+            }
+            anchor.inset(10.0, 6.0)
         } else {
             let p = &app.palette;
-            let shell = anchor.inset(0.0, 2.0);
-            frame.rect_clipped(shell, p.accent.alpha(0.75), 6.0, anchor);
-            let inside = shell.inset(1.0, 1.0);
-            frame.rect_clipped(inside, p.editor_bg, 5.0, anchor);
-            inside.inset(4.0, 0.0)
+            let shell = Rect::new(
+                anchor.x - 1.0,
+                anchor.y + 1.0,
+                anchor.w + 2.0,
+                (anchor.h - 2.0).max(1.0),
+            );
+            let clip = shell.inset(-2.0, -2.0).intersect(app.layout.editor);
+            frame.rect_clipped(shell, p.editor_bg, 6.0, clip);
+            let stroke = shell.inset(0.6, 0.6);
+            frame.stroke(
+                &rounded_outline(stroke.x, stroke.y, stroke.w, stroke.h, 5.4),
+                1.2,
+                p.accent.alpha(0.65),
+                clip,
+            );
+            Rect::new(anchor.x + 6.0, shell.y, (anchor.w - 12.0).max(1.0), shell.h)
         };
         let mut text = std::mem::take(&mut app.overlays.picker.input);
         let focused = app.focus == Focus::Picker;
@@ -60,9 +101,48 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             );
             super::fields::draw_area_field(app, frame, field, &mut text, wrap, placeholder, focused)
         } else {
-            draw_bar_field(app, frame, field, &mut text, placeholder, focused)
+            let m = frame.metrics(inline_font, inline_size);
+            let baseline = anchor.y + (anchor.h + m.ascent - m.descent) * 0.5;
+            super::fields::draw_bar_field_styled(
+                app,
+                frame,
+                field,
+                &mut text,
+                placeholder,
+                focused,
+                inline_font,
+                inline_size,
+                baseline,
+            )
         };
         app.overlays.picker.input = text;
+        if source && let Some(err) = source_error {
+            let p = &app.palette;
+            let small = app.fonts.ui_small;
+            let pad_x = 8.0;
+            let banner_h = (small * 1.75).round().max(22.0);
+            let banner = Rect::new(anchor.x, anchor.bottom() + 4.0, anchor.w, banner_h);
+            let clip = app.layout.editor;
+            frame.rect_clipped(banner, p.editor_bg, 5.0, clip);
+            frame.rect_clipped(banner, p.error.alpha(0.14), 5.0, clip);
+            frame.stroke(
+                &rounded_outline(banner.x, banner.y, banner.w, banner.h, 5.0),
+                1.0,
+                p.error.alpha(0.55),
+                clip,
+            );
+            let msg = ellipsize(frame, &err, small, (banner.w - pad_x * 2.0).max(1.0));
+            let ty = ui_baseline(app, banner, small);
+            frame.text(
+                FontKind::Ui,
+                small,
+                banner.x + pad_x,
+                ty,
+                &msg,
+                p.error,
+                clip,
+            );
+        }
         if !calendar {
             return;
         }
@@ -301,7 +381,8 @@ fn render_calendar(
     let p = &app.palette;
     let area = parts.list.inset(8.0, CALENDAR_PAD);
     let (year, month) = popup.month;
-    let selected_date = date_parts(app.overlays.picker.input.text().trim());
+    let selected_date = date_parts(app.overlays.picker.input.text().trim())
+        .or_else(|| datetime_parts(app.overlays.picker.input.text().trim()).map(|(d, _)| d));
     let local_today = today();
     let scale = (area.h / (popup.calendar_height() - 2.0 * CALENDAR_PAD)).min(1.0);
     let header_h = CALENDAR_HEADER * scale;

@@ -69,3 +69,71 @@ fn removing_the_size_turns_plain_html_back_into_markdown() {
     let sized = apply(text, Some(Width::Px(200)));
     assert_eq!(apply(&sized, None), text);
 }
+
+#[test]
+fn image_span_and_replace_src_preserve_metadata() {
+    assert_eq!(image_span("![图](a.png) 后文"), Some(0..13));
+    assert_eq!(
+        image_span("<img src=\"a.png\" width=\"120\" />\n"),
+        Some(0..31)
+    );
+    assert_eq!(image_span("普通文字 ![图](a.png)"), None);
+
+    // Markdown 图片保留替代文字（含 |300 尺寸）与标题，含空格路径自动尖括号包裹。
+    let md = "![架构图 |300](old/diagram.png \"v1\") 后文";
+    let (range, replaced) = replace_src(md, "assets/new diagram.png").unwrap();
+    let out = format!("{}{replaced}{}", &md[..range.start], &md[range.end..]);
+    assert_eq!(
+        out,
+        "![架构图 |300](<assets/new%20diagram.png> \"v1\") 后文"
+    );
+
+    // HTML 图片仅改写 src，完整保留 alt / width / style 与闭合风格。
+    let html = "<img class=\"shot\" src='a.png' alt=\"副图\" width=\"200\" />";
+    let (range, replaced) = replace_src(html, "img/third.png").unwrap();
+    assert_eq!(
+        (&html[range], replaced.as_str()),
+        (
+            html,
+            "<img class=\"shot\" src=\"img/third.png\" alt=\"副图\" width=\"200\"/>"
+        )
+    );
+}
+
+#[test]
+fn delete_range_handles_inline_standalone_and_html_blocks() {
+    let apply_del = |full: &str, needle: &str| {
+        let start = full.find(needle).unwrap();
+        let range = delete_range(full, start, full.len()).unwrap();
+        format!("{}{}", &full[..range.start], &full[range.end..])
+    };
+
+    // 行内图片只删除自身并折叠多余空格。
+    assert_eq!(apply_del("前文 ![图](a.png) 后文\n", "!["), "前文 后文\n");
+
+    // 独立段落图片连同空行移除，不留三连空行。
+    assert_eq!(
+        apply_del("前文\n\n![主图](first.png)\n\n后文\n", "!["),
+        "前文\n\n后文\n"
+    );
+
+    // 文首与文末独立图片。
+    assert_eq!(apply_del("![主图](first.png)\n\n正文\n", "!["), "正文\n");
+    assert_eq!(apply_del("前文\n\n![主图](first.png)", "!["), "前文\n");
+
+    // 单个 <p> 包裹的独立 HTML 图片整块移除；多图容器仅移除目标 <img>。
+    assert_eq!(
+        apply_del(
+            "前文\n\n<p align=\"center\">\n  <img src=\"a.png\" width=\"120\">\n</p>\n\n后文\n",
+            "<img"
+        ),
+        "前文\n\n后文\n"
+    );
+    assert_eq!(
+        apply_del(
+            "<p align=\"center\">\n  <img src=\"a.png\">\n  <img src=\"b.png\">\n</p>\n",
+            "<img src=\"a.png\""
+        ),
+        "<p align=\"center\">\n  <img src=\"b.png\">\n</p>\n"
+    );
+}

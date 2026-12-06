@@ -13,6 +13,62 @@ fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
     lay_with_spacing(markdown, width, 0.0)
 }
 
+#[test]
+fn mixed_direction_spans_keep_logical_text_and_use_visual_coordinates() {
+    let text = "עברית 09:30 (AB-204) פתוח";
+    let out = lay(text, 500.0);
+    let spans: Vec<_> = out[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text {
+                x,
+                text,
+                span: Some(span),
+                ..
+            } => Some((*x, text, span)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        spans
+            .iter()
+            .map(|(_, text, _)| text.as_ref())
+            .collect::<String>(),
+        text
+    );
+    let (first_x, _, first) = spans[0];
+    let (latin_x, _, latin) = spans
+        .iter()
+        .find(|(_, text, _)| text.contains("AB-204"))
+        .unwrap();
+    assert!(first.rtl && !latin.rtl);
+    assert!(first.x_at(0) > first.x_at(first.advances.len()));
+    assert!(latin.x_at(0) < latin.x_at(latin.advances.len()));
+    assert!(*latin_x < first_x);
+}
+
+#[test]
+fn narrow_lines_keep_nonbreaking_spaces_and_combining_sequences_together() {
+    let out = lay("9 h 30 é!", 15.0);
+    let text: Vec<_> = out[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text {
+                text,
+                span: Some(_),
+                ..
+            } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(text.first().is_some_and(|text| text.starts_with("9 h 3")));
+    assert!(text.iter().any(|text| text.contains("é")));
+}
+
 fn lay_with_spacing(markdown: &str, width: f32, letter_spacing: f32) -> Vec<(Out, f32)> {
     lay_themed(
         markdown,
@@ -110,6 +166,7 @@ fn draw_typeset(
             Env {
                 color: TEXT,
                 depth: 0,
+                strike: false,
             },
         );
     });
@@ -245,6 +302,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
             let env = Env {
                 color: TEXT,
                 depth: 0,
+                strike: false,
             };
             let mut out = Out::default();
             cx.block(&parsed.blocks[0], 0.0, 0.0, 600.0, env, &mut out);
@@ -655,6 +713,56 @@ fn themed_heading_rules_and_emphasis_are_laid_out() {
 }
 
 #[test]
+fn builtin_headings_have_no_bottom_rule() {
+    let laid = lay("# H1\n\n## H2\n", 500.0);
+    for block in &laid {
+        assert_eq!(
+            block
+                .0
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Fill { .. }))
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn checked_task_item_mutes_and_strikes_first_paragraph_only() {
+    let laid = lay("- [x] Done\n  - Nested\n- [ ] Open\n", 500.0);
+    let muted = Color::hex(0x808080);
+    let text_color = |needle: &str| {
+        laid[0].0.items.iter().find_map(|item| match item {
+            Item::Text { text, color, .. } if text.contains(needle) => Some(*color),
+            _ => None,
+        })
+    };
+    let baseline_of = |needle: &str| {
+        laid[0].0.items.iter().find_map(|item| match item {
+            Item::Text { text, baseline, .. } if text.contains(needle) => Some(*baseline),
+            _ => None,
+        })
+    };
+    assert_eq!(text_color("Done"), Some(muted));
+    assert_eq!(text_color("Nested"), Some(TEXT));
+    assert_eq!(text_color("Open"), Some(TEXT));
+
+    let done_base = baseline_of("Done").unwrap();
+    let open_base = baseline_of("Open").unwrap();
+    let has_strike_near = |base: f32, color: Color| {
+        laid[0].0.items.iter().any(|item| match item {
+            Item::Fill { rect, color: c, .. } => {
+                *c == color && rect.y < base && (base - rect.y) < 10.0 && rect.h <= 2.0
+            }
+            _ => false,
+        })
+    };
+    assert!(has_strike_near(done_base, muted));
+    assert!(!has_strike_near(open_base, TEXT));
+}
+
+#[test]
 fn themed_quotes_tables_and_code_use_variant_geometry() {
     use plinth_theme::{CodeStyle, QuoteStyle, TableStyle, TypesetStyle};
 
@@ -1030,4 +1138,82 @@ fn mixed_text_and_image_table_keeps_text_compact_and_scales_image() {
         .expect("image should be emitted");
     assert!(img.w < cols[1]);
     assert!(img.w > 480.0);
+}
+
+#[test]
+fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
+    use plinth_preview::markdown::properties::{self, Header, control::PropertyControl};
+
+    let md = "---\ntitle: Acme\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  license: MIT\n  exports:\n    targets: [browser, node]\nlinks:\n  - label: GitHub\n    url: https://example.com/gh\n---\n\nBody\n";
+    let Header::Valid { fields, .. } = properties::header(md) else {
+        panic!("expected valid header");
+    };
+    let fields_panel = properties::panel(&fields, None, true);
+    let source_panel = properties::panel(&fields, Some("title: Acme".into()), true);
+
+    let images = HashMap::new();
+    let mut out = Out::default();
+    let mut src_out = Out::default();
+    draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            cx.block(&fields_panel, 0.0, 0.0, 600.0, env, &mut out);
+            cx.block(&source_panel, 0.0, 0.0, 600.0, env, &mut src_out);
+        },
+    );
+    let rendered_texts: Vec<&str> = out
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    for expected in [
+        "title", "Acme", "toc", "levels", "numbered", "package", "name", "acme-md", "license",
+        "MIT", "exports", "targets", "browser", "node", "links", "label", "url", "1", "GitHub",
+    ] {
+        assert!(
+            rendered_texts.iter().any(|t| t.contains(expected)),
+            "missing rendered nested YAML label {expected:?} in {rendered_texts:?}"
+        );
+    }
+    assert!(
+        rendered_texts
+            .iter()
+            .all(|t| !t.contains("复杂 YAML") && !t.contains("Complex YAML")),
+        "nested YAML must render cleanly without unsupported fallback: {rendered_texts:?}"
+    );
+    let source_link = out.items.iter().find_map(|item| match item {
+        Item::Control {
+            rect,
+            handle: PropertyControl::Source,
+        } => Some(*rect),
+        _ => None,
+    });
+    let add_link = out.items.iter().find_map(|item| match item {
+        Item::Control {
+            rect,
+            handle: PropertyControl::Add,
+        } => Some(*rect),
+        _ => None,
+    });
+    let (source_rect, add_rect) = (
+        source_link.expect("SOURCE toggle in fields header"),
+        add_link.expect("ADD button in footer"),
+    );
+    assert!(
+        add_rect.y > source_rect.bottom(),
+        "ADD footer should sit below header/rows: add={add_rect:?}, source={source_rect:?}"
+    );
+
+    assert!(src_out.items.iter().any(|item| matches!(
+        item,
+        Item::Control {
+            handle: PropertyControl::Fields,
+            ..
+        }
+    )));
 }

@@ -222,7 +222,8 @@ impl App {
             self.preview.markdown.focused = false;
             self.preview.markdown.selection = None;
         }
-        let table_control_link = matches!(target, Target::MarkdownLink(i) if self.hits.markdown_links.get(i).is_some_and(|(_, u)| u.starts_with(crate::app::preview::markdown::laid::TABLE)));
+        let table_control_link = matches!(target, Target::MarkdownLink(i)
+            if matches!(self.hits.markdown_controls.get(&i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
         if !matches!(target, Target::MarkdownText(_))
             && !table_control_link
             && self.preview.markdown.table_selection.take().is_some()
@@ -282,12 +283,38 @@ impl App {
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
-            Target::MarkdownLink(link) => self.open_markdown_link(link),
+            Target::TerminalButton => self.click_terminal_button(),
+            Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
+            Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
+                self.open_markdown_link(link);
+            }
+            Target::MarkdownLink(link) => {
+                self.pointer.drag = Drag::MarkdownLink {
+                    index: link,
+                    start: (x, y),
+                    click_count: native_click_count,
+                };
+            }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
+            Target::ImageAction(image, action) => self.run_image_action(image, action),
+            Target::MarkdownImage(image) => {
+                if self.markdown_live() && self.pointer.modifiers.shift_key() {
+                    self.click_markdown(x, y, native_click_count);
+                } else {
+                    self.pointer.drag = Drag::MarkdownImage {
+                        image,
+                        start: (x, y),
+                        click_count: native_click_count,
+                    };
+                }
+            }
             Target::ImageHandle => {
                 if let Some(image) = self.image_handle_at(x, y) {
                     self.start_image_resize(image, x);
                 }
+            }
+            Target::BlockHandle(idx) => {
+                self.start_block_handle_press(idx, (x, y));
             }
             Target::PdfThumb(to) => self.scroll_pdf_to(to),
             Target::PdfTool(tool) => self.press_pdf_tool(tool),

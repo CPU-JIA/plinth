@@ -121,6 +121,48 @@ fn quote_blank_prefix(line: &str) -> Option<usize> {
     (quote > 0 && line[quote..].trim().is_empty()).then_some(quote)
 }
 
+/// 从当前正编辑的公式叶子块原文直接提取 LaTeX 内容，消除后台解析延迟。
+fn live_math_tex(raw: &Raw) -> Option<(String, usize)> {
+    let text = raw.block.get(raw.leaf.clone())?;
+    let stripped: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let l = l.trim_end_matches('\r');
+            let (q, _) = plinth_preview::markdown::enter::margins(l);
+            l[q..].to_owned()
+        })
+        .collect();
+    let first = stripped.first()?.trim_start_matches(' ');
+    if let Some(after_open) = first.strip_prefix("$$") {
+        if stripped.len() == 1 {
+            let inner = after_open.trim();
+            let inner = inner.strip_suffix("$$").unwrap_or(inner).trim();
+            return Some((inner.to_owned(), raw.leaf.start));
+        }
+        let end = if stripped.last().is_some_and(|l| l.trim() == "$$") {
+            stripped.len() - 1
+        } else {
+            stripped.len()
+        };
+        return Some((stripped[1..end].join("\n"), raw.leaf.start));
+    }
+    let mark = first.chars().next().filter(|&c| matches!(c, '`' | '~'))?;
+    let fence_len = first.chars().take_while(|&c| c == mark).count();
+    if fence_len < 3 {
+        return None;
+    }
+    let end = if stripped.len() > 1
+        && stripped.last().is_some_and(|l| {
+            let t = l.trim();
+            t.len() >= fence_len && t.chars().all(|c| c == mark)
+        }) {
+        stripped.len() - 1
+    } else {
+        stripped.len()
+    };
+    Some((stripped[1..end].join("\n"), raw.leaf.start))
+}
+
 /// 可编辑的预览中光标所在的单元格：第几行（解析出的行，不含表头下面那一行）、第几列，和这一格
 /// 两个 `|` 之间的原文在顶层块中的范围。
 pub(super) type LiveCell = (usize, usize, std::ops::Range<usize>);
@@ -331,7 +373,7 @@ impl Cx<'_, '_> {
     /// 排版光标所在叶子块的原文。
     ///
     /// 公式、mermaid 图和 HTML 的下方另外绘制渲染结果，编辑时可以直接查看效果。
-    /// 渲染结果来自最近一次的解析结果，可能比原文滞后一个解析周期。
+    /// `$$` 与 `math` 代码块直接根据当前原文实时排版公式；HTML 等其它块沿用最近一次解析结果。
     pub fn raw_with_preview(
         &mut self,
         block: &Block,
@@ -345,10 +387,9 @@ impl Cx<'_, '_> {
             && x == 0.0
             && y == 0.0
             && out.items.is_empty()
-            && self
-                .raw
-                .as_ref()
-                .is_some_and(|r| matches!(&r.kind, RawKind::Fenced(lang) if !matches!(&**lang, "mermaid" | "latex")));
+            && self.raw.as_ref().is_some_and(|r| {
+                matches!(&r.kind, RawKind::Fenced(lang) if !matches!(&**lang, "mermaid" | "latex" | "math"))
+            });
         let flow = if can_patch {
             if let Some(RawKind::Fenced(lang)) = self.raw.as_ref().map(|r| r.kind.clone()) {
                 self.raw_box_into(&lang, x, y, width, true, out)
@@ -369,23 +410,41 @@ impl Cx<'_, '_> {
         } else {
             y + flow.height + gap * 2.0 + 1.0
         };
+        let is_live_math = matches!(block, Block::Math(..))
+            || self.raw.as_ref().is_some_and(
+                |r| matches!(&r.kind, RawKind::Fenced(lang) if matches!(&**lang, "latex" | "math")),
+            );
+        let live_tex = if is_live_math {
+            self.raw.as_ref().and_then(live_math_tex)
+        } else {
+            None
+        };
         let html = self.raw.as_ref().is_some_and(|r| r.kind == RawKind::Html);
         let first = out.items.len() as u32;
-        let preview = match block {
-            Block::Math(..) => self.preview(block, x, below, width, env, out),
-            Block::Code {
-                lang, text, fence, ..
-            } if lang == "mermaid" => self.diagram(
-                text,
-                fence.and_then(|f| u32::try_from(f).ok()),
-                x,
-                below,
-                width,
-                env,
-                &mut out.items,
-            ),
-            _ if html => self.preview(block, x, below, width, env, out),
-            _ => None,
+        let preview = if let Some((tex, source)) = live_tex {
+            (!tex.trim().is_empty()).then(|| {
+                let saved = self.raw.take();
+                let flow = self.math_block(&tex, source, x, below, width, env, out);
+                self.raw = saved;
+                flow
+            })
+        } else {
+            match block {
+                Block::Math(..) => self.preview(block, x, below, width, env, out),
+                Block::Code {
+                    lang, text, fence, ..
+                } if lang == "mermaid" => self.diagram(
+                    text,
+                    fence.and_then(|f| u32::try_from(f).ok()),
+                    x,
+                    below,
+                    width,
+                    env,
+                    &mut out.items,
+                ),
+                _ if html => self.preview(block, x, below, width, env, out),
+                _ => None,
+            }
         };
         let Some(preview) = preview.filter(|p| p.height > 0.0) else {
             return flow;

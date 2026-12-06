@@ -243,6 +243,36 @@ impl ImagePool {
         self.urls.get(path).is_none_or(|u| !u.contains("://"))
     }
 
+    /// 返回图片 `path` 在文档中写明的原始地址。
+    pub(super) fn url_for(&self, path: &Path) -> Option<&str> {
+        self.urls.get(path).map(String::as_str)
+    }
+
+    /// 供全屏图片查看器读取已缓存的尺寸、源图和首份已绘制像素。
+    #[allow(clippy::type_complexity)]
+    pub(super) fn snapshot_for_viewer(
+        &self,
+        path: &Path,
+    ) -> Option<(u32, u32, u32, Option<Arc<Picture>>, Option<Arc<Pixels>>)> {
+        match self.slots.get(path) {
+            Some(ImageSlot::Ready {
+                width,
+                height,
+                density,
+                picture,
+                pixels,
+                ..
+            }) => Some((
+                *width,
+                *height,
+                *density,
+                picture.clone(),
+                pixels.first().cloned(),
+            )),
+            _ => None,
+        }
+    }
+
     /// 释放这一帧未使用的像素与解码图，内存占用仅与屏幕可见图片相关。
     fn release_unused(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
         for (path, slot) in &mut self.slots {

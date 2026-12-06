@@ -47,7 +47,7 @@ impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
     pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
         if !self.live_editing() {
-            self.preview.markdown.live.clear_layout_caret();
+            self.preview.markdown.session.live.clear_layout_caret();
             return None;
         }
         let doc = self.editor.active()?;
@@ -61,7 +61,10 @@ impl App {
                     .as_ref()
                     .is_some_and(|drag| drag.matches_doc(doc.id, doc.revision)));
         if selecting && !composing {
-            let at = preview.live.layout_caret_for(doc.id, doc.revision)?;
+            let at = preview
+                .session
+                .live
+                .layout_caret_for(doc.id, doc.revision)?;
             return self.live_leaf_at(at);
         }
         let leaf = self.live_leaf_at(caret);
@@ -69,10 +72,11 @@ impl App {
             if leaf.is_some() {
                 self.preview
                     .markdown
+                    .session
                     .live
                     .set_layout_caret(doc.id, doc.revision, caret);
             } else {
-                self.preview.markdown.live.clear_layout_caret();
+                self.preview.markdown.session.live.clear_layout_caret();
             }
         }
         leaf
@@ -80,9 +84,20 @@ impl App {
 
     /// 单击定位、双击选词、三击选段。按住 ⇧ 单击时扩展已有选区。
     pub(super) fn click_live(&mut self, x: f32, y: f32, native_click_count: Option<u8>) {
+        self.click_live_inner(x, y, native_click_count, true);
+    }
+
+    pub(super) fn click_live_inner(
+        &mut self,
+        x: f32,
+        y: f32,
+        native_click_count: Option<u8>,
+        allow_margin: bool,
+    ) {
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
-        self.preview.markdown.live.clear_navigation();
+        self.preview.markdown.blocks.clear_selection();
+        self.preview.markdown.session.live.clear_navigation();
         self.request_redraw();
 
         let count = if let Some(count) = native_click_count {
@@ -93,6 +108,14 @@ impl App {
         };
         let clicked_cell = self.table_cell_at(x, y);
         let shift = self.pointer.modifiers.shift_key();
+        if allow_margin
+            && count == 1
+            && !shift
+            && clicked_cell.is_none()
+            && self.try_start_margin_marquee(x, y)
+        {
+            return;
+        }
         if count == 1
             && shift
             && let Some((hit, r1, c1)) = &clicked_cell
@@ -133,10 +156,16 @@ impl App {
         self.preview.markdown.table_selection = None;
         let tail = count == 1
             && self.pointer.modifiers.is_empty()
-            && self.preview.markdown.layout.as_ref().is_some_and(|layout| {
-                let preview = &self.preview.markdown;
-                y >= preview.area.y + layout.body_bottom() - preview.scroll()
-            });
+            && self
+                .preview
+                .markdown
+                .session
+                .layout
+                .as_ref()
+                .is_some_and(|layout| {
+                    let preview = &self.preview.markdown;
+                    y >= preview.area.y + layout.body_bottom() - preview.scroll()
+                });
         let mut source = if tail {
             self.editor
                 .active()
@@ -165,6 +194,26 @@ impl App {
         let Some(source) = source else {
             self.start_live_editing();
             return;
+        };
+        let slop = self.repeat_slop();
+        let max_bytes = self
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .map_or(0, ropey::Rope::len_bytes);
+        let source = if count == 1 {
+            self.preview.markdown.last_live_click = Some((web_time::Instant::now(), x, y, source));
+            source
+        } else if count == 2
+            && let Some((at, px, py, prev)) = self.preview.markdown.last_live_click
+            && at.elapsed() <= std::time::Duration::from_millis(500)
+            && (x - px).hypot(y - py) <= slop
+            && prev <= max_bytes
+        {
+            prev
+        } else {
+            self.preview.markdown.last_live_click = None;
+            source
         };
         let Some((unit, mut target)) = self.selection_from_click(source, count) else {
             return;
@@ -204,7 +253,12 @@ impl App {
             target.selection
         };
 
-        self.preview.markdown.live.record_click(
+        self.preview
+            .markdown
+            .session
+            .live
+            .begin_reveal_gesture(doc.id, doc.revision);
+        self.preview.markdown.session.live.record_click(
             doc.id,
             source,
             upstream,
@@ -307,6 +361,7 @@ impl App {
         };
         self.preview
             .markdown
+            .session
             .live
             .set_line_end(upstream, target.position, doc.revision);
         doc.selection = drag.extend_to(target);
@@ -314,19 +369,28 @@ impl App {
     }
 
     pub(in crate::app) fn finish_markdown_drag(&mut self) {
-        let Some(drag) = self.preview.markdown.live_drag.take() else {
-            return;
-        };
-        let Some(doc) = self
-            .editor
-            .active()
-            .filter(|doc| doc.id == drag.document && doc.revision == drag.revision)
-        else {
-            return;
-        };
-        if drag.tail_click.is_some() && doc.selection.is_empty() {
-            self.open_paragraph_below_body();
+        let drag = self.preview.markdown.live_drag.take();
+        if let Some(drag) = drag
+            && let Some(doc) = self
+                .editor
+                .active()
+                .filter(|doc| doc.id == drag.document && doc.revision == drag.revision)
+        {
+            let old = doc.selection;
+            let (id, revision) = (doc.id, doc.revision);
+            if drag.tail_click.is_some() && old.is_empty() {
+                self.open_paragraph_below_body();
+            } else if drag.table_anchor.is_none()
+                && let Some(range) = self.markdown_operation_range()
+            {
+                self.preview
+                    .markdown
+                    .session
+                    .live
+                    .remember_gesture_selection(id, revision, old, range);
+            }
         }
+        self.preview.markdown.session.live.end_reveal_gesture();
         self.request_redraw();
     }
 
@@ -339,12 +403,20 @@ impl App {
         }
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
+        if let Some(range) =
+            preview
+                .session
+                .live
+                .gesture_selection_for(doc.id, doc.revision, selection)
+        {
+            return Some(range);
+        }
         let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
-        let revealed_at = preview.live.layout_caret_for(doc.id, doc.revision);
+        let revealed_at = preview.session.live.layout_caret_for(doc.id, doc.revision);
         Some(plinth_richtext::clipboard::operation_range(
             rope,
             selection,
-            preview.parsed.as_deref(),
+            preview.session.parsed.as_deref(),
             fresh,
             revealed_at,
         ))
@@ -389,7 +461,7 @@ impl App {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let source = source.min(rope.len_bytes());
-        let position = rope.byte_to_char(source);
+        let position = movement::snap_to_grapheme(doc.text(), rope.byte_to_char(source));
         let selection = match unit {
             SelectionUnit::Character => Selection::point(position),
             SelectionUnit::Word => {

@@ -22,15 +22,15 @@ const GLYPH_STRETCH: f32 = 2.2;
 
 /// 排好的一块公式：项的坐标以左端、基线为原点（y 向下）。
 #[derive(Default)]
-pub(crate) struct MathBox {
+pub struct MathBox {
     /// 宽度（逻辑像素）。
-    pub(crate) w: f32,
+    pub w: f32,
     /// 基线上方多高。
-    pub(crate) asc: f32,
+    pub asc: f32,
     /// 基线下方多深。
-    pub(crate) desc: f32,
+    pub desc: f32,
     /// 要画的项，坐标以左端、基线为原点。
-    pub(crate) items: Vec<Item>,
+    pub items: Vec<Item>,
 }
 
 /// 公式字号的放大系数（无量纲，经验值）：数学字体的字面比界面字体小，放大后小写字母的高度
@@ -125,6 +125,17 @@ pub(crate) fn layout(
         size: size * SCALE,
     };
     m.node(&node, Env { level, color }).b
+}
+
+/// 按行内公式样式排 `tex`（用于编辑行内 `$…$` 时的实时浮动预览）。
+pub fn layout_inline_math(
+    frame: &mut Frame<'_>,
+    dark: bool,
+    tex: &str,
+    size: f32,
+    color: Color,
+) -> MathBox {
+    layout(frame, dark, tex, size, false, color)
 }
 
 struct Math<'c, 'f> {

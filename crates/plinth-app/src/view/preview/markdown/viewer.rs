@@ -1,22 +1,27 @@
-//! 全屏查看 mermaid 图的绘制。
+//! 全屏查看 Mermaid 图与图片灯箱的绘制。
 //!
-//! 图覆盖编辑区（分栏时包括右侧的预览）并居中显示。每个缩放倍数都重新排版而不是缩放位图，
-//! 文字和线条在任何倍数下都保持清晰。右上角是缩放和关闭的工具栏；交互见
-//! `app::preview::markdown`。
+//! 覆盖编辑区（分栏时包括右侧的预览）并居中显示。Mermaid 每个缩放倍数都重新排版；图片灯箱
+//! 覆盖半透明暗色遮罩，保留原图清晰像素或按目标尺寸现时缩放/光栅化。交互见
+//! `app::preview::markdown::viewer`。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use plinth_render::{FontKind, Frame, Rect, Stroke};
+use plinth_preview::image::Source;
+use plinth_render::{Color, FontKind, Frame, Rect, Stroke};
 
 use crate::app::App;
-use crate::app::preview::markdown::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
+use crate::app::preview::markdown::{
+    DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
+    MIN_ZOOM, ViewerContent,
+};
 use crate::icons;
 use crate::theme::{Palette, RADIUS_POPUP};
 use plinth_typeset::{Colors, Cx, Env, Item, Memo};
 
 /// 工具栏按钮的边长（逻辑像素），与预览中代码块的复制按钮相同。
 const BUTTON: f32 = 28.0;
-/// 工具栏中显示倍数的按钮的宽度（逻辑像素）：界面小字号下可容纳最宽的「400%」。
+/// 工具栏中显示倍数的按钮的宽度（逻辑像素）：界面小字号下可容纳最宽的「800%」。
 const PERCENT: f32 = 52.0;
 /// 工具栏与查看区域右边、上边的距离（逻辑像素）。
 const INSET: f32 = 12.0;
@@ -25,11 +30,15 @@ const PAD: f32 = 4.0;
 /// 适应查看区域时图四周至少留出的空白（逻辑像素）：等于工具栏底边到查看区域上边的距离，
 /// 图按适应倍数居中显示时不被工具栏遮住。
 const MARGIN: f32 = INSET + BUTTON + PAD * 2.0;
-/// 适应查看区域的倍数上限。
+/// 适应查看区域的倍数上限（Mermaid）。
 ///
 /// 取自调参：只有几个节点的小图放大到 2 倍时字号约 28 逻辑像素，继续放大只增加视线移动的
 /// 距离，不再提高可读性。
 const FIT_MAX: f32 = 2.0;
+/// 图片灯箱内部光栅/缩放缓存的单边物理像素上限。
+const MAX_VIEWER_EDGE: u32 = 2048;
+/// 透明图片灯箱底部的棋盘格边长（逻辑像素）。
+const CHECKER: f32 = 8.0;
 
 /// 返回全屏查看的查看区域：编辑区，分栏时包括右侧的预览。
 fn view_area(app: &App) -> Rect {
@@ -46,7 +55,7 @@ fn view_area(app: &App) -> Rect {
     }
 }
 
-/// 绘制全屏查看的图；不再显示该文档的预览（切换标签、切回源代码）时关闭全屏查看。
+/// 绘制全屏查看器；不再显示该文档的预览（切换标签、切回源代码）时关闭。
 pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
     let Some(view) = app.preview.markdown.diagram.as_ref() else {
         return;
@@ -59,40 +68,229 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
     }
     let area = view_area(app);
     let p = &{ app.palette };
-    frame.rect(area, p.editor_bg);
-
     let base = app.markdown_base_size();
-    let Some(view) = app.preview.markdown.diagram.take() else {
+    let Some(mut view) = app.preview.markdown.diagram.take() else {
         return;
     };
-    let mut view = lay_out(app, frame, view, base, area);
     view.area = area;
-    if let Some(laid) = &view.laid {
-        let (w, h) = laid.size;
-        let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
-        let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
-        draw_items(frame, &laid.items, (left, top), area);
-    }
-    draw_toolbar(app, frame, p, &mut view, area);
+
+    let view = frame.within(area, |frame| {
+        match &view.content {
+            ViewerContent::Mermaid { .. } => {
+                frame.rect(area, p.editor_bg);
+                view = lay_out_mermaid(app, frame, view, base, area);
+                if let ViewerContent::Mermaid {
+                    laid: Some(laid), ..
+                } = &view.content
+                {
+                    let (w, h) = laid.size;
+                    let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
+                    let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
+                    draw_items(frame, &laid.items, (left, top), area);
+                }
+                draw_toolbar(app, frame, p, &mut view, area);
+            }
+            ViewerContent::Image(_) => {
+                let scrim = Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: if p.dark { 0.82 } else { 0.72 },
+                };
+                frame.rect(area, scrim);
+                draw_image_content(frame, p, &mut view, area);
+                draw_toolbar(app, frame, p, &mut view, area);
+                draw_image_footer(app, frame, p, &mut view, area);
+            }
+        }
+        view
+    });
+
     app.preview.markdown.diagram = Some(view);
 }
 
-/// 计算适应查看区域的倍数，并按当前倍数排版图；倍数、字号、配色和查看区域都未改变时沿用
-/// 上次的结果。
-fn lay_out(
+/// 在全屏遮罩中居中绘制图片灯箱的主体（含阴影、透明棋盘格和当前缩放像素）。
+fn draw_image_content(frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView, area: Rect) {
+    let ViewerContent::Image(img) = &mut view.content else {
+        return;
+    };
+    let room = (
+        (area.w - MARGIN * 2.0).max(1.0),
+        (area.h - MARGIN * 2.0 - 44.0).max(1.0),
+    );
+    view.fit = (room.0 / img.natural.0.max(1.0))
+        .min(room.1 / img.natural.1.max(1.0))
+        .min(1.0)
+        .clamp(IMAGE_MIN_ZOOM, IMAGE_MAX_ZOOM);
+    let s = view.zoom.unwrap_or(view.fit);
+    let w = (img.natural.0 * s).round().max(1.0);
+    let h = (img.natural.1 * s).round().max(1.0);
+    let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
+    let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
+    let shown = Rect::new(left, top, w, h);
+    img.shown_rect = shown;
+
+    let visible = shown.intersect(area);
+    if visible.w > 0.0 && visible.h > 0.0 {
+        frame.shadow(shown, 4.0, 20.0, 6.0, p.shadow, None);
+    }
+
+    if img.picture.as_ref().is_some_and(|pic| pic.transparent) {
+        let (base_c, over) = (p.selected_inactive, p.hover);
+        let mix = |b: f32, o: f32| b + (o - b) * over.a;
+        let tinted = Color {
+            r: mix(base_c.r, over.r),
+            g: mix(base_c.g, over.g),
+            b: mix(base_c.b, over.b),
+            a: base_c.a,
+        };
+        frame.checker(shown, CHECKER, (tinted, base_c), area);
+    }
+
+    draw_lightbox_pixels(frame, img, shown, area);
+}
+
+fn draw_lightbox_pixels(frame: &mut Frame<'_>, img: &mut ImageLightbox, shown: Rect, area: Rect) {
+    let scale = frame.scale();
+    let target = (
+        (shown.w * scale).round().max(1.0) as u32,
+        (shown.h * scale).round().max(1.0) as u32,
+    );
+    if let Some(pic) = img.picture.clone() {
+        if let Source::Raster(px) = &pic.source
+            && target.0 >= px.width
+            && target.1 >= px.height
+        {
+            if (px.width, px.height) == target {
+                frame.pixels((shown.x, shown.y), px.width, px.height, &px.rgba, area);
+            } else {
+                frame.pixels_scaled(shown, px.width, px.height, &px.rgba, area);
+            }
+            return;
+        }
+        let cap = (MAX_VIEWER_EDGE as f32 / target.0.max(target.1).max(1) as f32).min(1.0);
+        let rw = (target.0 as f32 * cap).round().max(1.0) as u32;
+        let rh = (target.1 as f32 * cap).round().max(1.0) as u32;
+        if img
+            .rendered
+            .as_ref()
+            .is_none_or(|(w, h, _)| *w != rw || *h != rh)
+        {
+            let pixels = Arc::new(pic.render(rw, rh));
+            img.rendered = Some((rw, rh, pixels));
+        }
+        if let Some((_, _, px)) = &img.rendered {
+            if (px.width, px.height) == target {
+                frame.pixels((shown.x, shown.y), px.width, px.height, &px.rgba, area);
+            } else {
+                frame.pixels_scaled(shown, px.width, px.height, &px.rgba, area);
+            }
+        }
+        return;
+    }
+    if let Some(fb) = &img.fallback {
+        frame.pixels_scaled(shown, fb.width, fb.height, &fb.rgba, area);
+    }
+}
+
+/// 在底部居中绘制图片名称、原始像素尺寸与（多图时）上一张/下一张切换按钮。
+fn draw_image_footer(
+    app: &App,
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    view: &mut DiagramView,
+    area: Rect,
+) {
+    let ViewerContent::Image(img) = &view.content else {
+        return;
+    };
+    let Some(entry) = img.gallery.get(img.index) else {
+        return;
+    };
+    let multi = img.gallery.len() > 1;
+    let size = app.fonts.ui_small;
+    let dims = if img.pixel_size.0 > 0 && img.pixel_size.1 > 0 {
+        format!(" · {} × {}", img.pixel_size.0, img.pixel_size.1)
+    } else {
+        String::new()
+    };
+    let counter = if multi {
+        format!("  ({} / {})", img.index + 1, img.gallery.len())
+    } else {
+        String::new()
+    };
+    let label = format!("{}{dims}{counter}", entry.label);
+    let max_text_w = (area.w - 160.0).max(60.0);
+    let label = crate::view::ellipsize(frame, &label, size, max_text_w);
+    let text_w = frame.measure(FontKind::Ui, size, &label);
+    let arrow_w = if multi { 26.0 } else { 0.0 };
+    let text_pad = 10.0;
+    let inner_w = text_w + text_pad * 2.0 + if multi { arrow_w * 2.0 } else { 0.0 };
+    let bar_h = 30.0;
+    let bar_w = inner_w + PAD * 2.0;
+    let bar = Rect::new(
+        (area.x + (area.w - bar_w) / 2.0).round(),
+        (area.bottom() - INSET - bar_h).round(),
+        bar_w,
+        bar_h,
+    );
+    crate::view::preview::draw_floating_bar(frame, p, bar, area);
+
+    let mut x = bar.x + PAD;
+    if multi {
+        let prev = Rect::new(x, bar.y + PAD, arrow_w, bar_h - PAD * 2.0);
+        if view.hover == Some(DiagramTool::Prev) {
+            frame.rect_clipped(prev, p.hover, RADIUS_POPUP - PAD, area);
+        }
+        let c = (prev.x + prev.w / 2.0, prev.y + prev.h / 2.0);
+        icons::chevron(frame, c, 8.0, icons::Direction::Left, p.text_muted, area);
+        view.buttons.push((prev, DiagramTool::Prev));
+        x += arrow_w;
+    }
+
+    let text_box = Rect::new(x + text_pad, bar.y, text_w, bar.h);
+    let baseline = crate::view::ui_baseline(app, text_box, size);
+    frame.text(
+        FontKind::Ui,
+        size,
+        text_box.x,
+        baseline,
+        &label,
+        p.text,
+        area,
+    );
+    x += text_w + text_pad * 2.0;
+
+    if multi {
+        let next = Rect::new(x, bar.y + PAD, arrow_w, bar_h - PAD * 2.0);
+        if view.hover == Some(DiagramTool::Next) {
+            frame.rect_clipped(next, p.hover, RADIUS_POPUP - PAD, area);
+        }
+        let c = (next.x + next.w / 2.0, next.y + next.h / 2.0);
+        icons::chevron(frame, c, 8.0, icons::Direction::Right, p.text_muted, area);
+        view.buttons.push((next, DiagramTool::Next));
+    }
+}
+
+/// 计算适应查看区域的倍数，并按当前倍数排版 Mermaid 图；倍数、字号、配色和查看区域都未改变时
+/// 沿用上次的结果。
+fn lay_out_mermaid(
     app: &mut App,
     frame: &mut Frame<'_>,
     mut view: DiagramView,
     base: f32,
     area: Rect,
 ) -> DiagramView {
+    let ViewerContent::Mermaid { source, laid } = &mut view.content else {
+        return view;
+    };
     let p = &app.palette;
     let room = (
         (area.w - MARGIN * 2.0).max(1.0),
         (area.h - MARGIN * 2.0).max(1.0),
     );
     let fit_of = |(w, h): (f32, f32)| (room.0 / w.max(1.0)).min(room.1 / h.max(1.0));
-    let (natural, narrow) = match &view.laid {
+    let (natural, narrow) = match laid {
         Some(laid)
             if laid.key.1 == base
                 && laid.key.2 == p.text
@@ -103,12 +301,11 @@ fn lay_out(
         }
         _ => {
             // 两种折行各排版一次，取适应倍数较大的一种：较宽的图折窄后可以按更大的字号显示。
-            let mut size = |narrow| {
-                lay_diagram(app, frame, &view.source, 1.0, narrow, base).map(|(_, w, h)| (w, h))
-            };
+            let mut size =
+                |narrow| lay_diagram(app, frame, source, 1.0, narrow, base).map(|(_, w, h)| (w, h));
             let Some(wide) = size(false) else {
                 // 源码无法解析时不绘制图，仍绘制工具栏，以便关闭全屏查看。
-                view.laid = None;
+                *laid = None;
                 return view;
             };
             match size(true) {
@@ -118,23 +315,23 @@ fn lay_out(
         }
     };
     view.fit = fit_of(natural).clamp(MIN_ZOOM, FIT_MAX.min(MAX_ZOOM));
-    let key = (view.scale(), base, p.text, p.editor_bg);
-    if view
-        .laid
+    let key = (view.zoom.unwrap_or(view.fit), base, p.text, p.editor_bg);
+    let need_relayout = laid
         .as_ref()
-        .is_none_or(|laid| laid.key != key || laid.room != room)
-    {
-        view.laid =
-            lay_diagram(app, frame, &view.source, key.0, narrow, base).map(|(items, w, h)| {
-                DiagramLaid {
-                    key,
-                    narrow,
-                    items,
-                    size: (w, h),
-                    natural,
-                    room,
-                }
+        .is_none_or(|laid| laid.key != key || laid.room != room);
+    if need_relayout {
+        let next =
+            lay_diagram(app, frame, source, key.0, narrow, base).map(|(items, w, h)| DiagramLaid {
+                key,
+                narrow,
+                items,
+                size: (w, h),
+                natural,
+                room,
             });
+        if let ViewerContent::Mermaid { laid, .. } = &mut view.content {
+            *laid = next;
+        }
     }
     view
 }
@@ -187,6 +384,7 @@ fn lay_diagram(
     let env = Env {
         color: cx.colors.text,
         depth: 0,
+        strike: false,
     };
     cx.diagram_alone(source, zoom, narrow, env)
 }
@@ -312,6 +510,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
                     area,
                 );
             }
+            DiagramTool::Prev | DiagramTool::Next => {}
         }
         view.buttons.push((r, tool));
         x += w;

@@ -17,8 +17,8 @@ pub(crate) use crate::markdown_options as options;
 mod types;
 use types::backlink;
 pub use types::{
-    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, Markdown, Run, Style,
-    is_markdown,
+    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, ListItemMeta,
+    Markdown, Run, Style, is_markdown,
 };
 
 /// 容器块的最大嵌套层数（层）：引用、列表和列表项、脚注、`<details>` 各算一层。
@@ -41,26 +41,72 @@ pub fn parse(text: &str) -> Markdown {
     builder.finish(text)
 }
 
-/// Preserve currency symbols when a potential closing dollar sign precedes a digit.
+enum SourceEvents<'a> {
+    Direct {
+        iter: Box<pulldown_cmark::OffsetIter<'a>>,
+        text: &'a str,
+    },
+    Buffered(std::vec::IntoIter<(Event<'a>, Range<usize>)>),
+}
+
+impl<'a> Iterator for SourceEvents<'a> {
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Direct { iter, text } => {
+                let (event, range) = iter.next()?;
+                let event = filter_dollar_digit(event, &range, text);
+                Some((event, range))
+            }
+            Self::Buffered(iter) => iter.next(),
+        }
+    }
+}
+
+fn filter_dollar_digit<'a>(event: Event<'a>, range: &Range<usize>, text: &'a str) -> Event<'a> {
+    if matches!(event, Event::InlineMath(_))
+        && text
+            .as_bytes()
+            .get(range.end)
+            .is_some_and(u8::is_ascii_digit)
+    {
+        Event::Text(text[range.clone()].into())
+    } else {
+        event
+    }
+}
+
+/// Preserve currency symbols when a potential closing dollar sign precedes a digit,
+/// and isolate transient unclosed code fences or `$$` blocks from swallowing trailing text.
 pub(crate) fn source_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    Parser::new_ext(text, options)
-        .into_offset_iter()
-        .map(move |(event, range)| {
-            let event = if matches!(event, Event::InlineMath(_))
-                && text
-                    .as_bytes()
-                    .get(range.end)
-                    .is_some_and(u8::is_ascii_digit)
-            {
-                Event::Text(text[range.clone()].into())
-            } else {
-                event
-            };
-            (event, range)
-        })
+    let Some(chunks) = transient::split_transient_chunks(text) else {
+        return SourceEvents::Direct {
+            iter: Box::new(Parser::new_ext(text, options).into_offset_iter()),
+            text,
+        };
+    };
+    let mut events = Vec::new();
+    for chunk in chunks {
+        match chunk {
+            transient::Chunk::Parse(slice_range) => {
+                let base = slice_range.start;
+                for (event, r) in Parser::new_ext(&text[slice_range], options).into_offset_iter() {
+                    let abs = (base + r.start)..(base + r.end);
+                    events.push((filter_dollar_digit(event, &abs, text), abs));
+                }
+            }
+            transient::Chunk::Literal(r) => {
+                events.push((Event::Start(Tag::Paragraph), r.clone()));
+                events.push((Event::Text(text[r.clone()].into()), r.clone()));
+                events.push((Event::End(TagEnd::Paragraph), r));
+            }
+        }
+    }
+    SourceEvents::Buffered(events.into_iter())
 }
 
 /// Source extent, info string, and code content of one fenced block.
@@ -116,8 +162,8 @@ enum Leaf {
 enum Container {
     Quote(Option<Alert>, Vec<Block>),
     List(Option<u64>, Vec<Item>),
-    /// 列表的一项：勾选状态、勾选框在原文中的位置（见 [`Item::task_source`]）和内容。
-    Item(Option<(bool, usize)>, Vec<Block>),
+    /// 列表的一项：原文起点、勾选状态、勾选框在原文中的位置（见 [`Item::task_source`]）和内容。
+    Item(usize, Option<(bool, usize)>, Vec<Block>),
     Footnote(String, Vec<Block>),
     /// `<details>`：有没有 `open`、标题、里面的块。
     Details(bool, Option<Inline>, Vec<Block>),
@@ -333,7 +379,9 @@ impl Builder<'_> {
     ///
     /// 解析器要求勾选框之后有内容才识别任务项；输入 `- [ ]` 后即显示勾选框，无需先输入文字。
     fn bare_task(&mut self) {
-        let Some(Container::Item(task @ None, blocks)) = self.stack.last_mut() else {
+        let Some(&mut Container::Item(item_start, ref mut task @ None, ref mut blocks)) =
+            self.stack.last_mut()
+        else {
             return;
         };
         let [Block::Paragraph(inline)] = blocks.as_slice() else {
@@ -344,15 +392,37 @@ impl Builder<'_> {
             "[x]" | "[X]" => true,
             _ => return,
         };
-        let item = &self.source[self.start..self.end.max(self.start)];
-        let Some(at) = item.find('[') else {
+        let first_line = self
+            .source
+            .get(item_start..)
+            .and_then(|s| s.split('\n').next())
+            .unwrap_or_default();
+        let Some(at) = first_line.find('[') else {
             return;
         };
-        *task = Some((checked, self.start + at));
+        *task = Some((checked, item_start + at));
         blocks.clear();
         if !self.in_html {
             self.leaves.pop();
         }
+    }
+
+    /// 列表项首行只有记号（`- `、`- [ ] `）且紧接着子列表、表格或引用等块时，
+    /// 提前在首行末尾放入空锚点，避免实时回车后光标越界滑进后面的子块。
+    fn anchor_empty_item_lead(&mut self) {
+        self.bare_task();
+        let Some(&Container::Item(item_start, _, ref blocks)) = self.stack.last() else {
+            return;
+        };
+        if !blocks.is_empty() || self.in_html || self.start <= item_start {
+            return;
+        }
+        let lead = &self.source[item_start..self.start];
+        let Some(nl) = lead.find('\n') else {
+            return;
+        };
+        let first = lead[..nl].trim_end_matches('\r');
+        self.anchor(item_start + first.len());
     }
 
     /// 只有记号的列表项（`- `、`1. `、`- [ ] `）中放一个空段落，位于记号所在行的末尾；返回该项
@@ -361,7 +431,7 @@ impl Builder<'_> {
     /// 可编辑的预览中光标需要落在某个叶子块里：回车续出的新项在输入文字之前是空项，没有这个
     /// 空段落时光标只能归到下一项，该项改为显示原文，新项和下一项的原文混在一起。
     fn empty_item(&mut self) -> bool {
-        let Some(Container::Item(task, blocks)) = self.stack.last() else {
+        let Some(Container::Item(_, task, blocks)) = self.stack.last() else {
             return false;
         };
         if !blocks.is_empty() || self.in_html {
@@ -482,6 +552,7 @@ impl Builder<'_> {
             }
             self.leaf = None;
             let item = Item {
+                meta: None,
                 task: None,
                 task_source: 0,
                 blocks: vec![Block::Paragraph(empty_inline)],
@@ -505,7 +576,7 @@ impl Builder<'_> {
         match self.stack.last_mut() {
             Some(
                 Container::Quote(_, blocks)
-                | Container::Item(_, blocks)
+                | Container::Item(_, _, blocks)
                 | Container::Footnote(_, blocks)
                 | Container::Details(_, _, blocks),
             ) => blocks.push(block),
@@ -525,6 +596,7 @@ impl Builder<'_> {
         emoji::shortcodes(&mut inline);
         autolink::autolink(&mut inline);
         mark::apply(&mut inline, self.source);
+        emphasis::apply(&mut inline, self.source);
         if leaf != Leaf::Cell && inline.align == Align::None {
             inline.align = self.aligns.last().copied().unwrap_or_default();
         }
@@ -548,7 +620,7 @@ impl Builder<'_> {
                         .count();
                     range.end += spaces;
                     // 松散列表的段落范围可能包含任务记号，复选框由列表项单独绘制。
-                    if let Some(Container::Item(Some((_, marker)), _)) = self.stack.last()
+                    if let Some(Container::Item(_, Some((_, marker)), _)) = self.stack.last()
                         && range.contains(marker)
                         && let Some(body) = self.source.get(marker + "[ ]".len()..range.end)
                     {
@@ -604,6 +676,7 @@ impl Builder<'_> {
             Event::DisplayMath(text) if self.in_cell() => self.text(&text, Style::MATH),
             Event::DisplayMath(text) => {
                 self.finish_inline();
+                self.anchor_empty_item_lead();
                 self.push_block(Block::Math(text.trim().to_owned(), self.start));
             }
             Event::Html(html) | Event::InlineHtml(html) => match &mut self.html {
@@ -632,10 +705,11 @@ impl Builder<'_> {
             Event::HardBreak => self.text("\n", 0),
             Event::Rule => {
                 self.finish_inline();
+                self.anchor_empty_item_lead();
                 self.push_block(Block::Rule(Some(self.start)));
             }
             Event::TaskListMarker(checked) => {
-                if let Some(Container::Item(task, _)) = self.stack.last_mut() {
+                if let Some(Container::Item(_, task, _)) = self.stack.last_mut() {
                     *task = Some((checked, self.start));
                 }
             }
@@ -653,7 +727,11 @@ impl Builder<'_> {
                 }
             }
             Tag::Paragraph => self.start_leaf(Leaf::Paragraph),
-            Tag::Heading { level, .. } => self.start_leaf(Leaf::Heading(heading_level(level))),
+            Tag::Heading { level, .. } => {
+                self.finish_inline();
+                self.anchor_empty_item_lead();
+                self.start_leaf(Leaf::Heading(heading_level(level)));
+            }
             // 空单元格没有可对照的文字，因此记录内容应在的位置（左侧 `|` 之后一个空格处，
             // 规则同 `cells::cells`），使可编辑的预览中可以点击进入。
             Tag::TableCell => {
@@ -662,11 +740,13 @@ impl Builder<'_> {
             }
             Tag::BlockQuote(kind) => {
                 self.finish_inline();
+                self.anchor_empty_item_lead();
                 self.stack
                     .push(Container::Quote(kind.map(alert), Vec::new()));
             }
             Tag::CodeBlock(kind) => {
                 self.finish_inline();
+                self.anchor_empty_item_lead();
                 let (lang, fence) = match kind {
                     CodeBlockKind::Fenced(info) => (
                         info.split(|c: char| c.is_whitespace() || c == ',' || c == '{')
@@ -690,6 +770,7 @@ impl Builder<'_> {
                 // HTML 表格的单元格可以跨几个 HTML 块（中间空一行写 Markdown），不在这里结束。
                 if !self.in_cell() {
                     self.finish_inline();
+                    self.anchor_empty_item_lead();
                 }
                 self.html = Some(String::new());
                 self.html_images = 0;
@@ -697,11 +778,13 @@ impl Builder<'_> {
             }
             Tag::List(start) => {
                 self.finish_inline();
+                self.anchor_empty_item_lead();
                 self.stack.push(Container::List(start, Vec::new()));
             }
             Tag::Item => {
                 self.finish_inline();
-                self.stack.push(Container::Item(None, Vec::new()));
+                self.stack
+                    .push(Container::Item(self.start, None, Vec::new()));
             }
             Tag::FootnoteDefinition(label) => {
                 self.finish_inline();
@@ -710,6 +793,7 @@ impl Builder<'_> {
             }
             Tag::Table(aligns) => {
                 self.finish_inline();
+                self.anchor_empty_item_lead();
                 let aligns = aligns.into_iter().map(align).collect();
                 self.stack
                     .push(Container::Table(aligns, Vec::new(), Vec::new(), true));
@@ -820,10 +904,22 @@ impl Builder<'_> {
                 self.finish_inline();
                 self.bare_task();
                 let bare = self.empty_item();
-                if let Some(Container::Item(task, blocks)) = self.stack.pop()
+                if let Some(Container::Item(item_start, task, blocks)) = self.stack.pop()
                     && let Some(Container::List(_, items)) = self.stack.last_mut()
                 {
+                    let range = item_start..self.end;
+                    let meta = self.source.get(range.clone()).map(|raw| {
+                        let raw = raw.trim_end_matches(['\r', '\n']);
+                        let mut hash = DefaultHasher::new();
+                        raw.hash(&mut hash);
+                        ListItemMeta {
+                            range: range.start..range.start + raw.len(),
+                            hash: hash.finish(),
+                            plain_line: incremental::plain_list_content(raw).is_some(),
+                        }
+                    });
                     items.push(Item {
+                        meta,
                         task: task.map(|(checked, _)| checked),
                         task_source: task.map_or(0, |(_, at)| at),
                         blocks,
@@ -944,12 +1040,7 @@ impl Builder<'_> {
             .root
             .iter()
             .zip(&self.ranges)
-            .map(|(block, range)| {
-                let mut hasher = DefaultHasher::new();
-                block.hash(&mut hasher);
-                source.get(range.clone()).hash(&mut hasher);
-                hasher.finish()
-            })
+            .map(|(block, range)| block_hash(block, source.get(range.clone())))
             .collect();
         // 按起点排好，去掉落在前一个里面的（HTML 块里写的 Markdown 段落）。
         self.leaves
@@ -1062,6 +1153,7 @@ fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
             blocks.push(Block::List(None, contents_items(&headings[i + 1..end])));
         }
         items.push(Item {
+            meta: None,
             task: None,
             task_source: 0,
             blocks,
@@ -1070,6 +1162,17 @@ fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
         i = end;
     }
     items
+}
+
+fn block_hash(block: &Block, source: Option<&str>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    block.hash(&mut hasher);
+    // A sourced list already hashes each item's raw source through metadata.
+    if !matches!(block, Block::List(_, items) if !items.is_empty() && items.iter().all(|item| item.meta.is_some()))
+    {
+        source.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// 把 `block` 里记下的原文位置改为相对于原文第 `start` 个字节（所在顶层块的起点）；
@@ -1095,6 +1198,10 @@ fn rebase(block: &mut Block, start: usize) {
         Block::Quote(_, b) | Block::Footnote(_, b) => blocks(b),
         Block::List(_, items) => items.iter_mut().for_each(|item| {
             item.task_source = item.task_source.saturating_sub(start);
+            if let Some(meta) = &mut item.meta {
+                meta.range.start = meta.range.start.saturating_sub(start);
+                meta.range.end = meta.range.end.saturating_sub(start);
+            }
             blocks(&mut item.blocks);
         }),
         Block::Table(_, rows, _) => rows.iter_mut().flatten().for_each(inline),
@@ -1204,9 +1311,11 @@ mod autolink;
 mod source_map;
 pub use source_map::{BlankRows, SourceMap, slug};
 use source_map::{blank_rows, locate};
+pub mod blocks;
 pub mod cells;
 pub mod clipboard;
 mod emoji;
+mod emphasis;
 pub mod enter;
 pub mod format;
 pub mod from_html;
@@ -1234,6 +1343,7 @@ pub use incremental::{reparse_local, reparse_local_bounded, reparse_local_in_pla
 mod mark;
 pub mod properties;
 mod shrink;
+mod transient;
 pub(crate) use html::named_entity;
 #[cfg(test)]
 mod corpus;

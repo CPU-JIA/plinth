@@ -51,8 +51,9 @@ mod raw;
 mod table;
 
 use block::is_fence;
-pub use block::{LaidBlock, Scroller};
+pub use block::{CALLOUT, LaidBlock, Scroller};
 pub use colors::Colors;
+pub use math::{MathBox, layout_inline_math};
 pub use memo::Memo;
 pub use memo::key as memo_key;
 use raw::{LiveCell, RawState, blanks};
@@ -61,13 +62,13 @@ pub use raw::{Raw, RawKind};
 /// Stable foreground and background for a select label in either theme.
 pub fn property_chip_colors(label: &str, dark: bool) -> (Color, Color) {
     const PALETTE: [(u32, u32, u32, u32); 7] = [
-        (0x54351d, 0xf1dfcd, 0xf3cca5, 0x4d382b),
-        (0x253f5e, 0xdce8f6, 0xbad7f5, 0x2c4058),
-        (0x2c4e3f, 0xddece2, 0xc0e2ca, 0x2b463c),
-        (0x4c3863, 0xeae1f2, 0xe0d0f7, 0x443653),
-        (0x61364a, 0xf3e0e9, 0xf1c5d9, 0x4f3243),
-        (0x574721, 0xf2eacb, 0xf1dfaa, 0x4b4029),
-        (0x2b5155, 0xdaecee, 0xbbdee0, 0x2c4549),
+        (0x4a3d33, 0xf3ece4, 0xd9cbbd, 0x342d27),
+        (0x364454, 0xe8eef5, 0xc3d2e3, 0x2b333d),
+        (0x364a41, 0xe7efe9, 0xc1d6cb, 0x2a3630),
+        (0x473f54, 0xeeeaf3, 0xcfc7de, 0x322d3a),
+        (0x523b45, 0xf2eaee, 0xd8c3cd, 0x382c32),
+        (0x4b432e, 0xf2eee1, 0xd6ceb5, 0x353126),
+        (0x364b4e, 0xe7eff0, 0xc0d5d7, 0x2a3638),
     ];
     let hash = label.bytes().fold(2_166_136_261_u32, |h, b| {
         (h ^ u32::from(b)).wrapping_mul(16_777_619)
@@ -110,6 +111,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
             | Item::Check { rect, .. }
@@ -130,6 +132,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
             | Item::Check { rect, .. }
@@ -184,6 +187,7 @@ impl Item {
             }
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
+            | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Code { rect, .. }
             | Item::Table { rect, .. } => {
@@ -240,6 +244,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
             | Item::Check { rect, .. }
@@ -281,6 +286,7 @@ impl Item {
                     start: s.start + dc,
                     advances: Arc::clone(&s.advances),
                     lead_shift: s.lead_shift,
+                    rtl: s.rtl,
                     source: s.source,
                     jumps: s.jumps.clone(),
                 }),
@@ -307,6 +313,10 @@ impl Item {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+            },
+            Item::Control { rect: r, handle } => Item::Control {
+                rect: rect(r),
+                handle: handle.clone(),
             },
             Item::Link {
                 rect: r,
@@ -399,6 +409,8 @@ pub struct Span {
     pub advances: Arc<[f32]>,
     /// 行首开括号挤压时第一个字形相对 `x` 的左移量（逻辑像素）；常规文本段为 `0.0`。
     pub lead_shift: f32,
+    /// 双向段落里的 RTL 段，其文本仍按源码顺序存储。
+    pub rtl: bool,
     /// 第一个字在原文中的位置（字节偏移，相对所在顶层块的起点）；由原文生成的文字（提示块的
     /// 标题、图里的字）为 `None`。
     pub source: Option<u32>,
@@ -409,6 +421,22 @@ pub struct Span {
 }
 
 impl Span {
+    /// 源码中第 `k` 个字符边界在文字段中的视觉横坐标。
+    pub fn x_at(&self, k: usize) -> f32 {
+        let k = k.min(self.advances.len());
+        if self.rtl {
+            self.advances[k..].iter().sum()
+        } else {
+            self.advances[..k].iter().sum()
+        }
+    }
+
+    /// 选区在本段里覆盖的视觉区间。
+    pub fn visual_range(&self, a: usize, b: usize) -> (f32, f32) {
+        let (a, b) = (self.x_at(a), self.x_at(b));
+        (a.min(b), a.max(b))
+    }
+
     /// 第 `k` 个字（`k` 可以等于字数，即末尾）在原文中的位置，`text` 是这一段的文字。
     pub fn source_of(&self, text: &str, k: usize) -> Option<usize> {
         let at = self.source? as usize;
@@ -470,140 +498,8 @@ impl Span {
     }
 }
 
-/// 要画的一项。
-///
-/// 文字、宽度用 `Arc` 存，排版缓存（[`Memo`]）里取出来挪个位置就能用，
-/// 不用再分配。坐标都是逻辑像素，相对顶层块的左上角。
-#[derive(Clone)]
-pub enum Item {
-    /// 一段文字。
-    Text {
-        /// 相对顶层块左上角的横坐标。
-        x: f32,
-        /// 基线相对顶层块左上角的纵坐标。
-        baseline: f32,
-        /// 文字内容。
-        text: Arc<str>,
-        /// 字体。
-        font: FontKind,
-        /// 模拟的粗体与斜体。
-        faux: Faux,
-        /// 字号（逻辑像素）。
-        size: f32,
-        /// 颜色。
-        color: Color,
-        /// 能选中时在块文字里的位置；列表记号这类不算文字的为 `None`。
-        span: Option<Span>,
-    },
-    /// 圆角半径为 `radius`（逻辑像素）的底色。
-    Fill {
-        /// 范围。
-        rect: Rect,
-        /// 颜色。
-        color: Color,
-        /// 圆角半径。
-        radius: f32,
-    },
-    /// 四个角半径各不相同的底色，`radii` 依次是左上、右上、右下、左下（逻辑像素）。
-    Corners {
-        /// 范围。
-        rect: Rect,
-        /// 颜色。
-        color: Color,
-        /// 四个角的半径。
-        radii: [f32; 4],
-    },
-    /// 一张图片。
-    Image {
-        /// 范围。
-        rect: Rect,
-        /// 图片对应的本地文件。
-        path: PathBuf,
-        /// 图片在块文字中的字符序号及其在原文中的位置（相对顶层块）。
-        ///
-        /// 点击图片时光标移到该位置；图片在块文字中不占字符。
-        at: Option<(usize, u32)>,
-    },
-    /// 链接能点的范围与可选的悬停下划线。
-    Link {
-        /// 范围。
-        rect: Rect,
-        /// 链接的地址。
-        url: Arc<str>,
-        /// 悬停时在行内绘制的下划线。
-        underline: Option<(Rect, Color)>,
-    },
-    /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
-    ///
-    /// `at` 同 [`Item::Image`] 的 `at`：块文字中的字符序号和原文中的位置（相对顶层块）。
-    Spot {
-        /// 范围。
-        rect: Rect,
-        /// 块文字中的字符序号和原文中的位置。
-        at: (usize, u32),
-    },
-    /// 任务列表的勾选框：`source` 是 `[ ]` 在原文中的位置（相对顶层块的开头），点击时切换。
-    Check {
-        /// 范围。
-        rect: Rect,
-        /// 是否已勾选。
-        checked: bool,
-        /// `[ ]` 在原文中的位置。
-        source: u32,
-    },
-    /// 代码块的范围和内容：鼠标悬停时右上角显示语言徽标和复制按钮。
-    ///
-    /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮。
-    Code {
-        /// 范围。
-        rect: Rect,
-        /// 代码或图的源码。
-        text: Arc<str>,
-        /// 代码块声明的语言标识；未声明时为空。
-        lang: Arc<str>,
-        /// 围栏代码块开围栏在原文中的起点（相对顶层块）；非围栏或内嵌预览为 `None`。
-        fence: Option<u32>,
-        /// 是否为 mermaid 图。
-        diagram: bool,
-    },
-    /// 表格的范围和单元格。
-    ///
-    /// `cols`、`rows` 是各列宽度和各行高度（从 `rect` 的左上角起），点击单元格时只在该单元格内
-    /// 查找文字。可编辑的预览中光标位于该表格时，`align` 是光标所在列的对齐方式，
-    /// 表格上方绘制工具栏。
-    Table {
-        /// 范围。
-        rect: Rect,
-        /// 光标所在列的对齐方式。
-        align: Option<Align>,
-        /// 各列的对齐方式。
-        aligns: Arc<[Align]>,
-        /// 各列的宽度。
-        cols: Arc<[f32]>,
-        /// 各行的高度。
-        rows: Arc<[f32]>,
-    },
-    /// 一组线（公式的根号、括号，图的边框、连线），`rect` 是外框。
-    Path {
-        /// 外框。
-        rect: Rect,
-        /// 各段线。
-        strokes: Arc<[Stroke]>,
-        /// 线宽（逻辑像素）。
-        width: f32,
-        /// 颜色。
-        color: Color,
-    },
-    /// 填色的凸多边形（图里的菱形、箭头）。
-    Polygon {
-        /// 外框。
-        rect: Rect,
-        /// 各顶点。
-        points: Arc<[(f32, f32)]>,
-        /// 颜色。
-        color: Color,
-    },
-}
+mod item;
+pub use item::Item;
 
 impl Item {
     /// 返回宽 `width`（逻辑像素）的线 `strokes` 组成的一项；`rect` 取所有线段的包围盒，
@@ -708,6 +604,8 @@ pub struct Env {
     pub color: Color,
     /// 嵌套深度（列表、引用各算一层），决定项目符号的形状和块引用里外边距是否紧凑。
     pub depth: usize,
+    /// 已勾选任务项的首段文字是否附加删除线。
+    pub strike: bool,
 }
 
 /// 一段行内文字的样式。
@@ -719,6 +617,8 @@ struct Para {
     size: f32,
     /// 是否加粗（行内代码不加粗）。
     bold: bool,
+    /// 是否附加删除线（如已勾选任务项自身文字）。
+    strike: bool,
     color: Color,
     /// 行高与字号之比。
     line: f32,
@@ -787,6 +687,52 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn list_item_blocks(
+        &mut self,
+        blocks: &[Block],
+        checked: bool,
+        x: f32,
+        y: f32,
+        width: f32,
+        env: Env,
+        out: &mut Out,
+    ) -> Flow {
+        if !checked || !matches!(blocks.first(), Some(Block::Paragraph(_))) {
+            return self.blocks(blocks, x, y, width, env, out);
+        }
+        let own_env = Env {
+            color: self.colors.muted,
+            strike: true,
+            ..env
+        };
+        if blocks.len() == 1 {
+            return self.blocks(blocks, x, y, width, own_env, out);
+        }
+        let first = self.blocks(&blocks[..1], x, y, width, own_env, out);
+        let (_, below) = themed_margins(
+            &blocks[0],
+            self.base,
+            self.paragraph_gap,
+            env.depth > 0,
+            self.style,
+        );
+        let (next_top, _) = themed_margins(
+            &blocks[1],
+            self.base,
+            self.paragraph_gap,
+            env.depth > 0,
+            self.style,
+        );
+        let gap = below.max(next_top);
+        let rest_y = y + first.height + gap;
+        let rest = self.blocks(&blocks[1..], x, rest_y, width, env, out);
+        Flow {
+            height: first.height + gap + rest.height,
+            first_baseline: first.first_baseline.or(rest.first_baseline),
         }
     }
 
@@ -945,6 +891,7 @@ impl Cx<'_, '_> {
             Block::Footnote(label, blocks) => {
                 let env = Env {
                     color: self.colors.muted,
+                    strike: false,
                     ..env
                 };
                 let indent = base * 2.0;
@@ -1028,6 +975,7 @@ impl Cx<'_, '_> {
         let room = (width - indent).max(1.0);
         let inner = Env {
             depth: env.depth + 1,
+            strike: false,
             ..env
         };
         let record = env.depth == 0
@@ -1058,7 +1006,15 @@ impl Cx<'_, '_> {
             } else {
                 (content_x, room)
             };
-            let flow = self.blocks(&item.blocks, item_x, top, item_room, inner, out);
+            let flow = self.list_item_blocks(
+                &item.blocks,
+                item.task == Some(true),
+                item_x,
+                top,
+                item_room,
+                inner,
+                out,
+            );
             let now_done = self.raw.as_ref().is_some_and(|r| r.done);
             if !was_done && now_done {
                 live_item = Some(i);
@@ -1190,6 +1146,7 @@ impl Cx<'_, '_> {
                     start: self.chars,
                     advances: Arc::new([]),
                     lead_shift: 0.0,
+                    rtl: false,
                     source: Some(source),
                     jumps: None,
                 }),
@@ -1223,6 +1180,7 @@ impl Cx<'_, '_> {
                         start: run_start,
                         advances: std::mem::take(&mut run_adv).into(),
                         lead_shift: 0.0,
+                        rtl: false,
                         source: Some(run_source),
                         jumps: None,
                     }),
@@ -1256,6 +1214,7 @@ impl Cx<'_, '_> {
                     start: run_start,
                     advances: run_adv.into(),
                     lead_shift: 0.0,
+                    rtl: false,
                     source: Some(run_source),
                     jumps: None,
                 }),

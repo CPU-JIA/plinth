@@ -290,8 +290,8 @@ impl TypesetStyle {
         paragraph_gap: 1.0,
         content_width: None,
         headings: [
-            heading(2.0, HeadingRule::Below),
-            heading(1.5, HeadingRule::Below),
+            heading(2.0, HeadingRule::None),
+            heading(1.5, HeadingRule::None),
             heading(1.25, HeadingRule::None),
             heading(1.0, HeadingRule::None),
             heading(0.875, HeadingRule::None),

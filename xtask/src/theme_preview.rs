@@ -152,6 +152,7 @@ fn render(
                 Env {
                     color: p.text,
                     depth: 0,
+                    strike: false,
                 },
                 None,
             );

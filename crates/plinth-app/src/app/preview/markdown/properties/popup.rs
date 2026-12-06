@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::{MENU_PICKER_BAR, MENU_PICKER_PAD, PickerParts};
+use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
 use plinth_render::Rect;
 
 pub(crate) const CHOICE_ROW: f32 = 29.0;
@@ -34,19 +35,26 @@ pub(crate) enum PropertyInput {
     Name,
     ListItem,
     Source,
+    NestedValue,
+    NestedKey,
+    NestedAddItem,
+    NestedAddKey,
+    NestedAddTop(properties::path::ValueKind),
 }
 
 pub(crate) struct PropertyPopup {
-    edit: PropertyEdit,
+    pub(super) edit: PropertyEdit,
     pub(crate) anchor: Rect,
     pub(crate) input: PropertyInput,
-    target: String,
+    pub(super) target: PropertyControl,
     pub(crate) name: String,
     pub(crate) original: String,
     pub(crate) options: Vec<String>,
     pub(crate) chosen: Vec<String>,
     pub(crate) rows: Vec<ChoiceRow>,
     pub(crate) month: (i32, u32),
+    pub(crate) source_error: Option<String>,
+    pub(crate) nested_path: Vec<properties::path::PathStep>,
 }
 
 impl PropertyPopup {
@@ -75,13 +83,13 @@ impl PropertyPopup {
             + CALENDAR_FOOTER
     }
 
-    pub(crate) fn row(&self) -> Option<&str> {
-        let target = self.target.strip_prefix(properties::PROPERTY)?;
-        match self.input {
-            PropertyInput::Value => Some(target),
-            PropertyInput::Name => target.strip_prefix("name:"),
-            PropertyInput::ListItem => target.strip_prefix("list:"),
-            PropertyInput::Source => None,
+    pub(crate) fn row(&self) -> Option<usize> {
+        match self.target {
+            PropertyControl::Row(
+                index,
+                RowAction::Value | RowAction::Name | RowAction::AddItem,
+            ) => Some(index),
+            _ => None,
         }
     }
 
@@ -132,13 +140,15 @@ impl App {
             },
             anchor,
             input: PropertyInput::Source,
-            target: properties::RAW.into(),
+            target: PropertyControl::Raw,
             name: String::new(),
             original,
             options: Vec::new(),
             chosen: Vec::new(),
             rows: Vec::new(),
             month: (0, 1),
+            source_error: None,
+            nested_path: Vec::new(),
         });
     }
 
@@ -158,6 +168,24 @@ impl App {
             return;
         };
         let kind = self.property_kind(&field);
+        let cmd_held = if cfg!(target_os = "macos") {
+            self.pointer.modifiers.super_key()
+        } else {
+            self.pointer.modifiers.control_key()
+        };
+        if input == PropertyInput::Value && cmd_held {
+            if let Some(target) = properties::wikilink_target(&field.input) {
+                self.open_markdown_link_target(&format!(
+                    "{}{target}",
+                    plinth_preview::note_links::WIKI_TARGET
+                ));
+                return;
+            }
+            if kind == Kind::Url {
+                self.open_markdown_link_target(&field.input);
+                return;
+            }
+        }
         let input = if kind == Kind::List && input == PropertyInput::Value {
             PropertyInput::ListItem
         } else {
@@ -193,18 +221,25 @@ impl App {
                 options.push(selected.clone());
             }
         }
-        let (year, month, _) = properties::date_parts(&field.input).unwrap_or_else(today);
+        let (year, month, _) = properties::date_parts(&field.input)
+            .or_else(|| properties::datetime_parts(&field.input).map(|(d, _)| d))
+            .unwrap_or_else(today);
         let (target, original) = match input {
-            PropertyInput::Value => (format!("{}{index}", properties::PROPERTY), field.input),
+            PropertyInput::Value => (PropertyControl::Row(index, RowAction::Value), field.input),
             PropertyInput::Name => (
-                format!("{}name:{index}", properties::PROPERTY),
+                PropertyControl::Row(index, RowAction::Name),
                 field.name.clone(),
             ),
             PropertyInput::ListItem => (
-                format!("{}list:{index}", properties::PROPERTY),
+                PropertyControl::Row(index, RowAction::AddItem),
                 String::new(),
             ),
-            PropertyInput::Source => return,
+            PropertyInput::Source
+            | PropertyInput::NestedValue
+            | PropertyInput::NestedKey
+            | PropertyInput::NestedAddItem
+            | PropertyInput::NestedAddKey
+            | PropertyInput::NestedAddTop(_) => return,
         };
         self.start_property_picker(PropertyPopup {
             edit,
@@ -217,6 +252,8 @@ impl App {
             chosen,
             rows: Vec::new(),
             month: (year, month),
+            source_error: None,
+            nested_path: Vec::new(),
         });
     }
 
@@ -250,34 +287,30 @@ impl App {
             && let Some((y, m, _)) = properties::date_parts(query)
         {
             popup.month = (y, m);
+        } else if popup.input == PropertyInput::Source {
+            popup.source_error = properties::validate_source(picker.input.text()).err();
         }
         picker.hits = (0..popup.rows.len()).collect();
     }
 
     pub(crate) fn follow_property_picker(&mut self) {
+        let Some(popup) = &self.overlays.picker.property else {
+            return;
+        };
+        let mut anchor = self
+            .property_control_rect(&popup.target)
+            .unwrap_or_default();
+        if let PropertyControl::Row(index, RowAction::AddItem) = popup.target
+            && anchor.w > 0.0
+            && let Some(cell) =
+                self.property_control_rect(&PropertyControl::Row(index, RowAction::Value))
+        {
+            anchor.w = (cell.right() - anchor.x).max(0.0);
+        }
         let Some(popup) = &mut self.overlays.picker.property else {
             return;
         };
-        popup.anchor = self
-            .hits
-            .markdown_links
-            .iter()
-            .find(|(_, url)| url == &popup.target)
-            .map_or_else(Rect::default, |(rect, _)| *rect);
-        if popup.input == PropertyInput::ListItem
-            && popup.anchor.w > 0.0
-            && let Some(index) = popup
-                .target
-                .strip_prefix(properties::PROPERTY)
-                .and_then(|target| target.strip_prefix("list:"))
-            && let Some((cell, _)) = self
-                .hits
-                .markdown_links
-                .iter()
-                .find(|(_, url)| url.strip_prefix(properties::PROPERTY) == Some(index))
-        {
-            popup.anchor.w = (cell.right() - popup.anchor.x).max(0.0);
-        }
+        popup.anchor = anchor;
         if popup.calendar() {
             popup.anchor.w = popup.anchor.w.min(self.fonts.ui * 8.4);
         }
@@ -388,11 +421,12 @@ impl App {
             self.close_picker();
             return true;
         }
-        let (input, edit, name, query) = (
+        let (input, edit, name, query, nested_path) = (
             popup.input,
             popup.edit.clone(),
             popup.name.clone(),
             query.to_owned(),
+            popup.nested_path.clone(),
         );
         let applied = match input {
             PropertyInput::Value => {
@@ -417,7 +451,15 @@ impl App {
                     self.apply_property(&edit, &name, &properties::list_input(&labels), &options)
                 }
             }
+            PropertyInput::NestedValue
+            | PropertyInput::NestedKey
+            | PropertyInput::NestedAddItem
+            | PropertyInput::NestedAddKey
+            | PropertyInput::NestedAddTop(_) => {
+                self.apply_nested_property_input(&nested_path, input, &query)
+            }
             PropertyInput::Source => {
+                let err = properties::validate_source(&query).err();
                 let patch = self
                     .property_prefix()
                     .and_then(|prefix| properties::source_patch(&prefix, &query));
@@ -425,7 +467,12 @@ impl App {
                     self.property_edit_current(&edit)
                         && self.apply_property_patch(span, replacement)
                 } else {
+                    if let Some(popup) = &mut self.overlays.picker.property {
+                        popup.source_error =
+                            Some(err.unwrap_or_else(|| t!("properties-invalid-yaml").to_owned()));
+                    }
                     self.flash(t!("properties-invalid-yaml"));
+                    self.request_redraw();
                     return false;
                 }
             }
@@ -505,7 +552,10 @@ impl App {
             CalendarPart::Day(day) => (year, month, day),
             CalendarPart::Clear => return self.commit_property_picker(String::new(), false),
         };
-        self.commit_property_picker(format!("{year:04}-{month:02}-{day:02}"), false);
+        let suffix = properties::datetime_parts(self.overlays.picker.input.text().trim())
+            .map_or("", |(_, s)| s)
+            .to_owned();
+        self.commit_property_picker(format!("{year:04}-{month:02}-{day:02}{suffix}"), false);
     }
 }
 
