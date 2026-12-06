@@ -32,6 +32,247 @@ pub fn resize(
     html(text, at, width, standalone)
 }
 
+/// 返回从 `text` 开头起算的第一张图片源码的字节范围（`![alt](src)` 或 `<img ...>`）。
+pub fn image_span(text: &str) -> Option<Range<usize>> {
+    if text.starts_with("![") {
+        let mut range = None;
+        for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Image { .. }) if at.start == 0 => range = Some(at),
+                Event::End(TagEnd::Image) if range.is_some() => return range,
+                _ if range.is_none() && at.start > 0 => return None,
+                _ => {}
+            }
+        }
+        return None;
+    }
+    img_tags(text).next().filter(|at| at.start == 0)
+}
+
+/// 替换 `text` 开头图片的地址为 `new_src`，保留原有的替代文字（含 `|W` 尺寸后缀）、
+/// 标题和 HTML `<img>` 上的其他属性；无需修改或无法识别时返回 `None`。
+pub fn replace_src(text: &str, new_src: &str) -> Option<(Range<usize>, String)> {
+    if text.starts_with("![") {
+        let (mut range, mut found) = (0..0, None);
+        for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Image { title, .. }) if at.start == 0 => {
+                    range = at;
+                    found = Some(title.into_string());
+                }
+                Event::End(TagEnd::Image) if found.is_some() => break,
+                _ if found.is_none() && at.start > 0 => return None,
+                _ => {}
+            }
+        }
+        let title = found?;
+        let raw_alt = alt_source(&text[range.clone()])?;
+        let mut new = format!(
+            "![{}]({}",
+            &text[range.start + raw_alt.start..range.start + raw_alt.end],
+            crate::convert::destination(new_src),
+        );
+        if !title.is_empty() {
+            let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+            new.push_str(&format!(" \"{escaped}\""));
+        }
+        new.push(')');
+        return (new != text[range.clone()]).then_some((range, new));
+    }
+    let tag = img_tags(text).next().filter(|at| at.start == 0)?;
+    let raw = &text[tag.clone()];
+    let inner_end = raw.len() - 1 - usize::from(raw[..raw.len() - 1].trim_end().ends_with('/'));
+    let inner = &raw[4..inner_end];
+    let close = &raw[inner_end..];
+    let mut kept = String::new();
+    let mut replaced = false;
+    for attr in attributes(inner) {
+        kept.push(' ');
+        if attr.name.eq_ignore_ascii_case("src") {
+            kept.push_str(&format!("src=\"{}\"", html_attr(new_src)));
+            replaced = true;
+        } else {
+            kept.push_str(attr.raw.trim());
+        }
+    }
+    if !replaced {
+        kept.push_str(&format!(" src=\"{}\"", html_attr(new_src)));
+    }
+    let new = format!("<img{kept}{}", close.trim_start());
+    (new != raw).then_some((tag, new))
+}
+
+/// 计算从全文 `full` 中删除位于 `img_start`（所属块结尾为 `block_end`）的图片时
+/// 应当移除的字节范围：独占整行或独立单图 `<p>` 容器时连带移除空行，行内图片仅移除自身。
+pub fn delete_range(full: &str, img_start: usize, block_end: usize) -> Option<Range<usize>> {
+    let end = block_end.min(full.len());
+    let tail = full.get(img_start..end)?;
+    let span = image_span(tail)?;
+    let img_end = img_start + span.end;
+
+    let line_start = line_start_at(full, img_start);
+    let line_end = line_end_at(full, img_end);
+    let solo_line = full[line_start..img_start]
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+        && full[img_end..line_end]
+            .chars()
+            .all(|c| c == ' ' || c == '\t');
+    if !solo_line {
+        let trailing_space = full.get(img_end..img_end + 1) == Some(" ")
+            && (img_start == line_start
+                || full.get(img_start.saturating_sub(1)..img_start) == Some(" "));
+        let del_end = img_end + usize::from(trailing_space);
+        return Some(img_start..del_end);
+    }
+
+    let (mut del_start, mut del_end) =
+        single_image_p_wrapper(full, img_start, img_end, end).unwrap_or((line_start, line_end));
+
+    let after_nl = newline_len_after(full, del_end);
+    if del_start == 0 {
+        del_end += after_nl;
+        del_end += blank_line_len_after(full, del_end);
+    } else if after_nl > 0 {
+        del_end += after_nl;
+        let prev_nl = newline_len_before(full, del_start);
+        let prev_is_blank = prev_nl > 0 && is_blank_line_before(full, del_start - prev_nl);
+        let after_blank = blank_line_len_after(full, del_end);
+        if prev_is_blank && after_blank > 0 {
+            del_end += after_blank;
+        } else if del_end == full.len() && prev_is_blank {
+            del_start -= prev_nl;
+        }
+    } else {
+        del_start -= newline_len_before(full, del_start);
+    }
+    Some(del_start..del_end)
+}
+
+fn line_start_at(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
+fn line_end_at(text: &str, at: usize) -> usize {
+    text[at..].find('\n').map_or(text.len(), |i| {
+        let e = at + i;
+        if e > at && text.as_bytes()[e - 1] == b'\r' {
+            e - 1
+        } else {
+            e
+        }
+    })
+}
+
+fn newline_len_after(text: &str, at: usize) -> usize {
+    match text.as_bytes().get(at) {
+        Some(b'\r') if text.as_bytes().get(at + 1) == Some(&b'\n') => 2,
+        Some(b'\n') => 1,
+        _ => 0,
+    }
+}
+
+fn newline_len_before(text: &str, at: usize) -> usize {
+    if at >= 2 && text.as_bytes()[at - 2..at] == *b"\r\n" {
+        2
+    } else if at >= 1 && text.as_bytes()[at - 1] == b'\n' {
+        1
+    } else {
+        0
+    }
+}
+
+fn blank_line_len_after(text: &str, at: usize) -> usize {
+    let line_end = line_end_at(text, at);
+    if !text[at..line_end].chars().all(|c| c == ' ' || c == '\t') {
+        return 0;
+    }
+    let nl = newline_len_after(text, line_end);
+    if nl > 0 { line_end - at + nl } else { 0 }
+}
+
+fn is_blank_line_before(text: &str, line_end: usize) -> bool {
+    let start = line_start_at(text, line_end);
+    text[start..line_end].chars().all(|c| c == ' ' || c == '\t')
+}
+
+/// 若 `img_start..img_end` 被单个 `<p ...>...</p>` 块包裹且没有其他文字或图片，
+/// 返回该 `<p>` 块覆盖的整行起止偏移。
+fn single_image_p_wrapper(
+    full: &str,
+    img_start: usize,
+    img_end: usize,
+    block_end: usize,
+) -> Option<(usize, usize)> {
+    let before = &full[..img_start];
+    let lower_before = before.to_ascii_lowercase();
+    let mut scan = before.len();
+    let p_start = loop {
+        let found = lower_before[..scan].rfind("<p")?;
+        let after = lower_before.as_bytes().get(found + 2).copied();
+        if matches!(
+            after,
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')
+        ) {
+            break found;
+        }
+        scan = found;
+    };
+    let between_before = &full[p_start..img_start];
+    if between_before.to_ascii_lowercase().contains("</p")
+        || between_before.contains("\n\n")
+        || between_before.contains("\r\n\r\n")
+    {
+        return None;
+    }
+    let p_open_end = tag_end(full, p_start + 2)?;
+    if p_open_end > img_start {
+        return None;
+    }
+
+    let after = &full[img_end..block_end.min(full.len())];
+    let lower_after = after.to_ascii_lowercase();
+    let mut from = 0;
+    let (close_rel, close_end_rel) = loop {
+        let rel = lower_after[from..].find("</p")?;
+        let abs_rel = from + rel;
+        let rest_start = abs_rel + 3;
+        if let Some(gt) = lower_after[rest_start..].find('>')
+            && lower_after[rest_start..rest_start + gt]
+                .chars()
+                .all(|c| c.is_ascii_whitespace())
+        {
+            break (abs_rel, rest_start + gt + 1);
+        }
+        from = rest_start;
+    };
+    let p_close_start = img_end + close_rel;
+    let p_close_end = img_end + close_end_rel;
+
+    let inner_before = full[p_open_end..img_start].trim();
+    let inner_after = full[img_end..p_close_start].trim();
+    let solo = (inner_before.is_empty() && inner_after.is_empty())
+        || (inner_before.to_ascii_lowercase().starts_with("<a")
+            && tag_end(inner_before, 2) == Some(inner_before.len())
+            && inner_after.eq_ignore_ascii_case("</a>"));
+    if !solo {
+        return None;
+    }
+
+    let p_line_start = line_start_at(full, p_start);
+    let p_line_end = line_end_at(full, p_close_end);
+    if !full[p_line_start..p_start]
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+        || !full[p_close_end..p_line_end]
+            .chars()
+            .all(|c| c == ' ' || c == '\t')
+    {
+        return None;
+    }
+    Some((p_line_start, p_line_end))
+}
+
 /// 改写 `![alt](src "title")`：写宽度时改为 `<img>`，去掉大小时只去掉替代文字末尾的 `|W`。
 fn markdown(text: &str, width: Option<Width>) -> Option<(Range<usize>, String)> {
     let (mut alt, mut range, mut found) = (String::new(), 0..0, None);

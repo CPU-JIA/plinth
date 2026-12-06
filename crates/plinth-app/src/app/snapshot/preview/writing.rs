@@ -230,6 +230,9 @@ fn link_paths_are_suggested_while_typing() {
                 Hit::Heading(_, _, slug) => format!("#{slug}"),
                 Hit::Command(command) => format!("/{}", command.label()),
                 Hit::Language { id, .. } => id.clone(),
+                Hit::WikiNote { insert, .. } => insert.clone(),
+                Hit::Callout(Some(alert)) => alert.tag().to_owned(),
+                Hit::Callout(None) => ">".to_owned(),
             })
             .collect()
     };
@@ -383,6 +386,7 @@ fn hovering_links_and_footnotes_shows_where_they_go() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .unwrap()
@@ -457,7 +461,7 @@ fn clicking_back_and_forth_does_not_drift() {
     let mut seen = Vec::new();
     for k in 0..8 {
         // 每次都点那一块现在所在的位置，和来回点击时一样。
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let block = if k % 2 == 0 { 1 } else { 5 };
         let h = laid.block_at(block).unwrap().height;
         let y = area.y - app.preview.markdown.scroll()
@@ -485,6 +489,7 @@ fn tall_diagrams_shrink_then_fold_until_expanded() {
     let height = |app: &App| {
         app.preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -539,7 +544,7 @@ fn an_image_loading_above_keeps_the_view_still() {
     set_height(&mut app, 1);
     settle(&mut app);
     let top_of = |app: &App, i: usize| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         laid.tops()[i] - app.preview.markdown.scroll()
     };
     app.preview
@@ -630,10 +635,23 @@ fn source_and_rendering_swap_without_a_jump() {
     let image_y = |app: &App| app.hits.markdown_pictures[0].0.y;
     let rendered = image_y(&app);
 
-    // 点击图片后块显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
+    // 悬停图片并点击底部胶囊「编辑源码」按钮后块显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
+    let image = app.hits.markdown_images[0];
+    app.on_mouse_move(image.rect.x + 10.0, image.rect.y + 10.0);
+    paint(&mut app);
+    let edit_btn = image
+        .overlay_layout(app.preview.markdown.area)
+        .unwrap()
+        .pill_buttons
+        .into_iter()
+        .find(|(_, a)| *a == crate::app::preview::markdown::resize::ImageAction::Edit)
+        .unwrap()
+        .0;
     app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
-    let image = app.hits.markdown_pictures[0].0;
-    super::click(&mut app, (image.x + 10.0, image.y + 10.0));
+    super::click(
+        &mut app,
+        (edit_btn.x + edit_btn.w / 2.0, edit_btn.y + edit_btn.h / 2.0),
+    );
     paint(&mut app);
     assert_eq!(image_y(&app), rendered);
     // 冻结的时钟不前进：移除过渡后检查最终位置。
@@ -696,6 +714,7 @@ fn headings_remain_visible_and_navigable() {
     let left = app
         .preview
         .markdown
+        .session
         .layout
         .as_ref()
         .unwrap()
@@ -740,6 +759,7 @@ fn identical_tall_diagrams_expand_separately() {
     let height = |app: &App, i: usize| {
         app.preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -850,7 +870,7 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
     let source =
         "前文\n\n后文\n\n```text\n代码示例\n```\n\n| 列甲 | 列乙 |\n| --- | --- |\n| 茶 | 纸 |";
     let (mut app, dir) = live_doc("md-toolbar-disabled", source);
-    for selection in ["前文\n\n后文", "代码", "茶 | 纸"] {
+    for selection in ["代码", "茶 | 纸"] {
         select(&mut app, selection);
         app.offer_selection_toolbar();
         paint(&mut app);
@@ -859,6 +879,14 @@ fn unsupported_selections_do_not_offer_inline_tool_buttons() {
         assert!(!app.run_action(Action::MarkdownBold), "{selection}");
         assert_eq!(doc_text(&app), source);
     }
+    select(&mut app, "前文\n\n后文");
+    app.offer_selection_toolbar();
+    paint(&mut app);
+    assert!(app.hits.selection_card.is_some());
+    assert!(app.action_available(Action::MarkdownBold));
+    assert!(app.run_action(Action::MarkdownBold));
+    settle(&mut app);
+    assert!(doc_text(&app).starts_with("**前文**\n\n**后文**\n\n"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1017,7 +1045,7 @@ fn focus_keeps_a_reordered_footnote_at_normal_contrast() {
 
     let contrast = |app: &App, needle: &str| {
         let preview = &app.preview.markdown;
-        let laid = preview.layout.as_ref().unwrap();
+        let laid = preview.session.layout.as_ref().unwrap();
         let (top, _, x, baseline, size, span, _, _) = laid
             .spans(0..laid.block_count())
             .find(|&(.., text)| text.starts_with(needle))
@@ -1184,6 +1212,263 @@ fn code_language_completion_opens_the_body_after_fence_attributes() {
     paint(&mut app);
     choose_code_language(&mut app, "python");
     assert_eq!(with_caret(&app), "```python {1}\n|\n```\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_image_hover_actions_and_lightbox_preview() {
+    use crate::app::preview::markdown::ViewerContent;
+    use crate::app::preview::markdown::resize::ImageAction;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("md-image-hover-lightbox");
+    let first_png = plinth_editor::paste::encode_png(220, 140, &[80; 220 * 140 * 4]).unwrap();
+    let second_png = plinth_editor::paste::encode_png(200, 120, &[120; 200 * 120 * 4]).unwrap();
+    let third_png = plinth_editor::paste::encode_png(240, 120, &[160; 240 * 120 * 4]).unwrap();
+    std::fs::write(dir.join("first.png"), first_png).unwrap();
+    std::fs::write(dir.join("second.png"), second_png).unwrap();
+    let third_path = dir.join("third.png");
+    std::fs::write(&third_path, third_png).unwrap();
+
+    let md_path = dir.join("LIVE.md");
+    let text = "前文\n\n![主图](first.png)\n\n中段\n\n<img src=\"second.png\" alt=\"副图\" width=\"200\">\n\n后文\n";
+    std::fs::write(&md_path, text).unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let area = app.preview.markdown.area;
+    let first = app.hits.markdown_images[0];
+    let second = app.hits.markdown_images[1];
+
+    // 1. 悬停第一张图片出现完整四个操作按钮：Edit / Replace / Preview / Delete。
+    let center = |r: plinth_render::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    paint(&mut app);
+    assert_eq!(app.preview.markdown.image_hover, Some(first.rect));
+    let overlay = first
+        .overlay_layout(area)
+        .expect("悬停图片应当生成操作浮条");
+    let actions: Vec<ImageAction> = overlay.pill_buttons.iter().map(|(_, a)| *a).collect();
+    assert_eq!(
+        actions,
+        vec![
+            ImageAction::Edit,
+            ImageAction::Replace,
+            ImageAction::Preview,
+        ]
+    );
+    assert!(overlay.delete.is_some());
+
+    // 2. 直接点击图片打开灯箱，支持缩放、1:1、左右切换图库以及点击背景或 Esc 关闭。
+    super::click(&mut app, center(first.rect));
+    paint(&mut app);
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("点击图片打开灯箱");
+    let shown_rect = match &view.content {
+        ViewerContent::Image(img) => {
+            assert_eq!(img.gallery.len(), 2);
+            assert_eq!(img.index, 0);
+            img.shown_rect
+        }
+        ViewerContent::Mermaid { .. } => panic!("应当打开图片灯箱"),
+    };
+    let initial_scale = view.scale();
+    assert!(app.diagram_view_key(&Key::Character("+".into()), "+", false));
+    paint(&mut app);
+    assert!(
+        app.preview.markdown.diagram.as_ref().unwrap().scale() > initial_scale,
+        "放大后倍数增加"
+    );
+    assert!(app.diagram_view_key(&Key::Character("1".into()), "1", false));
+    paint(&mut app);
+    assert_eq!(
+        app.preview.markdown.diagram.as_ref().unwrap().zoom,
+        Some(1.0)
+    );
+    assert!(app.diagram_view_key(&Key::Named(NamedKey::ArrowRight), "", false));
+    paint(&mut app);
+    match &app.preview.markdown.diagram.as_ref().unwrap().content {
+        ViewerContent::Image(img) => assert_eq!(img.index, 1),
+        ViewerContent::Mermaid { .. } => panic!("预期仍在灯箱"),
+    }
+    assert!(app.diagram_view_key(&Key::Named(NamedKey::ArrowLeft), "", false));
+    paint(&mut app);
+    match &app.preview.markdown.diagram.as_ref().unwrap().content {
+        ViewerContent::Image(img) => assert_eq!(img.index, 0),
+        ViewerContent::Mermaid { .. } => panic!("预期仍在灯箱"),
+    }
+
+    // 点击遮罩空白处关闭灯箱。
+    let area_view = app.preview.markdown.diagram.as_ref().unwrap().area;
+    let backdrop = (
+        area_view.x + 8.0,
+        (shown_rect.y - 12.0).max(area_view.y + 8.0),
+    );
+    assert!(!shown_rect.contains(backdrop.0, backdrop.1));
+    super::click(&mut app, backdrop);
+    assert!(app.preview.markdown.diagram.is_none());
+
+    // 点击底部胶囊里的眼睛预览按钮同样打开灯箱，Esc 关闭。
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    paint(&mut app);
+    let preview_btn = overlay
+        .pill_buttons
+        .iter()
+        .find(|(_, a)| *a == ImageAction::Preview)
+        .unwrap()
+        .0;
+    super::click(&mut app, center(preview_btn));
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.is_some());
+    assert!(app.diagram_view_key(&Key::Named(NamedKey::Escape), "", false));
+    assert!(app.preview.markdown.diagram.is_none());
+
+    // 3. 点击编辑按钮展开图片源码编辑。
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    paint(&mut app);
+    let edit_btn = overlay
+        .pill_buttons
+        .iter()
+        .find(|(_, a)| *a == ImageAction::Edit)
+        .unwrap()
+        .0;
+    super::click(&mut app, center(edit_btn));
+    paint(&mut app);
+    assert!(app.live_caret_shown());
+
+    // 将光标移出后恢复渲染视图。
+    put_caret(&mut app, "中段", true);
+    settle(&mut app);
+
+    // 4. 触发替换图片：仅改写 HTML <img> 的 src，完整保留 alt 与 width，支持一步撤销。
+    let doc = app.editor.active().unwrap();
+    let (id, rev) = (doc.id, doc.revision);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let second_now = app.hits.markdown_images[1];
+    let (s_start, s_end, _) = laid
+        .image_source_at(second_now.block, second_now.item)
+        .unwrap();
+    app.on_picked(
+        crate::app::Pick::ReplaceImage(id, rev, s_start, s_end),
+        Some(third_path),
+    );
+    assert!(doc_text(&app).contains("<img src=\"third.png\" alt=\"副图\" width=\"200\">"));
+    app.run(plinth_editor::Command::Undo);
+    assert!(doc_text(&app).contains("<img src=\"second.png\" alt=\"副图\" width=\"200\">"));
+    settle(&mut app);
+    let _ = second;
+
+    // 5. 点击右上角删除按钮移除第一张图片，不留三连空行，一步撤销恢复。
+    let first_now = app.hits.markdown_images[0];
+    app.on_mouse_move(first_now.rect.x + 12.0, first_now.rect.y + 12.0);
+    paint(&mut app);
+    let del_btn = first_now
+        .overlay_layout(app.preview.markdown.area)
+        .unwrap()
+        .delete
+        .unwrap();
+    super::click(&mut app, center(del_btn));
+    assert_eq!(
+        doc_text(&app),
+        "前文\n\n中段\n\n<img src=\"second.png\" alt=\"副图\" width=\"200\">\n\n后文\n"
+    );
+    app.run(plinth_editor::Command::Undo);
+    assert!(doc_text(&app).contains("![主图](first.png)"));
+
+    // 6. 分栏只读预览模式下只提供预览按钮，不显示编辑/替换/删除。
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    let split_img = app.hits.markdown_images[0];
+    assert!(!split_img.editable);
+    let split_overlay = split_img.overlay_layout(app.preview.markdown.area).unwrap();
+    assert_eq!(
+        split_overlay
+            .pill_buttons
+            .iter()
+            .map(|(_, a)| *a)
+            .collect::<Vec<_>>(),
+        vec![ImageAction::Preview]
+    );
+    assert!(split_overlay.delete.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lightbox_zoomed_shadow_does_not_bleed_into_sidebar() {
+    let dir = sample_folder("md-lightbox-sidebar-clip");
+    let wide_png = plinth_editor::paste::encode_png(1200, 300, &[220; 1200 * 300 * 4]).unwrap();
+    std::fs::write(dir.join("wide.png"), wide_png).unwrap();
+
+    let md_path = dir.join("WIDE.md");
+    std::fs::write(&md_path, "# 标题\n\n![宽图](wide.png)\n").unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let first = app.hits.markdown_images[0];
+    let center = (first.rect.x + first.rect.w / 2.0, first.rect.y + first.rect.h / 2.0);
+    let sidebar_right = app.layout.sidebar.right();
+    assert!(sidebar_right > 40.0, "应当打开左侧边栏: {sidebar_right}");
+    app.on_mouse_move(center.0, center.1);
+    paint(&mut app);
+
+    let before_sidebar: Vec<u32> = {
+        let img = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = img.width as usize;
+        let x_end = (sidebar_right * SCALE).floor() as usize;
+        let y0 = (app.layout.editor.y * SCALE).ceil() as usize;
+        let y1 = (app.layout.editor.bottom() * SCALE).floor() as usize;
+        (y0..y1)
+            .flat_map(|y| img.pixels[y * w..y * w + x_end].iter().copied())
+            .collect()
+    };
+
+    super::click(&mut app, center);
+    paint(&mut app);
+    app.zoom_diagram(2.5, None);
+    paint(&mut app);
+
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("应当保持在图片灯箱");
+    let shown_rect = match &view.content {
+        crate::app::preview::markdown::ViewerContent::Image(img) => img.shown_rect,
+        crate::app::preview::markdown::ViewerContent::Mermaid { .. } => panic!("预期图片灯箱"),
+    };
+    assert!(
+        shown_rect.x < app.layout.editor.x - 20.0,
+        "放大后图片应向左越出编辑区边界以便验证阴影裁剪: shown_rect={shown_rect:?}, editor={:?}",
+        app.layout.editor
+    );
+
+    let after_sidebar: Vec<u32> = {
+        let img = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = img.width as usize;
+        let x_end = (sidebar_right * SCALE).floor() as usize;
+        let y0 = (app.layout.editor.y * SCALE).ceil() as usize;
+        let y1 = (app.layout.editor.bottom() * SCALE).floor() as usize;
+        (y0..y1)
+            .flat_map(|y| img.pixels[y * w..y * w + x_end].iter().copied())
+            .collect()
+    };
+    assert_eq!(
+        before_sidebar, after_sidebar,
+        "放大后的灯箱阴影不得穿透到左侧边栏像素区域"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

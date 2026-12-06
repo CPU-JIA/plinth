@@ -486,6 +486,9 @@ impl App {
             }
             return;
         }
+        if self.markdown_live() && self.focus == Focus::Editor && self.copy_block_selection(cut) {
+            return;
+        }
         if !cut
             && self.markdown_live()
             && self.focus == Focus::Editor
@@ -614,6 +617,9 @@ impl App {
         let property_patch = target == EditTarget::PropertyPatch;
         let page = self.page_lines();
         let tab_width = self.editor.active_tab_width();
+        if matches!(command, Command::Undo | Command::Redo) {
+            self.clear_markdown_trigger();
+        }
         let lines_before = self.line_count();
         let property_start = (!property_patch
             && self.focus == Focus::Editor

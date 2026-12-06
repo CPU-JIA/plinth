@@ -415,6 +415,11 @@ pub fn link_target(doc_dir: Option<&Path>, root: Option<&Path>, file: &Path) -> 
     escape_link_path(&link_path(doc_dir, root, file))
 }
 
+/// 返回写入 Markdown / HTML 图片 `src` 的原始相对（或绝对）路径，不含尖括号转义。
+pub fn raw_link_path(doc_dir: Option<&Path>, root: Option<&Path>, file: &Path) -> String {
+    link_path(doc_dir, root, file)
+}
+
 /// 返回链接中写的路径：在 `root` 或 `doc_dir` 之内时相对 `doc_dir`，否则为绝对路径。
 fn link_path(doc_dir: Option<&Path>, root: Option<&Path>, file: &Path) -> String {
     let relative = doc_dir

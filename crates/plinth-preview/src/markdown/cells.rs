@@ -275,10 +275,14 @@ pub enum Change {
     MoveRowUp,
     /// 将当前数据行下移一行（表头与最后一行数据不能下移）。
     MoveRowDown,
+    /// 将当前数据行重排到指定的视觉行下标（`1..visual_rows`）。
+    MoveRowTo(usize),
     /// 将当前列左移一列。
     MoveColumnLeft,
     /// 将当前列右移一列。
     MoveColumnRight,
+    /// 将当前列重排到指定列下标（`0..cols`）。
+    MoveColumnTo(usize),
     /// 按当前列的内容对数据行升序或降序排序（保留表头与分隔行）。
     SortColumn {
         /// 是否按升序排列。
@@ -575,6 +579,18 @@ fn apply_change(
             out.swap(here, next);
             (next, col, offset)
         }
+        Change::MoveRowTo(target) => {
+            if visual_row == 0 || target == 0 || target >= visual.len() || target == visual_row {
+                return None;
+            }
+            let mut data: Vec<String> = visual[1..].iter().map(|&idx| out[idx].clone()).collect();
+            let moved = data.remove(visual_row - 1);
+            data.insert(target - 1, moved);
+            for (&idx, row) in visual[1..].iter().zip(data) {
+                out[idx] = row;
+            }
+            (visual[target], col, offset)
+        }
         Change::ColumnLeft | Change::ColumnRight => {
             let new = col + usize::from(change == Change::ColumnRight);
             for (i, line) in out[..end].iter_mut().enumerate() {
@@ -629,6 +645,15 @@ fn apply_change(
                 swap_columns(line, col, col + 1);
             }
             (here, col + 1, offset)
+        }
+        Change::MoveColumnTo(target) => {
+            if col >= cols || target >= cols || target == col {
+                return None;
+            }
+            for line in &mut out[..end] {
+                move_column(line, col, target);
+            }
+            (here, target, offset)
         }
         Change::SortColumn { ascending } => {
             let body_start = delim + 1;
@@ -699,6 +724,129 @@ fn swap_columns(line: &mut String, a: usize, b: usize) {
     let text_b = line[seg_b.clone()].to_owned();
     line.replace_range(seg_b, &text_a);
     line.replace_range(seg_a, &text_b);
+}
+
+/// 将表格行 `line` 中第 `from` 列移动到第 `to` 列。
+fn move_column(line: &mut String, from: usize, to: usize) {
+    let row = cells(line);
+    if from >= row.len() || to >= row.len() || from == to {
+        return;
+    }
+    let mut segs: Vec<String> = row
+        .iter()
+        .map(|c| line[c.segment.clone()].to_owned())
+        .collect();
+    let moved = segs.remove(from);
+    segs.insert(to, moved);
+    for (cell, text) in row.iter().zip(segs).rev() {
+        line.replace_range(cell.segment.clone(), &text);
+    }
+}
+
+/// 将制表符/换行分隔的 `tsv` 写入以 `(rows.start, cols.start)` 为起点的矩形选区（单值自动平铺，
+/// 多格按需自动增补末尾行与右侧列），返回新表格原文、左上角格光标与填充后的矩形坐标。
+pub fn paste_tsv(
+    text: &str,
+    rows: RangeInclusive<usize>,
+    cols: RangeInclusive<usize>,
+    tsv: &str,
+) -> Option<(String, usize, RangeInclusive<usize>, RangeInclusive<usize>)> {
+    let parsed = parse_table(text)?;
+    let (r0, c0) = (*rows.start(), *cols.start());
+    let (r_sel_end, c_sel_end) = (*rows.end(), *cols.end());
+    if r0 >= parsed.visual.len() {
+        return None;
+    }
+    let normalized = tsv.replace("\r\n", "\n").replace('\r', "\n");
+    let trimmed = normalized.strip_suffix('\n').unwrap_or(&normalized);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let grid: Vec<Vec<&str>> = trimmed
+        .split('\n')
+        .map(|line| line.split('\t').collect())
+        .collect();
+    let g_rows = grid.len();
+    let g_cols = grid.iter().map(Vec::len).max().unwrap_or(0);
+    if g_rows == 0 || g_cols == 0 {
+        return None;
+    }
+    let mut working = text.to_owned();
+    let multi_sel = r0 != r_sel_end || c0 != c_sel_end;
+    let fill_single = g_rows == 1 && g_cols == 1 && multi_sel;
+    let target_r_end = if fill_single {
+        r_sel_end.min(parsed.visual.len() - 1)
+    } else {
+        r0 + g_rows - 1
+    };
+    let initial_cols = cells(parsed.lines[parsed.delim]).len();
+    let target_c_end = if fill_single {
+        c_sel_end.min(initial_cols.saturating_sub(1))
+    } else {
+        c0 + g_cols - 1
+    };
+
+    if target_c_end >= initial_cols {
+        for _ in initial_cols..=target_c_end {
+            let cur_cols = parse_table(&working)
+                .map(|p| cells(p.lines[p.delim]).len())
+                .unwrap_or(0);
+            working = change_at(
+                &working,
+                0,
+                cur_cols.saturating_sub(1),
+                Change::InsertColumnAt(cur_cols),
+            )?
+            .0;
+        }
+    }
+    let cur_visual = parse_table(&working)?.visual.len();
+    if target_r_end >= cur_visual {
+        for _ in cur_visual..=target_r_end {
+            let v_len = parse_table(&working)?.visual.len();
+            working = change_at(&working, 0, 0, Change::InsertRowAt(v_len))?.0;
+        }
+    }
+
+    let parsed = parse_table(&working)?;
+    let mut out: Vec<String> = parsed.lines.iter().map(|l| (*l).to_owned()).collect();
+    let encode_cell = |raw: &str| {
+        let mut out_s = String::with_capacity(raw.len());
+        let mut escaped = false;
+        for ch in raw.trim().chars() {
+            match ch {
+                '|' if !escaped => out_s.push_str("\\|"),
+                _ => out_s.push(ch),
+            }
+            escaped = ch == '\\' && !escaped;
+        }
+        if out_s.is_empty() {
+            "  ".to_owned()
+        } else {
+            format!(" {out_s} ")
+        }
+    };
+    for r in r0..=target_r_end {
+        let line_idx = parsed.visual[r];
+        let line = &mut out[line_idx];
+        let row_cells = cells(line);
+        for c in (c0..=target_c_end).rev() {
+            let val = if fill_single {
+                grid[0][0]
+            } else {
+                grid.get(r - r0)
+                    .and_then(|row| row.get(c - c0))
+                    .copied()
+                    .unwrap_or("")
+            };
+            if let Some(cell) = row_cells.get(c) {
+                line.replace_range(cell.segment.clone(), &encode_cell(val));
+            }
+        }
+    }
+    let final_text = out.join("\n");
+    let caret = cell_caret(&final_text, r0, c0).unwrap_or(0);
+    Some((final_text, caret, r0..=target_r_end, c0..=target_c_end))
 }
 
 /// 在表格的一行 `line` 中插入内容为 `fill` 的单元格，作为第 `col` 个单元格。

@@ -11,6 +11,56 @@ pub fn include_markers(line: &str, selection: Range<usize>) -> Range<usize> {
 }
 
 /// Expand a formatted selection while keeping any syntax already shown at the layout caret.
+fn maybe_expand_marker(
+    result: &mut Range<usize>,
+    selection: &Range<usize>,
+    revealed_at: Option<usize>,
+    syntax: Range<usize>,
+    visible: Range<usize>,
+) {
+    if selection.start <= visible.start
+        && selection.end >= visible.end
+        && !revealed_at.is_some_and(|at| syntax.start <= at && at <= syntax.end)
+    {
+        result.start = result.start.min(syntax.start);
+        result.end = result.end.max(syntax.end);
+    }
+}
+
+fn code_visible_range(line: &str, range: Range<usize>) -> Range<usize> {
+    let raw = &line[range.clone()];
+    let ticks = raw.bytes().take_while(|&b| b == b'`').count();
+    if ticks == 0 || raw.len() < ticks * 2 || !raw[raw.len() - ticks..].bytes().all(|b| b == b'`') {
+        return range;
+    }
+    let mut start = range.start + ticks;
+    let mut end = range.end - ticks;
+    let inner = &line[start..end];
+    if inner.len() >= 2
+        && inner.starts_with(' ')
+        && inner.ends_with(' ')
+        && inner.bytes().any(|b| b != b' ')
+    {
+        start += 1;
+        end -= 1;
+    }
+    start..end
+}
+
+fn math_visible_range(line: &str, range: Range<usize>) -> Range<usize> {
+    let raw = &line[range.clone()];
+    let dollars = raw.bytes().take_while(|&b| b == b'$').count();
+    if dollars == 0
+        || raw.len() < dollars * 2
+        || !raw[raw.len() - dollars..].bytes().all(|b| b == b'$')
+    {
+        return range;
+    }
+    (range.start + dollars)..(range.end - dollars)
+}
+
+/// 若单行选区完整覆盖了行内样式（粗体、斜体、删除线、行内代码、行内公式、高亮、链接或图片）的
+/// 可见文字，则扩展选区包含其隐藏标记（未在 `revealed_at` 处显露时）。
 pub fn include_hidden_markers(
     line: &str,
     selection: Range<usize>,
@@ -18,30 +68,73 @@ pub fn include_hidden_markers(
 ) -> Range<usize> {
     let mut result = selection.clone();
     let mut stack: Vec<(Range<usize>, Option<Range<usize>>)> = Vec::new();
+    let mut code_ranges: Vec<Range<usize>> = Vec::new();
     for (event, range) in super::source_events(line, super::options()) {
         match event {
-            Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. }) => {
+            Event::Start(
+                Tag::Strong
+                | Tag::Emphasis
+                | Tag::Strikethrough
+                | Tag::Link { .. }
+                | Tag::Image { .. },
+            ) => {
                 stack.push((range, None));
             }
             Event::End(
-                TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link,
+                TagEnd::Strong
+                | TagEnd::Emphasis
+                | TagEnd::Strikethrough
+                | TagEnd::Link
+                | TagEnd::Image,
             ) => {
                 if let Some((syntax, Some(visible))) = stack.pop() {
-                    if selection.start <= visible.start
-                        && selection.end >= visible.end
-                        && !revealed_at.is_some_and(|at| syntax.start <= at && at <= syntax.end)
-                    {
-                        result.start = result.start.min(syntax.start);
-                        result.end = result.end.max(syntax.end);
-                    }
+                    maybe_expand_marker(
+                        &mut result,
+                        &selection,
+                        revealed_at,
+                        syntax,
+                        visible.clone(),
+                    );
                     extend_visible(&mut stack, visible);
                 }
             }
-            Event::Text(_) | Event::Code(_) | Event::InlineMath(_) => {
+            Event::Text(_) => {
                 extend_visible(&mut stack, range);
+            }
+            Event::Code(_) => {
+                code_ranges.push(range.clone());
+                let visible = code_visible_range(line, range.clone());
+                maybe_expand_marker(&mut result, &selection, revealed_at, range, visible.clone());
+                extend_visible(&mut stack, visible);
+            }
+            Event::InlineMath(_) => {
+                code_ranges.push(range.clone());
+                let visible = math_visible_range(line, range.clone());
+                maybe_expand_marker(&mut result, &selection, revealed_at, range, visible.clone());
+                extend_visible(&mut stack, visible);
             }
             _ => {}
         }
+    }
+    let current = result.clone();
+    let inside = |at| code_ranges.iter().any(|r| r.contains(&at)) || super::mark::escaped(line, at);
+    for [open, close] in super::mark::pairs(line, inside) {
+        maybe_expand_marker(
+            &mut result,
+            &current,
+            revealed_at,
+            open.start..close.end,
+            open.end..close.start,
+        );
+    }
+    for span in super::emphasis::pairs(line, inside) {
+        maybe_expand_marker(
+            &mut result,
+            &current,
+            revealed_at,
+            span.open.start..span.close.end,
+            span.open.end..span.close.start,
+        );
     }
     result
 }

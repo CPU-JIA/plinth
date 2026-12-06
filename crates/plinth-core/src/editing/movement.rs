@@ -68,6 +68,11 @@ pub fn next_grapheme(text: &impl Lines, pos: usize) -> usize {
     text.line_start(line) + col + window[..first].chars().count()
 }
 
+/// 枚举 `text` 中各扩展字素簇的 `(字节偏移, 字素切片)` 迭代器。
+pub fn grapheme_indices(text: &str) -> impl Iterator<Item = (usize, &str)> + '_ {
+    text.grapheme_indices(true)
+}
+
 /// 返回 `pos` 所在字素簇的开头位置；`pos` 本身是簇边界时原样返回。
 ///
 /// 簇指带肤色修饰的 emoji、国旗、带组合声调的字母等。按显示列换算位置（上下移动、鼠标点击）
@@ -79,6 +84,11 @@ pub fn snap_to_grapheme(text: &impl Lines, pos: usize) -> usize {
     } else {
         start
     }
+}
+
+/// 将 `Rope` 中的字符偏移 `pos` 对齐到其所在扩展字素簇的起点。
+pub fn snap_rope_to_grapheme(rope: &ropey::Rope, pos: usize) -> usize {
+    snap_to_grapheme(rope, pos)
 }
 
 /// 返回上下移动 `delta` 行后的（位置，目标显示列）。

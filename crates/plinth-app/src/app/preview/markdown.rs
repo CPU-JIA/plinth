@@ -24,6 +24,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
+pub(crate) mod block_ops;
 mod book;
 mod decorations;
 mod images;
@@ -49,9 +50,12 @@ pub(crate) mod toolbar;
 mod viewer;
 mod writing;
 pub(crate) use laid::{Fading, LiveLeaf, Moves};
-use plinth_richtext::LiveState;
+use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
-pub(crate) use viewer::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
+pub(crate) use viewer::{
+    DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
+    MIN_ZOOM, ViewerContent,
+};
 
 /// docx、EPUB 包中的图片：Markdown 中引用的地址和图片文件的内容。
 type Media = Vec<(String, Arc<[u8]>)>;
@@ -71,6 +75,8 @@ enum Done {
     Drawn(PathBuf, Arc<Pixels>),
     /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
     Undrawn(PathBuf, (u32, u32)),
+    /// 全屏查看器读取原图完成。
+    ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
 }
 
 pub(crate) use plinth_typeset::ImageSlot;
@@ -158,8 +164,8 @@ pub(crate) struct MarkdownPreview {
     pub doc: Option<DocumentId>,
     /// 当前预览文档对应的路径（用于写作模式切回同一笔记时恢复滚动、属性折叠与排版缓存）。
     doc_path: Option<PathBuf>,
-    /// 最近一次解析的结果。
-    pub parsed: Option<Arc<Markdown>>,
+    /// 无窗口的解析、排版及交互状态。
+    pub(crate) session: DocumentSession<DocumentId>,
     /// 解析结果的单调递增版本号（支持就地增量更新后仍唯一标识不同解析版本）。
     pub(crate) parse_serial: usize,
     /// 最新解析过的文档版本号（`revision`）。
@@ -177,8 +183,6 @@ pub(crate) struct MarkdownPreview {
     scrolls: HashMap<DocumentId, f32>,
     /// 按路径保留的滚动位置，供写作模式关闭并重新打开同一笔记时恢复。
     path_scrolls: HashMap<PathBuf, f32>,
-    /// 排版结果，见 [`laid::Laid`]。
-    pub layout: Option<crate::app::preview::markdown::laid::Laid>,
     pub(crate) property_layout_dirty: bool,
     pub(crate) property_collapsed: HashSet<DocumentId>,
     pub(crate) path_property_collapsed: HashSet<PathBuf>,
@@ -218,8 +222,12 @@ pub(crate) struct MarkdownPreview {
     pub(crate) image_hover: Option<plinth_render::Rect>,
     /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
     pub(crate) table_hover: Option<TableHover>,
+    /// 正在拖动重排表格行/列的状态。
+    pub(crate) table_drag: Option<table::TableHandleDrag>,
     /// 可编辑表格中的矩形单元格选区。
     pub(crate) table_selection: Option<TableSelection>,
+    /// 左侧块级手柄、块级选区、块拖拽重排及边缘框选状态。
+    pub(crate) blocks: block_ops::BlockUiState,
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
@@ -242,7 +250,6 @@ pub(crate) struct MarkdownPreview {
     /// 可编辑预览中拖动选择文字的状态。
     live_drag: Option<live_selection::LiveDrag>,
     /// 可编辑预览的交互与导航状态（空段收回、目标列、折行归属、编辑态和光标跟随）。
-    pub(crate) live: LiveState<DocumentId>,
     /// 下一次重排时各块滑动到新位置（见 [`BlockMotion`]）：表格工具增删行列后置位。
     ///
     /// 输入文字引起的重排不滑动，内容直接到位。
@@ -270,7 +277,6 @@ pub(crate) struct MarkdownPreview {
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
     /// 非侵入式视图装饰层（搜索高亮、断链诊断、批注、AI 原位预览等），随编辑自动同步锚点。
-    pub(crate) decorations: plinth_richtext::DecorationSet,
     /// `decorations` 最近一次同步对应的文档版本号。
     decorations_revision: Option<u64>,
     /// `DecorationLayer::Search` 最近一次同步时的缓存键（文档、版本、匹配摘要、主题）。
@@ -279,6 +285,8 @@ pub(crate) struct MarkdownPreview {
     diag_deco_key: Option<(DocumentId, usize, u64, u32)>,
     /// `DecorationLayer::AiPreview` 最近一次同步时的缓存键（文档、归属摘要、主题）。
     attribution_deco_key: Option<(DocumentId, u64, u32)>,
+    /// 实时预览中最近一次单击的时间、窗口坐标和原文偏移，用于防止双击时标记显露导致第二次落点漂移。
+    pub(super) last_live_click: Option<(web_time::Instant, f32, f32, usize)>,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -336,9 +344,9 @@ impl Default for MarkdownPreview {
     fn default() -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
+            session: DocumentSession::default(),
             doc: None,
             doc_path: None,
-            parsed: None,
             parse_serial: 0,
             checked: None,
             pending: None,
@@ -346,7 +354,6 @@ impl Default for MarkdownPreview {
             cost: None,
             scrolls: HashMap::new(),
             path_scrolls: HashMap::new(),
-            layout: None,
             property_layout_dirty: false,
             property_collapsed: HashSet::new(),
             path_property_collapsed: HashSet::new(),
@@ -368,7 +375,9 @@ impl Default for MarkdownPreview {
             code_hover: None,
             image_hover: None,
             table_hover: None,
+            table_drag: None,
             table_selection: None,
+            blocks: block_ops::BlockUiState::default(),
             area: plinth_render::Rect::default(),
             height: 0.0,
             selection: None,
@@ -377,7 +386,6 @@ impl Default for MarkdownPreview {
             find_serial: 0,
             synced: None,
             live_drag: None,
-            live: LiveState::default(),
             slide: false,
             align: None,
             motion: None,
@@ -391,11 +399,11 @@ impl Default for MarkdownPreview {
             menu_picture: None,
             menu_image: None,
             resizing: None,
-            decorations: plinth_richtext::DecorationSet::new(),
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
             attribution_deco_key: None,
+            last_live_click: None,
         }
     }
 }
@@ -507,24 +515,23 @@ impl MarkdownPreview {
                 self.memo = memo;
             }
         }
-        self.parsed = None;
+        self.session.reset(doc);
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.checked = None;
         self.pending = None;
         self.first_parse_since = None;
         self.cost = None;
-        self.layout = None;
         self.code_hover = None;
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
-        self.live.reset_doc();
+        self.blocks.clear();
+        self.last_live_click = None;
         self.find_doc = None;
         self.motion = None;
         self.images.reset(doc.is_some());
         self.failed = None;
         self.contents = None;
-        self.decorations.clear();
         self.decorations_revision = None;
         self.search_deco_key = None;
         self.diag_deco_key = None;
@@ -582,7 +589,8 @@ impl App {
             return;
         }
         let md = &self.preview.markdown;
-        let needs_first = md.doc != Some(id) || (md.parsed.is_none() && md.failed.is_none());
+        let needs_first =
+            md.doc != Some(id) || (md.session.parsed.is_none() && md.failed.is_none());
         if needs_first {
             self.advance_markdown_with_since(hold_since);
         }
@@ -667,7 +675,7 @@ impl App {
         let (doc, since) = md.first_parse_since?;
         (doc == id
             && md.doc == Some(id)
-            && md.parsed.is_none()
+            && md.session.parsed.is_none()
             && md.failed.is_none()
             && md.pending.is_some())
         .then_some(since)
@@ -713,7 +721,7 @@ impl App {
                 return;
             };
             md.pending = Some(revision);
-            if md.parsed.is_none() && md.first_parse_since.is_none_or(|(s, _)| s != id) {
+            if md.session.parsed.is_none() && md.first_parse_since.is_none_or(|(s, _)| s != id) {
                 md.first_parse_since =
                     Some((id, hold_since.unwrap_or_else(web_time::Instant::now)));
             }
@@ -751,7 +759,7 @@ impl App {
         let bytes = reading
             .as_ref()
             .map_or_else(|| rope.len_bytes(), |text| text.len());
-        if md.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES {
+        if md.session.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
             let parsed = crate::frame_log::time_parse(|| markdown::parse(&text));
@@ -759,12 +767,12 @@ impl App {
             md.pending = None;
             md.first_parse_since = None;
             md.checked = Some(revision);
-            md.parsed = Some(Arc::new(parsed));
+            md.session.parsed = Some(Arc::new(parsed));
             md.parse_serial = md.parse_serial.wrapping_add(1);
             return;
         }
         md.pending = Some(revision);
-        if md.parsed.is_none() && md.first_parse_since.is_none_or(|(s, _)| s != id) {
+        if md.session.parsed.is_none() && md.first_parse_since.is_none_or(|(s, _)| s != id) {
             md.first_parse_since = Some((id, hold_since.unwrap_or_else(web_time::Instant::now)));
         }
         let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
@@ -805,26 +813,16 @@ impl App {
         };
         let bytes = rope.len_bytes();
         let incremental_ok = crate::frame_log::time_parse(|| {
-            if let (Some(prev_arc), Some(prev_rev)) = (md.parsed.as_mut(), md.checked)
+            if let Some(prev_rev) = md.checked
                 && let Some((old_edit, new_edit)) = doc.byte_edit_since(prev_rev)
             {
-                // 大文档只在能就地更新时同步解析，避免复制整个解析结果。
-                let parsed = if prev_arc.len <= INLINE_PARSE_BYTES {
-                    Arc::make_mut(prev_arc)
-                } else if let Some(parsed) = Arc::get_mut(prev_arc) {
-                    parsed
-                } else {
-                    return false;
-                };
-                markdown::reparse_local_bounded(
-                    parsed,
-                    old_edit,
-                    new_edit,
-                    bytes,
-                    |b| rope.byte_to_line(b.min(bytes)),
-                    |r| rope.byte_slice(r).to_string(),
-                    INLINE_PARSE_BYTES,
-                )
+                let allow_clone = md
+                    .session
+                    .parsed
+                    .as_ref()
+                    .is_some_and(|parsed| parsed.len <= INLINE_PARSE_BYTES);
+                md.session
+                    .reparse(rope, old_edit, new_edit, INLINE_PARSE_BYTES, allow_clone)
             } else {
                 false
             }
@@ -837,7 +835,7 @@ impl App {
             return true;
         }
         let first_small =
-            md.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES;
+            md.session.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES;
         if bytes > INLINE_PARSE_BYTES || (!first_small && md.cost.is_none_or(|c| c > INLINE_PARSE))
         {
             return false;
@@ -848,7 +846,7 @@ impl App {
         md.pending = None;
         md.first_parse_since = None;
         md.checked = Some(revision);
-        md.parsed = Some(Arc::new(parsed));
+        md.session.parsed = Some(Arc::new(parsed));
         md.parse_serial = md.parse_serial.wrapping_add(1);
         true
     }
@@ -869,7 +867,7 @@ impl App {
                     md.pending = None;
                     md.first_parse_since = None;
                     md.checked = Some(revision);
-                    md.parsed = Some(Arc::new(parsed));
+                    md.session.parsed = Some(Arc::new(parsed));
                     md.parse_serial = md.parse_serial.wrapping_add(1);
                 }
                 Done::Converted(id, revision, result) => {
@@ -899,12 +897,12 @@ impl App {
                                 .collect();
                             md.images.replace_embedded(embedded);
                             md.failed = None;
-                            md.parsed = Some(Arc::new(parsed));
+                            md.session.parsed = Some(Arc::new(parsed));
                             md.parse_serial = md.parse_serial.wrapping_add(1);
                         }
                         Err(reason) => {
                             md.failed = Some(reason);
-                            md.parsed = None;
+                            md.session.parsed = None;
                             md.parse_serial = md.parse_serial.wrapping_add(1);
                         }
                     }
@@ -917,6 +915,7 @@ impl App {
                 }
                 Done::Drawn(path, drawn) => md.images.finish_draw(&path, drawn),
                 Done::Undrawn(path, size) => md.images.cancel_draw(&path, size),
+                Done::ViewerLoaded(path, result) => self.finish_viewer_image_load(&path, result),
             }
             changed = true;
         }
@@ -1105,13 +1104,12 @@ impl App {
         y: f32,
         native_click_count: Option<u8>,
     ) {
+        self.clear_markdown_trigger();
         self.focus = crate::app::Focus::Editor;
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
         if !self.preview.markdown.in_content(x) {
             if self.markdown_live() {
-                if self.preview.markdown.table_selection.take().is_some() {
-                    self.request_redraw();
-                }
+                self.click_live_margin(x, y);
             } else {
                 self.preview.markdown.focused = true;
                 self.request_redraw();
@@ -1147,9 +1145,10 @@ impl App {
         {
             self.place_caret_at_source(source);
             // 预览不随左侧滚动：点中的字保持在鼠标下方。
-            if let (Some(laid), Some(doc)) =
-                (self.preview.markdown.layout.as_ref(), self.editor.active())
-            {
+            if let (Some(laid), Some(doc)) = (
+                self.preview.markdown.session.layout.as_ref(),
+                self.editor.active(),
+            ) {
                 self.preview.markdown.synced = Some((doc.id, doc.scroll_line, laid.height()));
             }
         }
@@ -1240,7 +1239,7 @@ impl App {
 
     /// 返回双击处的词：连续的字母数字、连续的中日韩文字，或单个其他字符。
     fn markdown_word(&self, at: usize) -> Option<(usize, usize)> {
-        let laid = self.preview.markdown.layout.as_ref()?;
+        let laid = self.preview.markdown.session.layout.as_ref()?;
         const REACH: usize = 64;
         let from = at.saturating_sub(REACH);
         let text: Vec<char> = laid
@@ -1300,6 +1299,7 @@ impl App {
         let text = self
             .preview
             .markdown
+            .session
             .layout
             .as_ref()?
             .text(a.min(b), a.max(b));
@@ -1311,6 +1311,7 @@ impl App {
         let chars = self
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .map_or(0, |l| l.chars());
@@ -1356,7 +1357,7 @@ impl App {
     pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
         let doc = self.editor.active()?;
         let old = doc.preview_mode();
-        self.preview.markdown.live.leave_mode();
+        self.preview.markdown.session.live.leave_mode();
         if old == mode || doc.preview_kind() != Some(PreviewKind::Markdown) {
             return None;
         }
@@ -1364,7 +1365,7 @@ impl App {
             self.preview.markdown.align = Some(doc.id);
             return None;
         }
-        let laid = self.preview.markdown.layout.as_ref()?;
+        let laid = self.preview.markdown.session.layout.as_ref()?;
         (old == PreviewMode::Preview && self.preview.markdown.doc == Some(doc.id))
             .then(|| laid.line_of_y(self.preview.markdown.scroll(), doc.text().line_count()))
     }

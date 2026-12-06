@@ -6,8 +6,10 @@
 
 use super::files::{ns_string, rust_string};
 use super::*;
-use objc2::Encode;
 use objc2::runtime::Bool;
+use objc2::{Encode, Message};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// `NSWindowButton` 的前三个值：关闭、最小化、缩放。
 pub(super) const BUTTONS: [usize; 3] = [0, 1, 2];
@@ -134,11 +136,11 @@ const STYLE_FULL_SCREEN: usize = 1 << 14;
 /// 默认位置，此时摆放的位置不会保留：过渡开始时隐藏标题栏容器，过渡结束后按窗口模式摆放并重新
 /// 显示，过渡期间按钮的位置不会变化。
 ///
-/// 上述处理在通知发出时同步完成：监听不指定队列，通知中心在发出通知的线程（主线程）上直接调用
-/// 回调。若经事件循环处理，过渡的前几帧仍使用原来的位置。释放时注销监听。
+/// 全屏通知同步处理，以便在过渡开始时及时更新。窗口模式下，观察标题栏和按钮的 frame；AppKit
+/// 重排时把校正合并到下一次事件处理，避免在系统布局尚未结束时改写位置。
 pub struct TrafficLights {
-    shared: std::rc::Rc<Lights>,
-    tokens: Vec<Retained<AnyObject>>,
+    _fullscreen_observers: Vec<WindowObserver>,
+    shared: Rc<Lights>,
 }
 
 /// [`TrafficLights`] 与通知回调共用的状态。
@@ -150,18 +152,65 @@ struct Lights {
     /// 第一个按钮距窗口左边缘的距离（逻辑像素）。
     left: f64,
     /// 界面缩放倍数：逻辑像素乘以该值得到 `AppKit` 的点，按钮本身的大小不随之变化。
-    zoom: std::cell::Cell<f64>,
+    zoom: Cell<f64>,
     /// 第一次摆放之前 `AppKit` 给出的位置：标题栏容器的矩形和三个按钮的原点；全屏时恢复。
-    native: std::cell::Cell<Option<(CGRect, [CGPoint; 3])>>,
-    /// 窗口是否处于全屏或正在进入全屏；在全屏过渡开始时更新，早于 winit 报告的状态。
-    fullscreen: std::cell::Cell<bool>,
-    /// 按钮位置改变后调用，由应用重新计算布局并重画。
+    native: Cell<Option<(CGRect, [CGPoint; 3])>>,
+    mode: Cell<TitlebarMode>,
+    frame_observers: RefCell<Option<FrameObservers>>,
+    placing: Cell<bool>,
+    pending: Cell<bool>,
+    /// 按钮位置改变后调用，由应用校正位置、重新计算布局并重画。
     moved: Box<dyn Fn()>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TitlebarMode {
+    Windowed,
+    Fullscreen,
+    ExitingFullscreen,
+}
+
+struct FrameObservers {
+    _observers: Vec<WindowObserver>,
+    views: [Retained<AnyObject>; 4],
+}
+
+struct WindowObserver(Retained<AnyObject>);
+
+impl WindowObserver {
+    fn new(name: &str, object: &AnyObject, on_change: impl Fn() + 'static) -> Option<Self> {
+        let name = ns_string(name)?;
+        let block = RcBlock::new(move |_note: *mut AnyObject| on_change());
+        // SAFETY: 当前在主线程，`object` 是仍然存活的窗口或视图，`name` 是有效的 NSString。
+        // 这些 AppKit 通知在主线程发出，空队列使回调同步执行，通知中心复制并持有 block。
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let queue: *mut AnyObject = std::ptr::null_mut();
+            let token: Option<Retained<AnyObject>> = msg_send![
+                center,
+                addObserverForName: &*name,
+                object: object,
+                queue: queue,
+                usingBlock: &*block
+            ];
+            token.map(Self)
+        }
+    }
+}
+
+impl Drop for WindowObserver {
+    fn drop(&mut self) {
+        // SAFETY: 在主线程注销由通知中心返回、仍由本结构持有的监听对象。
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let () = msg_send![center, removeObserver: &*self.0];
+        }
+    }
 }
 
 impl TrafficLights {
     /// 管理 `window` 的红绿灯：按钮放进高 `bar_height` 的顶栏并垂直居中，第一个按钮距窗口左
-    /// 边缘 `left`（逻辑像素）；全屏过渡中按钮的位置改变后调用 `moved`。取不到 `NSWindow` 时
+    /// 边缘 `left`（逻辑像素）；标题栏重排或全屏过渡时调用 `moved`。取不到 `NSWindow` 时
     /// 返回 `None`。
     pub fn new(
         window: &Window,
@@ -177,66 +226,49 @@ impl TrafficLights {
             let style: usize = msg_send![ns_window, styleMask];
             (retained, style)
         };
-        let shared = std::rc::Rc::new(Lights {
+        let shared = Rc::new(Lights {
             window,
             bar_height,
             left,
-            zoom: std::cell::Cell::new(1.0),
-            native: std::cell::Cell::new(None),
-            fullscreen: std::cell::Cell::new(style & STYLE_FULL_SCREEN != 0),
+            zoom: Cell::new(1.0),
+            native: Cell::new(None),
+            mode: Cell::new(if style & STYLE_FULL_SCREEN == 0 {
+                TitlebarMode::Windowed
+            } else {
+                TitlebarMode::Fullscreen
+            }),
+            frame_observers: RefCell::new(None),
+            placing: Cell::new(false),
+            pending: Cell::new(false),
             moved: Box::new(moved),
         });
-        let mut tokens = Vec::new();
-        for (name, step) in [
+        let fullscreen_observers = [
             ("NSWindowWillEnterFullScreenNotification", Step::WillEnter),
             ("NSWindowWillExitFullScreenNotification", Step::WillExit),
             ("NSWindowDidExitFullScreenNotification", Step::DidExit),
-        ] {
-            let name = ns_string(name)?;
-            let lights = std::rc::Rc::clone(&shared);
-            let block = RcBlock::new(move |_note: *mut AnyObject| lights.transition(step));
-            // SAFETY: `shared.window` 是仍然存活的 NSWindow，`name` 是有效的 NSString。监听只接收
-            // 该窗口的通知；`queue` 为空，`block` 在发出通知的线程（主线程）上同步执行，由通知
-            // 中心复制并持有。返回的监听对象由本结构持有，释放时注销。
-            let token: Option<Retained<AnyObject>> = unsafe {
-                let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
-                let queue: *mut AnyObject = std::ptr::null_mut();
-                msg_send![
-                    center,
-                    addObserverForName: &*name,
-                    object: &*shared.window,
-                    queue: queue,
-                    usingBlock: &*block
-                ]
-            };
-            tokens.extend(token);
-        }
-        Some(TrafficLights { shared, tokens })
+        ]
+        .into_iter()
+        .filter_map(|(name, step)| {
+            let lights = Rc::clone(&shared);
+            WindowObserver::new(name, &shared.window, move || lights.transition(step))
+        })
+        .collect();
+        Some(TrafficLights {
+            _fullscreen_observers: fullscreen_observers,
+            shared,
+        })
     }
 
     /// 按当前状态摆放红绿灯，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑像素），布局据此在
     /// 红绿灯右侧留出空间；见 [`Lights::place`]。
     pub fn place(&self) -> Option<f64> {
+        self.shared.pending.set(false);
         self.shared.place()
     }
 
     /// 设置界面缩放倍数 `zoom`，之后的 [`Self::place`] 按缩放后的顶栏摆放。
     pub fn set_zoom(&self, zoom: f64) {
         self.shared.zoom.set(zoom);
-    }
-}
-
-impl Drop for TrafficLights {
-    fn drop(&mut self) {
-        // SAFETY: `defaultCenter` 始终返回有效的通知中心；每个 `token` 都是
-        // `addObserverForName:object:queue:usingBlock:` 返回并由本结构持有的监听对象，注销已失效
-        // 的监听同样安全。本结构随窗口在主线程上释放。
-        unsafe {
-            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
-            for token in &self.tokens {
-                let () = msg_send![center, removeObserver: &**token];
-            }
-        }
     }
 }
 
@@ -253,21 +285,21 @@ enum Step {
 
 impl Lights {
     /// 处理全屏过渡中的一个时刻（见 [`TrafficLights`]），之后通知应用重新布局。
-    fn transition(&self, step: Step) {
+    fn transition(self: &Rc<Self>, step: Step) {
         let end = match step {
             Step::WillEnter => {
-                self.fullscreen.set(true);
+                self.mode.set(TitlebarMode::Fullscreen);
                 self.set_hidden(false);
                 self.restore();
                 Some(0.0)
             }
             Step::WillExit => {
-                self.fullscreen.set(false);
+                self.mode.set(TitlebarMode::ExitingFullscreen);
                 self.set_hidden(true);
                 self.place()
             }
             Step::DidExit => {
-                self.fullscreen.set(false);
+                self.mode.set(TitlebarMode::Windowed);
                 let end = self.place();
                 self.set_hidden(false);
                 end
@@ -279,13 +311,51 @@ impl Lights {
         (self.moved)();
     }
 
+    fn observe_frames(self: &Rc<Self>, views: [&AnyObject; 4]) {
+        let mut frame_observers = self.frame_observers.borrow_mut();
+        if frame_observers.as_ref().is_some_and(|current| {
+            current
+                .views
+                .iter()
+                .zip(views)
+                .all(|(old, view)| std::ptr::eq(&**old, view))
+        }) {
+            return;
+        }
+
+        // AppKit 可以替换标题栏视图。重新绑定到本次取得的视图，并注销上一组监听。
+        let observers = views
+            .iter()
+            .filter_map(|view| {
+                // SAFETY: `view` 是主线程上仍然存活的 NSView，调用的是公开的 setter。
+                unsafe {
+                    let () = msg_send![*view, setPostsFrameChangedNotifications: Bool::YES];
+                }
+                let lights = Rc::downgrade(self);
+                WindowObserver::new("NSViewFrameDidChangeNotification", view, move || {
+                    if let Some(lights) = lights.upgrade()
+                        && lights.mode.get() == TitlebarMode::Windowed
+                        && !lights.placing.get()
+                        && !lights.pending.replace(true)
+                    {
+                        (lights.moved)();
+                    }
+                })
+            })
+            .collect();
+        *frame_observers = Some(FrameObservers {
+            _observers: observers,
+            views: views.map(Message::retain),
+        });
+    }
+
     /// 窗口模式下把红绿灯移入顶栏并垂直居中，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑
     /// 像素）；按钮间距由系统决定（macOS 26 为 23，更早的版本为 20）。
     ///
     /// 全屏时不移动按钮，返回 0：系统不在窗口内绘制红绿灯，布局按无红绿灯处理，顶栏左侧不保留
     /// 其位置。取不到按钮时返回 `None`，调用方保留现有布局。
-    fn place(&self) -> Option<f64> {
-        if self.fullscreen.get() {
+    fn place(self: &Rc<Self>) -> Option<f64> {
+        if self.mode.get() == TitlebarMode::Fullscreen {
             return Some(0.0);
         }
         let ns_window = &*self.window;
@@ -300,6 +370,8 @@ impl Lights {
                 return None;
             };
             let container = titlebar_container(close)?;
+            self.placing.set(true);
+            self.observe_frames([container, close, minimize, maximize]);
             if self.native.get().is_none() {
                 let origin = |button: &AnyObject| {
                     let frame: CGRect = msg_send![button, frame];
@@ -315,10 +387,13 @@ impl Lights {
             let zoom = self.zoom.get();
             let (bar_height, left) = (self.bar_height * zoom, self.left * zoom);
             let window_frame: CGRect = msg_send![ns_window, frame];
-            let mut frame: CGRect = msg_send![container, frame];
+            let current: CGRect = msg_send![container, frame];
+            let mut frame = current;
             frame.size.height = bar_height;
             frame.origin.y = window_frame.size.height - bar_height;
-            let () = msg_send![container, setFrame: frame];
+            if frame != current {
+                let () = msg_send![container, setFrame: frame];
+            }
 
             let close_frame: CGRect = msg_send![close, frame];
             let minimize_frame: CGRect = msg_send![minimize, frame];
@@ -331,9 +406,12 @@ impl Lights {
                     left + i as f64 * spacing,
                     ((bar_height - size.size.height) / 2.0).round(),
                 );
-                let () = msg_send![button, setFrameOrigin: origin];
+                if origin != size.origin {
+                    let () = msg_send![button, setFrameOrigin: origin];
+                }
                 end = origin.x + size.size.width;
             }
+            self.placing.set(false);
             Some(end / zoom)
         }
     }

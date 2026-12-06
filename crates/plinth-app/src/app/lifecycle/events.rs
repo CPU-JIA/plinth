@@ -571,6 +571,7 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications(..) => {}
             UserEvent::TrafficLightsMoved => {
+                self.place_traffic_lights();
                 self.relayout();
                 self.request_redraw();
             }

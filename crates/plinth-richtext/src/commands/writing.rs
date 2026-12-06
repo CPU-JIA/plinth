@@ -4,13 +4,13 @@ use std::ops::Range;
 
 use plinth_core::Selection;
 use plinth_preview::markdown::{
-    cells, format,
+    Markdown, cells, enter, format,
     paragraph::{self, Kind as ParagraphKind},
 };
 use ropey::Rope;
 
 use super::EditPlan;
-use crate::mapping::{LiveLeaf, is_url, line_end, line_text};
+use crate::mapping::{LiveLeaf, SourceBridge, is_url, line_end, line_text};
 
 /// 统一的 Markdown 写作命令，覆盖块级样式切换、插入块结构与链接/图片生成。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,31 +86,244 @@ pub fn plan_writing(
     }
 }
 
-/// 判断当前选区是否允许执行行内格式切换（仅限单行正文或表格单个单元格内）。
-pub fn inline_format_available(
+fn prose_content_start(line: &str) -> usize {
+    let mut start = enter::body_start(line).min(line.len());
+    let rest = &line[start..];
+    let after_hashes = rest.trim_start_matches('#');
+    let hashes = rest.len() - after_hashes.len();
+    if (1..=6).contains(&hashes) {
+        if after_hashes.starts_with([' ', '\t']) {
+            start = line.len() - after_hashes.trim_start_matches([' ', '\t']).len();
+        } else if after_hashes.is_empty() {
+            start = line.len();
+        }
+    }
+    start.min(line.len())
+}
+
+fn line_looks_like_non_prose(trimmed: &str) -> bool {
+    let bytes = trimmed.as_bytes();
+    trimmed.starts_with("```")
+        || trimmed.starts_with("~~~")
+        || trimmed == "$$"
+        || trimmed.starts_with('<')
+        || trimmed.starts_with('|')
+        || trimmed.ends_with('|')
+        || (bytes.len() >= 3
+            && matches!(bytes[0], b'-' | b'*' | b'_')
+            && bytes
+                .iter()
+                .all(|&b| b == bytes[0] || matches!(b, b' ' | b'\t')))
+}
+
+fn multiline_inline_segments(
     rope: &Rope,
     selection: Selection,
+    parsed: Option<&Markdown>,
+    live_leaf: Option<&LiveLeaf>,
+) -> Option<Vec<(usize, String, Range<usize>)>> {
+    if live_leaf.is_some_and(|leaf| !leaf.prose || leaf.table) {
+        return None;
+    }
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let (first_line, last_line, _) = selected_lines(rope, Selection::new(from, to));
+    if first_line >= last_line {
+        return None;
+    }
+    let from_byte = rope.char_to_byte(from);
+    let to_byte = rope.char_to_byte(to);
+    if parsed
+        .and_then(|md| md.properties.as_ref())
+        .is_some_and(|(prop_end, _)| from_byte < *prop_end)
+    {
+        return None;
+    }
+    let bridge = parsed.map(|md| SourceBridge::new(rope, md, 0, None));
+    let mut segments = Vec::new();
+    for line_idx in first_line..=last_line {
+        let text = line_text(rope, line_idx);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let line_start = rope.line_to_byte(line_idx);
+        if let Some(bridge) = &bridge {
+            let lead = text.len() - text.trim_start().len();
+            let probe = line_start + lead;
+            if let Some(leaf) = bridge.leaf_at(probe)
+                && (!leaf.prose || leaf.table)
+            {
+                return None;
+            }
+        } else if line_looks_like_non_prose(trimmed) {
+            return None;
+        }
+        let sel_a = if line_idx == first_line {
+            from_byte.saturating_sub(line_start).min(text.len())
+        } else {
+            0
+        };
+        let sel_b = if line_idx == last_line {
+            to_byte.saturating_sub(line_start).min(text.len())
+        } else {
+            text.len()
+        };
+        let start = sel_a.max(prose_content_start(&text));
+        if start < sel_b && !text[start..sel_b].trim().is_empty() {
+            segments.push((line_idx, text, start..sel_b));
+        }
+    }
+    (!segments.is_empty()).then_some(segments)
+}
+
+/// 返回选区内（单行或跨行纯正文）可用于行内格式检查/渲染的逐行正文片段。
+pub fn inline_format_segments(
+    rope: &Rope,
+    selection: Selection,
+    parsed: Option<&Markdown>,
+    live_leaf: Option<&LiveLeaf>,
+) -> Option<Vec<(String, Range<usize>)>> {
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let line = rope.char_to_line(from);
+    if rope.char_to_line(to) == line {
+        if !inline_format_available_in(rope, selection, parsed, live_leaf) {
+            return None;
+        }
+        let start = rope.line_to_byte(line);
+        let text = line_text(rope, line);
+        let a = (rope.char_to_byte(from) - start).min(text.len());
+        let b = (rope.char_to_byte(to) - start).min(text.len());
+        return Some(vec![(text, a..b)]);
+    }
+    let segs = multiline_inline_segments(rope, selection, parsed, live_leaf)?;
+    Some(
+        segs.into_iter()
+            .map(|(_, text, range)| (text, range))
+            .collect(),
+    )
+}
+
+/// 判断当前选区是否允许执行行内格式切换（支持单行正文、表格单个单元格及跨行纯正文/列表/标题）。
+pub fn inline_format_available_in(
+    rope: &Rope,
+    selection: Selection,
+    parsed: Option<&Markdown>,
     live_leaf: Option<&LiveLeaf>,
 ) -> bool {
     let chars = rope.len_chars();
     let (a, b) = (selection.from().min(chars), selection.to().min(chars));
     let line = rope.char_to_line(a);
-    if rope.char_to_line(b) != line {
-        return false;
+    if rope.char_to_line(b) == line {
+        return match live_leaf {
+            Some(leaf) if leaf.table => {
+                let start = rope.line_to_byte(line);
+                let (a, b) = (rope.char_to_byte(a) - start, rope.char_to_byte(b) - start);
+                let text = line_text(rope, line);
+                !cells::is_delimiter(&text)
+                    && cells::cells(&text)
+                        .into_iter()
+                        .any(|c| c.segment.start <= a && b <= c.segment.end)
+            }
+            Some(leaf) => leaf.prose,
+            None => true,
+        };
     }
-    match live_leaf {
-        Some(leaf) if leaf.table => {
-            let start = rope.line_to_byte(line);
-            let (a, b) = (rope.char_to_byte(a) - start, rope.char_to_byte(b) - start);
-            let text = line_text(rope, line);
-            !cells::is_delimiter(&text)
-                && cells::cells(&text)
-                    .into_iter()
-                    .any(|c| c.segment.start <= a && b <= c.segment.end)
+    multiline_inline_segments(rope, selection, parsed, live_leaf).is_some()
+}
+
+/// 判断当前选区是否允许执行行内格式切换（不依赖解析结果的兼容入口）。
+pub fn inline_format_available(
+    rope: &Rope,
+    selection: Selection,
+    live_leaf: Option<&LiveLeaf>,
+) -> bool {
+    inline_format_available_in(rope, selection, None, live_leaf)
+}
+
+/// 规划行内格式切换（`**`、`*`、`` ` ``、`~~`、`==`），支持单行及跨行正文。
+pub fn plan_inline_format_in(
+    rope: &Rope,
+    selection: Selection,
+    parsed: Option<&Markdown>,
+    live_leaf: Option<&LiveLeaf>,
+    mark: &str,
+    crlf: bool,
+) -> Option<EditPlan> {
+    if !inline_format_available_in(rope, selection, parsed, live_leaf) {
+        return None;
+    }
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let line = rope.char_to_line(from);
+    if rope.char_to_line(to) == line {
+        let start = rope.line_to_byte(line);
+        let text = line_text(rope, line);
+        let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
+        let toggled = format::toggle(&text, local(from)..local(to), mark);
+        let first = rope.line_to_char(line);
+        let chars_to = |s: &str, byte: usize| first + s[..byte].chars().count();
+        let (a, b) = (
+            chars_to(&text, toggled.range.start),
+            chars_to(&text, toggled.range.end),
+        );
+        let edited = format!(
+            "{}{}{}",
+            &text[..toggled.range.start],
+            toggled.text,
+            &text[toggled.range.end..]
+        );
+        let select = Selection::new(
+            chars_to(&edited, toggled.select.start),
+            chars_to(&edited, toggled.select.end),
+        );
+        return Some(EditPlan {
+            replace: a..b,
+            insert: toggled.text,
+            selection: select,
+            paste: true,
+            slide: false,
+        });
+    }
+
+    let segments = multiline_inline_segments(rope, selection, parsed, live_leaf)?;
+    let enable = !segments
+        .iter()
+        .all(|(_, text, range)| format::active(text, range.clone(), mark));
+    let (first_line, last_line, _) = selected_lines(rope, Selection::new(from, to));
+
+    let mut out = String::new();
+    let mut sel_start = None;
+    let mut sel_end = 0usize;
+    let mut seg_iter = segments.into_iter().peekable();
+    for line_idx in first_line..=last_line {
+        if line_idx > first_line {
+            out.push('\n');
         }
-        Some(leaf) => leaf.prose,
-        None => true,
+        let line_offset = out.len();
+        if let Some((_, text, range)) = seg_iter.next_if(|(idx, _, _)| *idx == line_idx) {
+            let toggled = format::set_mark(&text, range, mark, enable);
+            out.push_str(&text[..toggled.range.start]);
+            out.push_str(&toggled.text);
+            out.push_str(&text[toggled.range.end..]);
+            if sel_start.is_none() {
+                sel_start = Some(line_offset + toggled.select.start);
+            }
+            sel_end = line_offset + toggled.select.end;
+        } else {
+            out.push_str(&line_text(rope, line_idx));
+        }
     }
+    let sel_start = sel_start?;
+    Some(plan_replace_lines(
+        rope,
+        first_line,
+        last_line,
+        out,
+        sel_start..sel_end,
+        crlf,
+    ))
 }
 
 /// 规划行内格式切换（`**`、`*`、`` ` ``、`~~`、`==`）。
@@ -120,42 +333,7 @@ pub fn plan_inline_format(
     live_leaf: Option<&LiveLeaf>,
     mark: &str,
 ) -> Option<EditPlan> {
-    if !inline_format_available(rope, selection, live_leaf) {
-        return None;
-    }
-    let chars = rope.len_chars();
-    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
-    let line = rope.char_to_line(from);
-    if rope.char_to_line(to) != line {
-        return None;
-    }
-    let start = rope.line_to_byte(line);
-    let text = line_text(rope, line);
-    let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
-    let toggled = format::toggle(&text, local(from)..local(to), mark);
-    let first = rope.line_to_char(line);
-    let chars_to = |s: &str, byte: usize| first + s[..byte].chars().count();
-    let (a, b) = (
-        chars_to(&text, toggled.range.start),
-        chars_to(&text, toggled.range.end),
-    );
-    let edited = format!(
-        "{}{}{}",
-        &text[..toggled.range.start],
-        toggled.text,
-        &text[toggled.range.end..]
-    );
-    let select = Selection::new(
-        chars_to(&edited, toggled.select.start),
-        chars_to(&edited, toggled.select.end),
-    );
-    Some(EditPlan {
-        replace: a..b,
-        insert: toggled.text,
-        selection: select,
-        paste: true,
-        slide: false,
-    })
+    plan_inline_format_in(rope, selection, None, live_leaf, mark, false)
 }
 
 /// 计算单选区覆盖的起止行号；无选区时另返回光标在行中的字节偏移。
@@ -172,7 +350,7 @@ pub fn selected_lines(rope: &Rope, selection: Selection) -> (usize, usize, Optio
 }
 
 /// `text` 前 `byte` 个字节在文档里占的字符数（CRLF 下每个换行多占 1 个字符）。
-fn chars_in(text: &str, byte: usize, crlf: bool) -> usize {
+pub(super) fn chars_in(text: &str, byte: usize, crlf: bool) -> usize {
     let head = &text[..byte];
     head.chars().count() + if crlf { head.matches('\n').count() } else { 0 }
 }

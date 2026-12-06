@@ -72,7 +72,7 @@ impl Colors {
     }
 
     /// 提示块（`[!NOTE]` 这类）的竖条和标题颜色，按种类区分。
-    pub(super) fn alert(&self, dark: bool, alert: Alert) -> Color {
+    pub fn alert(&self, dark: bool, alert: Alert) -> Color {
         let (index, light, night) = match alert {
             Alert::Note => (0, 0x0969da, 0x4493f8),
             Alert::Tip => (1, 0x1a7f37, 0x3fb950),

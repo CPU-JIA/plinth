@@ -103,7 +103,7 @@ impl App {
     ///
     /// 当前点击由触摸点按产生时取 [`TAP_SLOP`]，容纳两次落指之间的位置偏差；
     /// 鼠标点击取 4 逻辑像素，容纳按下与松开之间指针的轻微移动。
-    pub(super) fn repeat_slop(&self) -> f32 {
+    pub(crate) fn repeat_slop(&self) -> f32 {
         if self.touch.tapping { TAP_SLOP } else { 4.0 }
     }
 
@@ -254,6 +254,19 @@ impl App {
                     self.pick(Pick::SaveAs(id));
                 }
             }
+            ImportAuto => self.start_import(crate::app::import::ImportFormat::Auto),
+            ImportNotion => self.start_import(crate::app::import::ImportFormat::Notion),
+            ImportFeishu => self.start_import(crate::app::import::ImportFormat::Feishu),
+            ImportDocx => self.start_import(crate::app::import::ImportFormat::Docx),
+            ImportMarkdownFolder => {
+                self.start_import(crate::app::import::ImportFormat::MarkdownFolder);
+            }
+            ExportPdf => self.start_export(crate::app::export::ExportFormat::Pdf),
+            ExportHtml => self.start_export(crate::app::export::ExportFormat::Html),
+            ExportImage => self.start_export(crate::app::export::ExportFormat::Png),
+            ExportMarkdown => self.start_export(crate::app::export::ExportFormat::Markdown),
+            ExportDocx => self.start_export(crate::app::export::ExportFormat::Docx),
+            SyncWorkspace => self.sync_active_workspace(),
             CloseTab => {
                 if let Some(index) = self.editor.active {
                     self.close_tab(index);
@@ -330,6 +343,7 @@ impl App {
             Paste => self.paste(),
             SelectAll if self.markdown_focused() => self.markdown_select_all(),
             SelectAll if self.table_focused() => self.table_select_all(),
+            SelectAll if self.markdown_live() && self.live_select_all() => {}
             SelectAll if self.focus == Focus::Tree => {
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.select_all();
@@ -375,6 +389,7 @@ impl App {
             MarkdownCopy => {
                 self.copy_note_selection(true);
             }
+            MarkdownCopyRich => self.copy_as_rich_text(),
             ToggleAttribution => self.toggle_attribution_display(),
             PasteAsAi => self.paste_as_ai(),
             PasteEditsFromAi => self.paste_edits_from_ai(),

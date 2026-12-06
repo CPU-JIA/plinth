@@ -112,23 +112,37 @@ impl App {
         let Some(selection) = self.selection_toolbar() else {
             return Vec::new();
         };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+        let Some(doc) = self.editor.active() else {
             return Vec::new();
         };
-        let line = rope.char_to_line(selection.from());
-        let start = rope.line_to_char(line);
-        let text = rope.line(line).to_string();
-        let byte = |pos: usize| {
-            let pos = pos.saturating_sub(start).min(text.chars().count());
-            text.char_indices().nth(pos).map_or(text.len(), |(i, _)| i)
+        let Some(rope) = doc.text().rope() else {
+            return Vec::new();
         };
-        let (from, to) = (byte(selection.from()), byte(selection.to()));
-        let text = text.trim_end_matches(['\n', '\r']);
-        let (from, to) = (from.min(text.len()), to.min(text.len()));
-        let link = text[..from].ends_with('[') && text[to..].starts_with("](");
+        let leaf = self.markdown_live().then(|| self.live_leaf()).flatten();
+        let parsed = self
+            .preview
+            .markdown
+            .doc
+            .filter(|&id| id == doc.id)
+            .and(self.preview.markdown.session.parsed.as_deref());
+        let Some(segments) = plinth_richtext::commands::inline_format_segments(
+            rope,
+            selection,
+            parsed,
+            leaf.as_ref(),
+        ) else {
+            return Vec::new();
+        };
+        let link = if let [(text, range)] = segments.as_slice() {
+            text[..range.start].ends_with('[') && text[range.end..].starts_with("](")
+        } else {
+            false
+        };
         (Tool::ALL.into_iter())
             .filter(|tool| match tool.mark() {
-                Some(mark) => plinth_preview::markdown::format::active(text, from..to, mark),
+                Some(mark) => segments.iter().all(|(text, range)| {
+                    plinth_preview::markdown::format::active(text, range.clone(), mark)
+                }),
                 None => link,
             })
             .collect()

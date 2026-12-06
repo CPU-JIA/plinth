@@ -43,10 +43,21 @@ pub enum Pick {
     InstallTheme,
     /// 把文档另存为，参数为要保存的文档。
     SaveAs(DocumentId),
+    /// Export a document to the given target format and save path.
+    #[cfg(not(target_arch = "wasm32"))]
+    Export(crate::app::export::ExportFormat, DocumentId),
+    /// Import notes from a file, archive, or folder using the specified importer mode.
+    #[cfg(not(target_arch = "wasm32"))]
+    Import(crate::app::import::ImportFormat),
     /// 选择要加为附加目录的目录。
     AddFolder,
+    /// 选择要加入「常用文件夹与同步」列表的目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    AddSyncFolder,
     /// 在 Markdown 文档中插入图片或媒体文件。
     InsertImage(DocumentId),
+    /// 替换 Markdown 文档中指定范围内的图片（文档、版本号、所在块字节起止）。
+    ReplaceImage(DocumentId, u64, usize, usize),
     /// 在 Markdown 文档中附加任意文件。
     AttachFile(DocumentId),
 }
@@ -1095,7 +1106,16 @@ impl App {
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
-            Pick::InsertImage(id) | Pick::AttachFile(id) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::Export(format, id) => {
+                let doc = self.editor.document(*id);
+                let name = format.default_filename(doc.and_then(|d| d.path.as_deref()));
+                let dir = doc
+                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
+                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                (name, dir)
+            }
+            Pick::InsertImage(id) | Pick::ReplaceImage(id, ..) | Pick::AttachFile(id) => {
                 let dir = self
                     .editor
                     .document(*id)
@@ -1104,7 +1124,7 @@ impl App {
                 (String::new(), dir)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme => (String::new(), None),
+            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Import(_) => (String::new(), None),
             Pick::Open | Pick::OpenFolder | Pick::AddFolder => (String::new(), None),
         };
 
@@ -1128,13 +1148,33 @@ impl App {
                     dir: None,
                     extensions: Some(&["toml"]),
                 },
-                Pick::OpenFolder | Pick::AddFolder => Panel::Open {
+                Pick::OpenFolder | Pick::AddFolder | Pick::AddSyncFolder => Panel::Open {
                     files: false,
                     directories: true,
                     dir: None,
                     extensions: None,
                 },
-                Pick::InsertImage(_) => Panel::Open {
+                Pick::Import(format) => match format {
+                    crate::app::import::ImportFormat::MarkdownFolder => Panel::Open {
+                        files: false,
+                        directories: true,
+                        dir: None,
+                        extensions: None,
+                    },
+                    crate::app::import::ImportFormat::Docx => Panel::Open {
+                        files: true,
+                        directories: false,
+                        dir: None,
+                        extensions: Some(&["docx", "docm"]),
+                    },
+                    _ => Panel::Open {
+                        files: true,
+                        directories: true,
+                        dir: None,
+                        extensions: Some(&["zip", "docx", "docm", "md", "markdown", "html", "htm", "epub"]),
+                    },
+                },
+                Pick::InsertImage(_) | Pick::ReplaceImage(..) => Panel::Open {
                     files: true,
                     directories: false,
                     dir: dir.as_deref(),
@@ -1146,7 +1186,7 @@ impl App {
                     dir: dir.as_deref(),
                     extensions: None,
                 },
-                Pick::SaveAs(_) => Panel::Save {
+                Pick::SaveAs(_) | Pick::Export(..) => Panel::Save {
                     name: &name,
                     dir: dir.as_deref(),
                 },
@@ -1181,6 +1221,13 @@ impl App {
                     };
                     (choose, t!("preview-slash-image"))
                 }
+                Pick::ReplaceImage(..) => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                    };
+                    (choose, t!("preview-image-replace"))
+                }
                 Pick::InstallTheme => (
                     Choose::Open {
                         directory: false,
@@ -1202,12 +1249,39 @@ impl App {
                     };
                     (choose, t!("cmd-open-folder"))
                 }
+                Pick::AddSyncFolder => {
+                    let choose = Choose::Open {
+                        directory: true,
+                        dir: None,
+                    };
+                    (choose, t!("settings-sync-add-folder-btn"))
+                }
+                Pick::Import(format) => {
+                    let directory = matches!(
+                        format,
+                        crate::app::import::ImportFormat::MarkdownFolder
+                    );
+                    (
+                        Choose::Open {
+                            directory,
+                            dir: None,
+                        },
+                        t!("menu-import-group"),
+                    )
+                }
                 Pick::SaveAs(_) => (
                     Choose::Save {
                         name: &name,
                         dir: dir.as_deref(),
                     },
                     t!("cmd-save-as"),
+                ),
+                Pick::Export(..) => (
+                    Choose::Save {
+                        name: &name,
+                        dir: dir.as_deref(),
+                    },
+                    t!("menu-export-group"),
                 ),
             };
             // 面板的标题不带省略号。
@@ -1229,17 +1303,41 @@ impl App {
                 Pick::OpenFolder => t!("cmd-open-folder"),
                 Pick::InstallTheme => t!("settings-install-theme"),
                 Pick::AddFolder => t!("cmd-add-folder"),
+                Pick::AddSyncFolder => t!("settings-sync-add-folder-btn"),
+                Pick::Import(..) => t!("menu-import-group"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
+                Pick::Export(..) => t!("menu-export-group"),
                 Pick::InsertImage(_) => t!("preview-slash-image"),
+                Pick::ReplaceImage(..) => t!("preview-image-replace"),
                 Pick::AttachFile(_) => t!("preview-slash-file"),
             };
             // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
-            if matches!(kind, Pick::InsertImage(_)) {
+            if matches!(kind, Pick::InsertImage(_) | Pick::ReplaceImage(..)) {
                 dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
             }
             if matches!(kind, Pick::InstallTheme) {
                 dialog = dialog.add_filter("TOML", &["toml"]);
+            }
+            if let Pick::Export(format, _) = kind {
+                dialog = dialog.add_filter(
+                    &format.extension().to_ascii_uppercase(),
+                    &[format.extension()],
+                );
+            }
+            if let Pick::Import(format) = kind {
+                match format {
+                    crate::app::import::ImportFormat::Docx => {
+                        dialog = dialog.add_filter("Word", &["docx", "docm"]);
+                    }
+                    crate::app::import::ImportFormat::MarkdownFolder => {}
+                    _ => {
+                        dialog = dialog.add_filter(
+                            "Import",
+                            &["zip", "docx", "docm", "md", "markdown", "html", "htm", "epub"],
+                        );
+                    }
+                }
             }
             if let Some(window) = &self.window.handle {
                 dialog = dialog.set_parent(&**window);
@@ -1253,9 +1351,16 @@ impl App {
                     Pick::Open
                     | Pick::InstallTheme
                     | Pick::InsertImage(_)
+                    | Pick::ReplaceImage(..)
                     | Pick::AttachFile(_) => dialog.pick_file(),
-                    Pick::OpenFolder | Pick::AddFolder => dialog.pick_folder(),
-                    Pick::SaveAs(_) => dialog.set_file_name(&name).save_file(),
+                    Pick::OpenFolder
+                    | Pick::AddFolder
+                    | Pick::AddSyncFolder
+                    | Pick::Import(crate::app::import::ImportFormat::MarkdownFolder) => {
+                        dialog.pick_folder()
+                    }
+                    Pick::Import(_) => dialog.pick_file(),
+                    Pick::SaveAs(_) | Pick::Export(..) => dialog.set_file_name(&name).save_file(),
                 };
                 let _ = proxy.send_event(UserEvent::Picked(kind, path));
             });
@@ -1288,11 +1393,12 @@ impl App {
         let continuation = match kind {
             Pick::SaveAs(_) => self.closing.continuation.take(),
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme => None,
+            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Export(..) | Pick::Import(..) => None,
             Pick::Open
             | Pick::OpenFolder
             | Pick::AddFolder
             | Pick::InsertImage(_)
+            | Pick::ReplaceImage(..)
             | Pick::AttachFile(_) => None,
         };
 
@@ -1306,6 +1412,8 @@ impl App {
             Pick::OpenFolder => self.open_path(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::InstallTheme => self.install_theme_file(&path),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::AddSyncFolder => self.add_sync_folder(&path),
             Pick::AddFolder => self.add_folder(&path),
             Pick::InsertImage(id) | Pick::AttachFile(id) => {
                 if self.editor.active().is_none_or(|d| d.id != id) {
@@ -1323,12 +1431,23 @@ impl App {
                     self.finish_live_edit();
                 }
             }
+            Pick::ReplaceImage(id, expected_rev, start, end) => {
+                self.replace_picked_image(id, expected_rev, start, end, &path);
+            }
             Pick::SaveAs(id) => {
                 if self.save_document(id, Some(path))
                     && let Some(prompt) = continuation
                 {
                     self.save_then_close(prompt);
                 }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::Export(format, id) => {
+                self.finish_export(format, id, path);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::Import(format) => {
+                self.finish_import(format, path);
             }
         }
 

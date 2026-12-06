@@ -51,13 +51,31 @@ fn clicking_an_image_shows_its_source_above_it() {
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
-    // 点击图片中部：光标进入图片的原文，原文显示在图片上方，图片另起一行。
+    // 直接点击图片打开灯箱预览；关闭后悬停点击底部「编辑源码」按钮，光标进入原文且原文显示在上方。
     let shown = app.preview.markdown.full_text().unwrap();
     let (x, top) = point_of(&app, shown.find('前').unwrap());
     let (_, bottom) = point_of(&app, shown.chars().position(|c| c == '后').unwrap());
     app.on_mouse_move(x + 20.0, (top + bottom) / 2.0 + 20.0);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
+    assert!(app.preview.markdown.diagram.is_some());
+    app.close_diagram_view();
+
+    let image_hit = app.hits.markdown_images[0];
+    app.on_mouse_move(image_hit.rect.x + 12.0, image_hit.rect.y + 12.0);
+    paint(&mut app);
+    let edit_btn = image_hit
+        .overlay_layout(app.preview.markdown.area)
+        .unwrap()
+        .pill_buttons
+        .into_iter()
+        .find(|(_, a)| *a == crate::app::preview::markdown::resize::ImageAction::Edit)
+        .unwrap()
+        .0;
+    super::click(
+        &mut app,
+        (edit_btn.x + edit_btn.w / 2.0, edit_btn.y + edit_btn.h / 2.0),
+    );
     settle(&mut app);
     let at = app.live_caret_source().unwrap();
     let text = doc_text(&app);
@@ -90,7 +108,16 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
         app.preview.markdown.images.get(&cached),
         Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
     ));
-    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().chars(), 0);
+    assert_eq!(
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .chars(),
+        0
+    );
 
     // 关闭联网：显示替代文字。
     let mut config = app.config.clone();
@@ -99,7 +126,7 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     assert_eq!(app.config.markdown_remote_images, Some(false));
     settle(&mut app);
     assert!(app.preview.markdown.images.is_empty());
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert_eq!(laid.text(0, laid.chars()), "徽章\n");
 
     let _ = std::fs::remove_file(&cached);

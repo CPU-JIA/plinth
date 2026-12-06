@@ -109,6 +109,7 @@ fn the_preview_scrollbar_can_be_dragged() {
         let left = app
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -240,7 +241,7 @@ fn preview_and_source_point_at_each_other() {
 
         // 反向：光标所在的字在预览上落在点中的那一行。
         let source = app.markdown_caret_source().unwrap();
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let (_, top, _) = laid.point_of(source).expect(target);
         let line = app.preview.markdown.offset_top(at).expect(target);
         assert_eq!(top, line, "{target}");
@@ -319,7 +320,7 @@ fn home_and_end_follow_the_wrapped_rows() {
     let start = doc_text(&app).find(&para).unwrap();
     put_caret(&mut app, "折行的段落折", false);
     let caret = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let (x, y, _) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
         (x, y)
     };
@@ -367,7 +368,7 @@ fn clicking_toc_or_anchor_links_jumps_directly_in_live_preview() {
     settle(&mut app);
     assert!(app.preview.markdown.scroll() > 50.0);
     assert!(matches!(
-        &app.preview.markdown.parsed.as_ref().unwrap().blocks[0],
+        &app.preview.markdown.session.parsed.as_ref().unwrap().blocks[0],
         plinth_preview::markdown::Block::List(..)
     ));
 
@@ -435,5 +436,54 @@ fn arrow_keys_on_blank_line_between_list_and_heading_move_adjacent_not_doc_edges
         step2 > list_end && step2 <= heading_at + "#### 有序列表".len(),
         "继续按 ↓ 应落在「有序列表」附近而非文末: step2={step2}, heading_at={heading_at}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn navigable_link_activates_on_mouse_up_and_drag_past_threshold_selects_text() {
+    let filler = "\n\n占位段落用于拉开滚动高度。\n".repeat(30);
+    let source = format!(
+        "# 顶部标题\n\n点击 [跳转到底部锚点](#底部小节) 或拖拽选中。{filler}\n## 底部小节\n\n结尾\n"
+    );
+    let (mut app, dir) = live_doc("md-link-mouse-up-and-drag", &source);
+    let link = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url)| url == "#底部小节")
+        .map(|(r, _)| *r)
+        .expect("应命中 #底部小节 链接");
+    let (lx, ly) = (link.x + 4.0, link.y + link.h * 0.5);
+
+    // 1. 按下尚未抬手时不应跳转，也不应提前出现选区。
+    app.on_mouse_move(lx, ly);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        crate::app::Drag::MarkdownLink { .. }
+    ));
+    assert!(app.preview.markdown.scroll() < 1.0);
+
+    // 2. 拖动超过 4px 阈值后应转为文字拖选，抬手时不跳转。
+    app.on_mouse_move(lx + 24.0, ly);
+    assert!(matches!(app.pointer.drag, crate::app::Drag::MarkdownText));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() < 1.0);
+    assert!(!app.editor.active().unwrap().selection.is_empty());
+
+    // 3. 在 4px 阈值内按下并抬手时才在 mouse_up 触发跳转。
+    app.on_mouse_move(lx, ly);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.preview.markdown.scroll() < 1.0);
+    app.on_mouse_move(lx + 2.0, ly);
+    assert!(matches!(
+        app.pointer.drag,
+        crate::app::Drag::MarkdownLink { .. }
+    ));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() > 50.0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

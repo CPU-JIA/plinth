@@ -144,3 +144,33 @@ fn fence_lang_detection_handles_opening_and_closing_fences() {
     ]));
     assert!(is_opening_fence_line(["> ```rust", "> code", "> ```"]));
 }
+
+#[test]
+fn wiki_link_targets_and_callout_headers_are_detected() {
+    assert_eq!(wiki_link_target("[["), Some((2, WikiTarget::Note)));
+    assert_eq!(
+        wiki_link_target("参考 [[dir/note"),
+        Some((9, WikiTarget::Note))
+    );
+    assert_eq!(
+        wiki_link_target("跳到 [[#小节"),
+        Some((10, WikiTarget::Heading))
+    );
+    assert_eq!(wiki_link_target("[[note|别名"), None);
+    assert_eq!(wiki_link_target("[[note]] 后"), None);
+    assert_eq!(wiki_link_target("[[note#anchor"), None);
+    assert_eq!(wiki_link_target("`[[note"), None);
+    assert_eq!(slash("[[dir/"), None);
+
+    assert_eq!(callout_kind_target("> [!"), Some(4));
+    assert_eq!(callout_kind_target("> [!wa"), Some(4));
+    assert_eq!(callout_kind_target("> [!note]"), None);
+    assert_eq!(callout_kind_target("[!note"), None);
+
+    let header = callout_header("> [!Tip] 自定义标题").expect("callout header");
+    assert_eq!(header.alert, super::super::Alert::Tip);
+    assert_eq!(header.quote_end, 2);
+    assert_eq!(header.marker, 2..8);
+    assert_eq!(&"> [!Tip] 自定义标题"[header.trailing], " 自定义标题");
+    assert!(callout_header("> [!UNKNOWN]").is_none());
+}

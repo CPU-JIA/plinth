@@ -230,6 +230,99 @@ pub fn link_target(before: &str) -> Option<(usize, Target)> {
     Some((start, kind))
 }
 
+/// 双链 `[[…]]` 要补全的对象。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WikiTarget {
+    /// 笔记文件名或库内相对路径。
+    Note,
+    /// 本文的标题锚点（`[[#…`）。
+    Heading,
+}
+
+/// 返回光标之前的一行文字 `before` 所在双链 `[[…]]` 的输入起点（字节偏移）与补全对象。
+///
+/// 双链已闭合、位于行内代码中、处于别名 `|` 之后、或跨笔记标题锚点（`[[笔记#…`）时返回 `None`。
+pub fn wiki_link_target(before: &str) -> Option<(usize, WikiTarget)> {
+    let open = before.rfind("[[")?;
+    if before[..open].matches('`').count() % 2 == 1 {
+        return None;
+    }
+    let tail = &before[open + 2..];
+    if tail.contains("]]") || tail.contains(['|', '\n', '\r']) {
+        return None;
+    }
+    if let Some(rest) = tail.strip_prefix('#') {
+        if rest.contains('#') {
+            return None;
+        }
+        return Some((open + 3, WikiTarget::Heading));
+    }
+    if tail.contains('#') {
+        return None;
+    }
+    Some((open + 2, WikiTarget::Note))
+}
+
+/// 已识别的 Callout 提示块首行（`> [!NOTE] ...`）切片。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalloutHeader {
+    /// 引用前缀结束位置（字节偏移，相对行首）。
+    pub quote_end: usize,
+    /// `[!TYPE]` 标记的字节范围（相对行首）。
+    pub marker: std::ops::Range<usize>,
+    /// 识别出的提示块种类。
+    pub alert: super::Alert,
+    /// `[!TYPE]` 之后同行的剩余内容字节范围（含前导空白，不含换行符）。
+    pub trailing: std::ops::Range<usize>,
+}
+
+/// 若光标前同行文字处于引用块开头的 `[!...` 中，返回 `[!` 之后类型的输入起点（字节偏移）。
+pub fn callout_kind_target(before: &str) -> Option<usize> {
+    let parsed = parse(before);
+    if parsed.quote.is_empty() || parsed.marker.is_some() {
+        return None;
+    }
+    let trimmed = parsed.rest.trim_start_matches(' ');
+    let query = trimmed.strip_prefix("[!")?;
+    if query.len() > 16 || !query.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some(before.len() - query.len())
+}
+
+/// 解析一行是否为引用行：返回 `(引用前缀, 是否包含列表记号, 剩余内容)`；非引用行返回 `None`。
+pub fn quote_parts(line: &str) -> Option<(&str, bool, &str)> {
+    let parsed = parse(line.trim_end_matches(['\n', '\r']));
+    (!parsed.quote.is_empty()).then_some((parsed.quote, parsed.marker.is_some(), parsed.rest))
+}
+
+/// 解析一行是否为 GFM Callout 提示块首行（`> [!NOTE]` 等）。
+pub fn callout_header(line: &str) -> Option<CalloutHeader> {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let parsed = parse(line);
+    if parsed.quote.is_empty() || parsed.marker.is_some() {
+        return None;
+    }
+    let quote_end = parsed.quote.len();
+    let trimmed = parsed.rest.trim_start_matches(' ');
+    let after_open = trimmed.strip_prefix("[!")?;
+    let close = after_open.find(']')?;
+    let tag = &after_open[..close];
+    let alert = super::Alert::from_tag(tag)?;
+    let after_close = &after_open[close + 1..];
+    if !after_close.is_empty() && !after_close.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let marker_start = line.len() - trimmed.len();
+    let marker_end = marker_start + 2 + close + 1;
+    Some(CalloutHeader {
+        quote_end,
+        marker: marker_start..marker_end,
+        alert,
+        trailing: marker_end..line.len(),
+    })
+}
+
 /// 返回光标之前的一行文字 `before` 中呼出命令列表的 `/` 的位置（字节偏移）。
 ///
 /// `/` 位于行首或空白之后，其后到光标之间没有空白；位于链接地址或行内代码中时为 `None`。
@@ -242,7 +335,8 @@ pub fn slash(before: &str) -> Option<usize> {
     }
     let free = head.is_empty() || head.ends_with(char::is_whitespace);
     let code = head.matches('`').count() % 2 == 1;
-    (free && !code && link_target(before).is_none()).then_some(at)
+    (free && !code && link_target(before).is_none() && wiki_link_target(before).is_none())
+        .then_some(at)
 }
 
 /// `/` 之后已输入的命令名的最大长度（字符）：超过时不再视为命令。

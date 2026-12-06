@@ -242,9 +242,28 @@ pub enum Block {
     },
 }
 
+/// 真实列表项的原文范围和源文本指纹。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ListItemMeta {
+    /// 相对顶层块起点的原文字节范围。
+    pub range: Range<usize>,
+    /// 项原文的哈希，包含列表标记和内部换行。
+    pub hash: u64,
+    pub(super) plain_line: bool,
+}
+
+impl ListItemMeta {
+    /// 此项只有一行普通文本，其原文哈希足以标识排版内容。
+    pub fn is_plain_line(&self) -> bool {
+        self.plain_line
+    }
+}
+
 /// 列表里的一项。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Item {
+    /// 原文的列表项范围，自动生成的项没有此范围。
+    pub meta: Option<ListItemMeta>,
     /// 任务列表的勾选状态；不是任务时为 `None`。
     pub task: Option<bool>,
     /// 勾选框 `[ ]` 在原文中的位置（字节偏移，相对顶层块的开头）。
@@ -286,6 +305,51 @@ pub enum Alert {
     Warning,
     /// `[!CAUTION]`。
     Caution,
+}
+
+impl Alert {
+    /// 全部 5 种提示块种类（按展示顺序）。
+    pub const ALL: [Self; 5] = [
+        Self::Note,
+        Self::Tip,
+        Self::Important,
+        Self::Warning,
+        Self::Caution,
+    ];
+
+    /// 写在 `[!...]` 中的大写标记。
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Note => "NOTE",
+            Self::Tip => "TIP",
+            Self::Important => "IMPORTANT",
+            Self::Warning => "WARNING",
+            Self::Caution => "CAUTION",
+        }
+    }
+
+    /// 提示块渲染时显示的默认标题。
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Note => "Note",
+            Self::Tip => "Tip",
+            Self::Important => "Important",
+            Self::Warning => "Warning",
+            Self::Caution => "Caution",
+        }
+    }
+
+    /// 按不区分大小写的标记名识别提示块种类。
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag.to_ascii_uppercase().as_str() {
+            "NOTE" => Some(Self::Note),
+            "TIP" => Some(Self::Tip),
+            "IMPORTANT" => Some(Self::Important),
+            "WARNING" => Some(Self::Warning),
+            "CAUTION" => Some(Self::Caution),
+            _ => None,
+        }
+    }
 }
 
 /// 一段行内文字：文字本身，加上按顺序覆盖全部文字的样式段。

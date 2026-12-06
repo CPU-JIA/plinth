@@ -234,3 +234,184 @@ impl App {
         Some((hit.clone(), row, col))
     }
 }
+
+/// 拖动表格行或列手柄调整顺序时的状态。
+#[derive(Debug, Clone)]
+pub(crate) struct TableHandleDrag {
+    pub(crate) block: usize,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) is_row: bool,
+    pub(crate) from: usize,
+    pub(crate) start: (f32, f32),
+    pub(crate) dragging: bool,
+    pub(crate) drop_boundary: usize,
+    pub(crate) dest: usize,
+    pub(crate) link_index: usize,
+}
+
+impl App {
+    pub(super) fn press_table_control(
+        &mut self,
+        block: usize,
+        action: plinth_richtext::overlay::TableControl,
+        rect: Rect,
+    ) {
+        use crate::app::input::context_menu::{MenuTarget, TableMenuKind};
+        use plinth_richtext::overlay::TableControl;
+        let Some(hit) = self
+            .hits
+            .markdown_tables
+            .iter()
+            .find(|hit| hit.block == block)
+            .cloned()
+        else {
+            return;
+        };
+        let (kind, position) = match action {
+            TableControl::InsertColumn(at) => {
+                self.run_table_handle_op(hit.range, 0, 0, &format!("insert-col:{at}"));
+                return;
+            }
+            TableControl::InsertRow(at) => {
+                self.run_table_handle_op(hit.range, 0, 0, &format!("insert-row:{at}"));
+                return;
+            }
+            TableControl::Menu => (TableMenuKind::Table, (rect.x, rect.bottom() + 4.0)),
+            TableControl::Column(col) => (
+                TableMenuKind::Column {
+                    col,
+                    cols: hit.cols.len(),
+                    align: hit.aligns.get(col).copied().unwrap_or_default(),
+                },
+                (rect.x, rect.bottom() + 6.0),
+            ),
+            TableControl::Row(row) => (
+                TableMenuKind::Row {
+                    row,
+                    rows: hit.rows.len(),
+                },
+                (rect.right() + 6.0, rect.y),
+            ),
+        };
+        self.open_context_menu(
+            MenuTarget::TableHandle {
+                block,
+                range: hit.range,
+                kind,
+            },
+            position,
+        );
+    }
+
+    /// 若点中了可拖拽的表格行手柄（数据行 `row >= 1`）或列手柄，进入 `Drag::TableHandle` 准备状态。
+    pub(in crate::app) fn start_table_handle_drag(
+        &mut self,
+        link_index: usize,
+        start: (f32, f32),
+    ) -> bool {
+        use plinth_richtext::overlay::{ControlHandle, TableControl};
+        let Some(ControlHandle::Table { block, action }) =
+            self.hits.markdown_controls.get(&link_index)
+        else {
+            return false;
+        };
+        let block = *block;
+        let (is_row, from) = match *action {
+            TableControl::Column(col) => (false, col),
+            TableControl::Row(row) if row >= 1 => (true, row),
+            _ => return false,
+        };
+        let Some(hit) = self
+            .hits
+            .markdown_tables
+            .iter()
+            .find(|t| t.block == block)
+            .cloned()
+        else {
+            return false;
+        };
+        if (is_row && hit.rows.len() <= 2) || (!is_row && hit.cols.len() <= 1) {
+            return false;
+        }
+        self.preview.markdown.table_drag = Some(TableHandleDrag {
+            block,
+            range: hit.range,
+            is_row,
+            from,
+            start,
+            dragging: false,
+            drop_boundary: from,
+            dest: from,
+            link_index,
+        });
+        self.pointer.drag = crate::app::Drag::TableHandle;
+        true
+    }
+
+    /// 更新表格行或列拖拽的落点指示线与目标下标。
+    pub(in crate::app) fn drag_table_handle(&mut self, x: f32, y: f32) {
+        let Some(mut drag) = self.preview.markdown.table_drag.take() else {
+            return;
+        };
+        if !drag.dragging && (x - drag.start.0).hypot(y - drag.start.1) > 4.0 {
+            drag.dragging = true;
+        }
+        if drag.dragging
+            && let Some(hit) = self
+                .hits
+                .markdown_tables
+                .iter()
+                .find(|t| t.block == drag.block)
+        {
+            if drag.is_row {
+                let ys = row_boundaries(hit);
+                let rows = hit.rows.len();
+                let mut best = (1usize, f32::INFINITY);
+                for (b, &by) in ys.iter().enumerate().skip(1) {
+                    let dist = (y - by).abs();
+                    if dist < best.1 {
+                        best = (b, dist);
+                    }
+                }
+                let b = best.0;
+                drag.drop_boundary = b;
+                drag.dest = if b > drag.from { b - 1 } else { b }.clamp(1, rows - 1);
+            } else {
+                let xs = col_boundaries(hit);
+                let cols = hit.cols.len();
+                let mut best = (0usize, f32::INFINITY);
+                for (b, &bx) in xs.iter().enumerate() {
+                    let dist = (x - bx).abs();
+                    if dist < best.1 {
+                        best = (b, dist);
+                    }
+                }
+                let b = best.0;
+                drag.drop_boundary = b;
+                drag.dest = if b > drag.from { b - 1 } else { b }.clamp(0, cols - 1);
+            }
+        }
+        self.preview.markdown.table_drag = Some(drag);
+        self.request_redraw();
+    }
+
+    /// 松开鼠标完成表格手柄拖拽：未超过拖拽阈值时按常规点击弹出菜单，否则执行重排。
+    pub(in crate::app) fn finish_table_handle_drag(&mut self) {
+        let Some(drag) = self.preview.markdown.table_drag.take() else {
+            return;
+        };
+        if !drag.dragging {
+            self.open_markdown_link(drag.link_index);
+            return;
+        }
+        if drag.dest != drag.from {
+            let (row, col, op) = if drag.is_row {
+                (drag.from, 0, format!("move-row-to:{}", drag.dest))
+            } else {
+                (0, drag.from, format!("move-col-to:{}", drag.dest))
+            };
+            self.run_table_handle_op(drag.range, row, col, &op);
+        }
+        self.request_redraw();
+    }
+}

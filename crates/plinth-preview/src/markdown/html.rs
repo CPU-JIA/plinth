@@ -244,7 +244,8 @@ impl Builder<'_> {
             ("li", false) if block => {
                 self.end_html_item();
                 if matches!(self.stack.last(), Some(Container::List(..))) {
-                    self.stack.push(Container::Item(None, Vec::new()));
+                    self.stack
+                        .push(Container::Item(self.start, None, Vec::new()));
                 }
             }
             ("li", true) if block => self.end_html_item(),

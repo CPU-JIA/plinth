@@ -70,6 +70,11 @@ preview-markdown-link-ambiguous = More than one note has this name. Include the 
 preview-markdown-link-open-failed = Couldn’t open the link: { $error }
 preview-markdown-cache-folder-invalid = Invalid cache folder
 preview-markdown-download-failed = Download failed
+preview-image-edit = Edit image source
+preview-image-replace = Replace image
+preview-image-preview = Preview image
+preview-image-delete = Delete image
+preview-image-deleted = Deleted image
 
 ## Markdown table toolbar
 
@@ -81,6 +86,9 @@ preview-table-delete = Remove table
 preview-table-copied = Copied table
 preview-table-row-copied = Copied row
 preview-table-column-copied = Copied column
+preview-table-row-cut = Cut row
+preview-table-column-cut = Cut column
+preview-callout-plain = Plain blockquote
 
 ## Table preview
 preview-table-invalid = Not a valid xlsx file
@@ -159,3 +167,8 @@ preview-tool-strike = Strikethrough
 preview-tool-code = Inline Code
 preview-tool-highlight = Highlight
 preview-tool-link = Link
+
+preview-convert-paragraph = Paragraph
+preview-convert-heading-4 = Heading 4
+preview-convert-heading-5 = Heading 5
+preview-convert-heading-6 = Heading 6

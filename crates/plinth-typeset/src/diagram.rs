@@ -421,6 +421,7 @@ impl Cx<'_, '_> {
             weight: None,
             size,
             bold,
+            strike: false,
             color,
             line: 1.35,
             align: Align::Center,
@@ -863,6 +864,7 @@ fn bounds(items: &mut [Item], w: f32, h: f32) -> (f32, f32) {
             Item::Fill { rect, .. }
             | Item::Path { rect, .. }
             | Item::Polygon { rect, .. }
+            | Item::Control { rect, .. }
             | Item::Link { rect, .. } => *rect,
             Item::Text {
                 x,

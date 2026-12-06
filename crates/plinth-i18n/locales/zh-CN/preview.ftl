@@ -70,6 +70,11 @@ preview-markdown-link-ambiguous = 有多篇同名笔记，请在链接里加上�
 preview-markdown-link-open-failed = 无法打开链接：{ $error }
 preview-markdown-cache-folder-invalid = 缓存目录无效
 preview-markdown-download-failed = 下载失败
+preview-image-edit = 编辑图片源码
+preview-image-replace = 替换图片
+preview-image-preview = 预览图片
+preview-image-delete = 删除图片
+preview-image-deleted = 已删除图片
 
 ## Markdown 表格工具栏
 
@@ -81,6 +86,9 @@ preview-table-delete = 删除表格
 preview-table-copied = 已复制表格
 preview-table-row-copied = 已复制行
 preview-table-column-copied = 已复制列
+preview-table-row-cut = 已剪切行
+preview-table-column-cut = 已剪切列
+preview-callout-plain = 转为普通引用
 
 ## 表格预览
 preview-table-invalid = 不是有效的 xlsx 文件
@@ -159,3 +167,8 @@ preview-tool-strike = 删除线
 preview-tool-code = 行内代码
 preview-tool-highlight = 高亮
 preview-tool-link = 链接
+
+preview-convert-paragraph = 段落
+preview-convert-heading-4 = 四级标题
+preview-convert-heading-5 = 五级标题
+preview-convert-heading-6 = 六级标题

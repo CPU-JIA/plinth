@@ -95,3 +95,6 @@ fn inline_text_of(block: &markdown::Block) -> String {
 mod core;
 mod extended;
 mod regression;
+mod stage2;
+mod stage3;
+mod stage4;

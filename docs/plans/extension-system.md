@@ -2,9 +2,9 @@
 
 > 类型：实施计划（待启动）
 >
-> 前置依赖：[`docs/plans/theme-system.md`](./theme-system.md)（T1–T4）｜后续生态分发：[`docs/plans/extension-store.md`](./extension-store.md)
+> 前置依赖：[`docs/specs/theme-spec.md`](../specs/theme-spec.md)｜后续生态分发：[`docs/plans/extension-store.md`](./extension-store.md)
 >
-> 参考规范：[`docs/README.md`](../README.md)｜目标契约落点（结项时沉淀）：`docs/specs/extension-spec.md`｜归档落点：`docs/plans/archive/extension-system.md`
+> 参考规范：[`docs/README.md`](../README.md)｜目标契约落点（结项时沉淀）：`docs/specs/extension-spec.md`
 >
 > 本文档面向执行 Agent，聚焦 **L0 纯声明式扩展包** 与 **L1 外部命令/标准 JSON 协议插件**，包含架构边界、现状源码锚点、`plinth-extension.toml` v1 与通信协议草案、四阶段实施步骤与避坑清单，可直接按 **E1 → E4** 分 PR 实施。
 
@@ -39,7 +39,7 @@
 
 - **D1 · 统一清单元格式 `plinth-extension.toml`（`schema_version = 1`）**：
   - 全部扩展包共用包 ID 规范：`^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+$`（≤ 64 字符），且目录名必须严格等于 `id`。
-  - 纯主题包（仅声明 `contributes.themes`，无 `permissions`、无 L1 执行入口）自动归为 L0 主题包，直接复用 [`theme-system.md`](./theme-system.md) 中的 `plinth-theme` 解析与校验管线。
+  - 纯主题包（仅声明 `contributes.themes`，无 `permissions`、无 L1 执行入口）自动归为 L0 主题包，直接复用 [`theme-spec.md`](../specs/theme-spec.md) 中的 `plinth-theme` 解析与校验管线。
 - **D2 · 新增零 GUI 依赖纯数据 Crate `crates/plinth-ext`**：
   - 与 `plinth-theme` 处于同一架构层，**严禁依赖 `plinth-render` / `winit`**，确保 `plinth-cli` 零 GUI 依赖且兼容 `plinth-web`（`wasm32`）。
   - 负责：`plinth-extension.toml` 解析与 `deny_unknown_fields` 严格校验、权限模型与风险分级（`low` / `medium` / `high` / `critical`）、`configuration` Schema 校验、L1 子进程 JSON 请求/响应结构体、路径安全校验（禁止符号链接与 `..` 穿越）。
@@ -319,7 +319,7 @@ when = { backend = "kroki" }
   3. **编写官方创作 Skill**：
      - 新增 `skills/plinth-extension-author/SKILL.md`，引导用户 Agent 遵循：优先选 L0 再选 L1、最小权限清单、`stdin`/`stdout` JSON 协议契约、`ext init → 编码与写 fixtures → ext check → ext test` 闭环验证。
   4. **文档收口（遵循 [`docs/README.md`](../README.md) 规范）**：
-     - 沉淀稳定契约至 `docs/specs/extension-spec.md`，更新 [`docs/README.md`](../README.md)，将本计划移入 `docs/plans/archive/extension-system.md`。
+     - 沉淀稳定契约至 `docs/specs/extension-spec.md`，更新 [`docs/README.md`](../README.md)。
 - **验收标准**：
   - 随仓附带 2–3 个黄金示例扩展（如 L0 宏与模板包、L1 `fence_renderer` 示例、`image_uploader` 示例）均可被 `plinth-cli ext check` 与 `ext test` 零错误通过；
   - 构造包含可执行二进制、`eval`/混淆痕迹、越界路径、`document: write` 未授权等反例均被 `ext check` 返回非 0 拦截。
