@@ -76,6 +76,7 @@ impl App {
             theme_preview_rev: 0,
             theme_rev: 0,
             themes: crate::theme::registry::ThemeRegistry::new(proxy.as_ref()),
+            extensions: crate::extensions::ExtensionRegistry::default(),
             fonts,
             font_rev: 0,
             metrics: crate::app::lifecycle::TextMetrics {
@@ -153,6 +154,8 @@ impl App {
                 },
                 file_hover: None,
                 file_hover_directory: false,
+                file_hover_image: false,
+                project_image_folder: None,
                 name_input: None,
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
@@ -225,7 +228,6 @@ impl App {
                 frame_interval: Duration::from_micros(16_667),
                 bench,
                 frame_log: crate::frame_log::FrameLog::from_env(),
-                perf_hud: Default::default(),
                 presented: 0,
                 dirty: true,
                 backdrop: crate::ui::SurfaceCache::default(),
@@ -246,6 +248,9 @@ impl App {
             },
         };
         app.refresh_project_attribution();
+        if app.extensions_enabled() {
+            app.sync_extensions();
+        }
         let ids: Vec<DocumentId> = app.editor.documents.iter().map(|d| d.id).collect();
         for id in ids {
             app.load_document_attribution(id);

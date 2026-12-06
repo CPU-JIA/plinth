@@ -16,6 +16,7 @@ impl Setting {
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::OpenFolder => t!("settings-open-folder"),
+            Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -58,6 +59,7 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
+            Setting::PersistentTabs => t!("settings-persistent-tabs"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
             Setting::RestoreFolder => t!("settings-restore-folder"),
             Setting::DropFolder => t!("settings-drop-folder"),
@@ -67,8 +69,10 @@ impl Setting {
             Setting::Minimap => t!("settings-minimap"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
-            Setting::PerformanceHud => t!("settings-perf-hud"),
             Setting::ExperimentalAgent => t!("settings-experimental-agent"),
+            Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
+            Setting::ExtensionsDirectory => t!("settings-extensions-directory"),
+            Setting::ExtensionsReload => t!("settings-extensions-reload"),
             Setting::AttributionEnabled => t!("settings-attribution-enabled"),
             Setting::AttributionShowHighlights => t!("settings-attribution-highlights"),
             Setting::AgentInstallSkill => t!("settings-agent-install-skill"),
@@ -121,6 +125,7 @@ impl Setting {
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
+            Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
@@ -149,6 +154,7 @@ impl Setting {
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
+            Setting::PersistentTabs => Some(t!("settings-persistent-tabs-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
@@ -162,8 +168,10 @@ impl Setting {
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
-            Setting::PerformanceHud => Some(t!("settings-perf-hud-desc")),
             Setting::ExperimentalAgent => Some(t!("settings-experimental-agent-desc")),
+            Setting::ExperimentalExtensions => Some(t!("settings-experimental-extensions-desc")),
+            Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
+            Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             Setting::AttributionEnabled => Some(t!("settings-attribution-enabled-desc")),
             Setting::AttributionShowHighlights => Some(t!("settings-attribution-highlights-desc")),
             Setting::AgentInstallSkill => Some(t!("settings-agent-install-skill-desc")),
@@ -207,7 +215,9 @@ impl Setting {
                 SettingControl::Stepper
             }
             Setting::MarkdownFontSize => SettingControl::Number,
-            Setting::ImageFolder | Setting::ImageName => SettingControl::Text,
+            Setting::WorkspaceImageFolder | Setting::ImageFolder | Setting::ImageName => {
+                SettingControl::Text
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme => SettingControl::Themes,
@@ -218,7 +228,9 @@ impl Setting {
             | Setting::StatusBar
             | Setting::SelectionToolbar
             | Setting::MarkdownShortcuts
+            | Setting::AutoSave
             | Setting::HotExit
+            | Setting::PersistentTabs
             | Setting::ConfirmClose
             | Setting::RestoreFolder
             | Setting::CompactFolders
@@ -230,8 +242,8 @@ impl Setting {
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
-            | Setting::PerformanceHud
             | Setting::ExperimentalAgent
+            | Setting::ExperimentalExtensions
             | Setting::AttributionEnabled
             | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
@@ -262,7 +274,6 @@ impl Setting {
             | Setting::DropFolder
             | Setting::Language
             | Setting::OpenFolder
-            | Setting::AutoSave
             | Setting::SyncConflictPolicy
             | Setting::ExportPreset
             | Setting::ExportPdfPageSize
@@ -289,7 +300,9 @@ impl Setting {
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli
             | Setting::AgentCliExamples
-            | Setting::AgentHookCommand => SettingControl::Button,
+            | Setting::AgentHookCommand
+            | Setting::ExtensionsDirectory
+            | Setting::ExtensionsReload => SettingControl::Button,
         }
     }
 }
@@ -301,17 +314,6 @@ pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
         Standard => t!("settings-text-width-standard"),
         Wide => t!("settings-text-width-wide"),
         Full => t!("settings-text-width-full"),
-    }
-}
-
-/// 返回「自动保存」设置中选项 `choice` 的名字。
-pub fn auto_save_label(choice: plinth_config::AutoSave) -> &'static str {
-    use plinth_config::AutoSave::{AfterDelay, Off, OnFocusChange};
-
-    match choice {
-        Off => t!("settings-auto-save-off"),
-        OnFocusChange => t!("settings-auto-save-focus"),
-        AfterDelay => t!("settings-auto-save-delay"),
     }
 }
 

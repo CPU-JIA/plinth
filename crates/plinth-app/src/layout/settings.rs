@@ -10,6 +10,7 @@ use plinth_i18n::t;
 mod about;
 pub(crate) mod agent;
 mod controls;
+pub(crate) mod extensions;
 mod keys;
 mod meta;
 pub(crate) mod sync;
@@ -33,6 +34,8 @@ pub enum SettingsPage {
     ImportExport,
     /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
     Agent,
+    /// 扩展与插件（Beta）：管理本地 L0/L1 扩展包与目录。
+    Extensions,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
     Terminal,
     /// 快捷键：只列出键位，不含设置项，整页由 [`KeysLayout`] 单独布局。
@@ -44,11 +47,12 @@ pub enum SettingsPage {
 pub struct Modules {
     pub terminal: bool,
     pub agent: bool,
+    pub extensions: bool,
 }
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 8] = [
+    pub const ALL: [SettingsPage; 9] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -57,6 +61,7 @@ impl SettingsPage {
         SettingsPage::Keys,
         SettingsPage::Terminal,
         SettingsPage::Agent,
+        SettingsPage::Extensions,
     ];
 
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；模块关闭时不列出它的那一页。
@@ -64,6 +69,7 @@ impl SettingsPage {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Terminal => modules.terminal,
             SettingsPage::Agent => modules.agent,
+            SettingsPage::Extensions => modules.extensions,
             _ => true,
         })
     }
@@ -74,6 +80,7 @@ impl SettingsPage {
             SettingsPage::Appearance => t!("settings-page-appearance"),
             SettingsPage::Editor => t!("settings-page-editor"),
             SettingsPage::Agent => t!("settings-page-agent"),
+            SettingsPage::Extensions => t!("settings-page-extensions"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Keys => t!("settings-page-keys"),
             SettingsPage::General => t!("settings-page-general"),
@@ -102,7 +109,11 @@ impl SettingsPage {
                     group(t!("settings-section-system"), system),
                     group(
                         t!("settings-section-modules"),
-                        vec![Setting::TerminalModule, Setting::ExperimentalAgent],
+                        vec![
+                            Setting::TerminalModule,
+                            Setting::ExperimentalAgent,
+                            Setting::ExperimentalExtensions,
+                        ],
                     ),
                     group(
                         t!("settings-section-updates-network"),
@@ -115,11 +126,7 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-section-diagnostics"),
-                        vec![
-                            Setting::Version,
-                            Setting::ReleaseNotes,
-                            Setting::PerformanceHud,
-                        ],
+                        vec![Setting::Version, Setting::ReleaseNotes],
                     ),
                     group(
                         t!("settings-section-resources"),
@@ -209,6 +216,7 @@ impl SettingsPage {
                     group(
                         t!("settings-section-folders-tabs"),
                         vec![
+                            Setting::PersistentTabs,
                             Setting::OpenFolder,
                             Setting::DropFolder,
                             Setting::PreviewOnClick,
@@ -220,7 +228,11 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-section-attachments"),
-                        vec![Setting::ImageFolder, Setting::ImageName],
+                        vec![
+                            Setting::WorkspaceImageFolder,
+                            Setting::ImageFolder,
+                            Setting::ImageName,
+                        ],
                     ),
                 ];
                 {
@@ -290,6 +302,10 @@ impl SettingsPage {
                     ],
                 },
             ],
+            SettingsPage::Extensions => vec![Section {
+                title: Some(t!("settings-section-extensions-manage")),
+                items: vec![Setting::ExtensionsDirectory, Setting::ExtensionsReload],
+            }],
             SettingsPage::Terminal => {
                 let mut behavior = vec![Setting::TerminalApplicationPriority];
                 if macos {
@@ -352,11 +368,13 @@ pub(crate) fn open_folder_label(choice: Option<bool>) -> &'static str {
 /// 外观页「行高」的可选预设值（倍数）。
 pub const LINE_HEIGHT_OPTIONS: [f32; 6] = [1.4, 1.5, 1.6, 1.7, 1.8, 2.0];
 /// Markdown 正文的附加字间距（em）。
-pub const LETTER_SPACING_OPTIONS: [f32; 7] = [-0.05, -0.02, 0.02, 0.04, 0.08, 0.12, 0.2];
+pub const LETTER_SPACING_OPTIONS: [f32; 8] = [-0.05, -0.02, 0.0, 0.02, 0.04, 0.08, 0.12, 0.2];
 
+/// 格式化字间距选项的显示文本。
 pub fn letter_spacing_label(value: Option<f32>) -> String {
-    match value.filter(|&value| value != 0.0) {
-        None => t!("settings-letter-spacing-default").to_owned(),
+    match value {
+        None => t!("settings-follow-theme").to_owned(),
+        Some(value) if value.abs() < 0.0005 => "0 em".to_owned(),
         Some(value) => {
             let sign = if value > 0.0 { "+" } else { "" };
             format!("{sign}{} em", format_number(value))
@@ -419,6 +437,7 @@ pub enum Setting {
     SelectionToolbar,
     MarkdownShortcuts,
     OpenFolder,
+    WorkspaceImageFolder,
     ImageFolder,
     ImageName,
     /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
@@ -492,6 +511,8 @@ pub enum Setting {
     AutoSave,
     /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。
     HotExit,
+    /// 常驻标签页：即使只打开一篇文档也显示标签栏，并在新标签页打开侧栏文档。
+    PersistentTabs,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
     /// 启动时打开上次退出时打开的目录和标签。
@@ -510,8 +531,6 @@ pub enum Setting {
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
-    /// 右下角性能悬浮监控。
-    PerformanceHud,
     /// 何时显示空格和制表符。
     RenderWhitespace,
     /// 文件树把连续的单子目录合并显示为一行。
@@ -570,6 +589,12 @@ pub enum Setting {
     TerminalModule,
     /// 实验性功能开关：连接 Agent 与 AI 内容归属（`experimental.agent`）。
     ExperimentalAgent,
+    /// 实验性功能开关：扩展与插件体系 Beta（`experimental.extensions`）。
+    ExperimentalExtensions,
+    /// 「扩展」页：打开本地扩展目录。
+    ExtensionsDirectory,
+    /// 「扩展」页：重新扫描扩展目录并刷新能力。
+    ExtensionsReload,
     /// AI 内容归属与侧车记录的开关（`attribution.enabled`）。
     AttributionEnabled,
     /// 在编辑器和预览中展示 AI 归属视觉标记（`attribution.showHighlights`）。
@@ -762,6 +787,8 @@ pub enum SettingsPart {
     SyncFolderPin(usize),
     /// 「文件与同步」常用文件夹：从常用列表移除（不删文件）。
     SyncFolderRemove(usize),
+    /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
+    ExtensionToggle(usize),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -779,6 +806,9 @@ pub struct SettingsView<'a> {
     /// 分类栏中「连接 Agent」一项的显示比例（0 到 1，开关实验性 Agent 模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub agent: f32,
+    /// 分类栏中「扩展」一项的显示比例（0 到 1，开关实验性扩展模块时渐变，见
+    /// [`SettingsPage::listed`]）。
+    pub extensions: f32,
     pub modules: Modules,
     /// 正在输入的设置项。
     pub editing: Option<Setting>,
@@ -926,6 +956,7 @@ impl SettingsLayout {
             custom_font_size,
             terminal,
             agent,
+            extensions,
             modules,
             editing,
             scroll,
@@ -946,7 +977,7 @@ impl SettingsLayout {
             SETTINGS_CONTROL_H,
         );
         let mut y = search.bottom() + 8.0;
-        let nav_items = (SettingsPage::ALL.len() - 2) as f32 + terminal + agent;
+        let nav_items = (SettingsPage::ALL.len() - 3) as f32 + terminal + agent + extensions;
         let nav_row_height =
             ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
         let pages = SettingsPage::ALL
@@ -955,6 +986,7 @@ impl SettingsLayout {
                 let share = match page {
                     SettingsPage::Terminal => terminal,
                     SettingsPage::Agent => agent,
+                    SettingsPage::Extensions => extensions,
                     _ => 1.0,
                 };
                 let h = nav_row_height * share;
@@ -988,7 +1020,8 @@ impl SettingsLayout {
             (right.bottom() - header.bottom()).max(0.0),
         );
         let keys_header = if page == SettingsPage::Keys {
-            let value_w = measure(SettingsMeasure::UiText(keymap::current_preset().title()));
+            let preset_title = keymap::current_keymap_title();
+            let value_w = measure(SettingsMeasure::UiText(&preset_title));
             let label_w = measure(SettingsMeasure::UiText(t!("settings-keys-keymap")));
             KeysLayout::header(body, value_w, label_w)
         } else {

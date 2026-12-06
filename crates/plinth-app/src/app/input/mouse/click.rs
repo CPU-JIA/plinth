@@ -276,10 +276,6 @@ impl App {
             Target::Library(target) => self.press_library(target),
             Target::Json(target) => self.click_json(target, x, y),
             Target::NewTab => self.new_tab(),
-            Target::PerfHud => {
-                self.frame.perf_hud.toggle_expanded();
-                self.request_redraw();
-            }
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),

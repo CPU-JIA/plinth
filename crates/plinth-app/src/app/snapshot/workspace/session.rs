@@ -432,6 +432,7 @@ fn closing_a_folder_lets_this_window_lock_it_again() {
     let dir = search_folder("close-relock");
     let root = backup_root("close-relock");
     let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.clone());
     app.run(Command::Insert("// 备份\n".into()));
     back_up_now(&mut app);
@@ -454,6 +455,7 @@ fn quitting_keeps_unsaved_changes_for_next_time() {
     let dir = search_folder("hot-exit");
     let root = backup_root("hot-exit");
     let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.clone());
     app.run(Command::Insert("// 还没存\n".into()));
     app.new_file();
@@ -548,6 +550,7 @@ fn edits_made_after_agreeing_to_quit_are_backed_up_too() {
     let dir = search_folder("hot-exit-late");
     let root = backup_root("hot-exit-late");
     let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.clone());
     app.run(Command::Insert("先改的\n".into()));
     app.request_quit();
@@ -583,6 +586,7 @@ fn closing_the_window_closes_the_folder_but_keeps_its_tabs_and_changes() {
     let dir = search_folder("close-window");
     let root = backup_root("close-window");
     let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.clone());
     app.run(Command::Insert("// 还没存\n".into()));
     app.open_path(&dir.join("Cargo.toml"));
@@ -656,6 +660,7 @@ fn unsaved_changes_survive_a_crash() {
     let dir = search_folder("crash");
     let root = backup_root("crash");
     let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.clone());
     app.save_session();
     let session = app.state.last_session().cloned().unwrap();
@@ -776,6 +781,7 @@ fn with_hot_exit_off_quitting_asks_and_then_drops_the_backups() {
     let dir = search_folder("hot-exit-off");
     let root = backup_root("hot-exit-off");
     let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.backup.root = Some(root.clone());
     app.config.hot_exit = Some(false);
     app.run(Command::Insert("x".into()));

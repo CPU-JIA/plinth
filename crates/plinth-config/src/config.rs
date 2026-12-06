@@ -48,8 +48,8 @@ pub struct Config {
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
     pub ui_animations: Option<bool>,
-    /// 是否在窗口右下角显示性能悬浮监控（FPS、单帧各阶段耗时与内存占用）。
-    pub ui_perf_hud: Option<bool>,
+    /// 是否始终显示标签栏（开启后即使只打开一篇文档也显示标签栏，并在新标签页打开侧栏文档）。
+    pub ui_persistent_tabs: Option<bool>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。
@@ -220,6 +220,8 @@ pub struct Config {
     pub attribution_show_highlights: Option<bool>,
     /// 是否启用实验性功能（连接 Agent 与 AI 内容归属），默认为否。
     pub experimental_agent: Option<bool>,
+    /// 是否启用实验性扩展与插件体系（Beta），默认为否。
+    pub experimental_extensions: Option<bool>,
     /// 导入时是否自动将外链图片下载至工作区附件目录，默认为是。
     pub import_localize_images: Option<bool>,
     /// 导入完成后是否自动打开新目录，默认为是。
@@ -277,7 +279,7 @@ impl Config {
     /// Markdown 段落间距的合法范围（em）。
     pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
     /// Markdown 正文字间距的合法范围（em）。
-    pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.2;
+    pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.25;
 
     /// 读取用户级配置，返回配置和读取过程中发现的问题（可能有多条）。
     ///
@@ -343,6 +345,15 @@ impl Config {
                         &mut problems,
                     );
                 }
+                "markdown" => {
+                    Self::read_section(
+                        &mut config,
+                        "markdown",
+                        Self::PROJECT_MARKDOWN,
+                        value,
+                        &mut problems,
+                    );
+                }
                 _ => {
                     problems.push(t!("config-project-unsupported-key", key = key.as_str()));
                 }
@@ -388,6 +399,61 @@ impl Config {
             config: Config::parse(&text).0,
             backup,
         })
+    }
+
+    /// 把工作区 `.plinth/config.json` 中的 `markdown.imageFolder` 设为 `folder`（`None` 或空串时移除），
+    /// 同时保留 `format`、`attribution` 等其他配置节与键值。
+    ///
+    /// # Errors
+    ///
+    /// 初始化 `.plinth/` 目录或读取、原子写回 `.plinth/config.json` 失败时返回 `std::io::Error`。
+    pub fn save_project_image_folder(root: &Path, folder: Option<&str>) -> std::io::Result<()> {
+        let layout = crate::WorkspaceLayout::new(root);
+        layout.ensure_initialized()?;
+        let path = layout.config_path();
+        let old = match plinth_backend::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let parsed = if old.trim_ascii().is_empty() {
+            Some((Json::Object(BTreeMap::new()), false))
+        } else {
+            std::str::from_utf8(&old).ok().and_then(Json::parse_jsonc)
+        };
+        let mut root_map = parsed
+            .as_ref()
+            .and_then(|(root, _)| root.as_object())
+            .cloned()
+            .unwrap_or_default();
+        if parsed.is_none() || parsed.as_ref().is_some_and(|&(_, comments)| comments) {
+            let backup = path.with_extension("json.bak");
+            write_atomic(&backup, &String::from_utf8_lossy(&old))?;
+        }
+
+        let clean = folder.map(str::trim).filter(|s| !s.is_empty());
+        let mut markdown_map = root_map
+            .get("markdown")
+            .and_then(Json::as_object)
+            .cloned()
+            .unwrap_or_default();
+        match clean {
+            Some(value) => {
+                markdown_map.insert("imageFolder".to_owned(), Json::String(value.to_owned()));
+            }
+            None => {
+                markdown_map.remove("imageFolder");
+            }
+        }
+        if markdown_map.is_empty() {
+            root_map.remove("markdown");
+        } else {
+            root_map.insert("markdown".to_owned(), Json::Object(markdown_map));
+        }
+
+        let mut text = Json::Object(root_map).write(0);
+        text.push('\n');
+        write_atomic(&path, &text)
     }
 }
 
@@ -636,7 +702,13 @@ impl Config {
     const UI: &[Field<Self>] = &[
         string_field!("font", ui_font),
         bool_field!("animations", ui_animations),
-        bool_field!("perfHud", ui_perf_hud),
+        bool_field!("persistentTabs", ui_persistent_tabs),
+        Field {
+            // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
+            key: "perfHud",
+            read: |_, _, _, _| {},
+            write: |_| None,
+        },
         Field {
             key: "size",
             read: |config, value, name, problems| {
@@ -981,6 +1053,12 @@ impl Config {
         bool_field!("showHighlights", attribution_show_highlights),
     ];
 
+    /// 项目配置 `.plinth/config.json` 允许覆盖的 `markdown` 字段。
+    const PROJECT_MARKDOWN: &[Field<Self>] = &[
+        string_field!("imageFolder", markdown_image_folder),
+        string_field!("imageName", markdown_image_name),
+    ];
+
     /// `import` 一节：导入默认策略。
     const IMPORT: &[Field<Self>] = &[
         bool_field!("localizeImages", import_localize_images),
@@ -1051,7 +1129,10 @@ impl Config {
     }];
 
     /// `experimental` 一节，存放尚未稳定的实验性功能开关。
-    const EXPERIMENTAL: &[Field<Self>] = &[bool_field!("agent", experimental_agent)];
+    const EXPERIMENTAL: &[Field<Self>] = &[
+        bool_field!("agent", experimental_agent),
+        bool_field!("extensions", experimental_extensions),
+    ];
 
     /// 在 `fields` 中找键名为 `key` 的一项。
     fn find<'a>(fields: &'a [Field<Self>], key: &str) -> Option<&'a Field<Self>> {

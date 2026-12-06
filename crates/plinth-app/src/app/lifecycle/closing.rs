@@ -206,7 +206,7 @@ impl App {
             return;
         }
         if self.writing_workspace()
-            && self.config.auto_save.unwrap_or_default() != plinth_config::AutoSave::Off
+            && self.effective_auto_save() != plinth_config::AutoSave::Off
         {
             let named: Vec<_> = self
                 .editor

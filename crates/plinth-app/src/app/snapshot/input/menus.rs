@@ -36,6 +36,7 @@ fn desktop_menu_commands_follow_the_document_and_settings_search_focus() {
 fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     let dir = search_folder("closing");
     let mut app = app_with(&dir, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     let main = root.join("src/main.rs");
     let original = std::fs::read_to_string(&main).unwrap();
@@ -425,6 +426,7 @@ fn rename_in_the_tree_moves_open_documents() {
 fn delete_from_the_tree_closes_clean_tabs_and_keeps_dirty_ones() {
     let dir = search_folder("ctx-delete");
     let mut app = app_with(&dir, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&dir.join("src/main.rs"));
     app.trash = delete_for_test;
     app.open_path(&dir.join("src/config.rs"));

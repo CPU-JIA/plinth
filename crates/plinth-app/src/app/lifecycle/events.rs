@@ -495,6 +495,8 @@ impl App {
             UserEvent::FilesChanged => self.files_changed(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ThemeFilesChanged => self.reload_themes(),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ExtensionFilesChanged => self.reload_extensions(),
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
             done @ (UserEvent::Reread
@@ -663,6 +665,7 @@ impl App {
         earliest(&mut wake, self.cloud_rows_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
+        earliest(&mut wake, self.saved_notice_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
 

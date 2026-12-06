@@ -451,6 +451,7 @@ fn settings_pages_are_listed_on_the_left() {
     // 分类栏列出每一页，每页只放属于该页的设置项；所有页合起来恰好是全部设置，不遗漏也不重复。
     app.config.terminal_enabled = Some(true);
     app.config.experimental_agent = Some(true);
+    app.config.experimental_extensions = Some(true);
     let layout = app.settings_layout();
     assert_eq!(
         layout
@@ -472,6 +473,7 @@ fn settings_pages_are_listed_on_the_left() {
             custom_font_size,
             terminal: 1.0,
             agent: 1.0,
+            extensions: 1.0,
             modules: app.settings_modules(),
             editing: None,
             scroll: 0.0,
@@ -1019,6 +1021,7 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
             .is_some_and(|s| s.contains("docs/AGENT_INSTALL.md"))
     );
 
+    app.settings.scroll = app.settings_scroll_area().1 * 0.5;
     click_part(&mut app, SettingsPart::Action(Setting::AgentCliExamples));
     assert!(
         app.clipboard
@@ -1077,56 +1080,6 @@ fn the_window_frame_is_noted_once_resizing_settles() {
     assert_eq!(app.window.frame_due, None);
 
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn performance_hud_setting_toggles_overlay_and_click_expands_it() {
-    use crate::frame_log::FramePhases;
-    use web_time::Duration;
-
-    let mut app = blank_app(false);
-    paint(&mut app);
-    assert!(!app.switch_on(Setting::PerformanceHud));
-    assert_eq!(app.hits.perf_hud, None);
-
-    // 在设置中开启性能悬浮监控，关闭设置浮层后右下角出现紧凑胶囊，点击切换展开与收起。
-    app.open_settings();
-    app.settings_toggle(Setting::PerformanceHud);
-    assert_eq!(app.config.ui_perf_hud, Some(true));
-    assert!(app.switch_on(Setting::PerformanceHud));
-    app.close_settings();
-    app.settings.motion = None;
-    app.frame.perf_hud.record(
-        FramePhases {
-            parse: Duration::from_micros(250),
-            layout: Duration::from_micros(450),
-            draw: Duration::from_micros(1_200),
-            present: Duration::from_micros(300),
-            total: Duration::from_micros(2_200),
-        },
-        Duration::from_micros(8_333),
-    );
-    paint(&mut app);
-
-    let pill = app.hits.perf_hud.expect("perf hud pill should render");
-    assert!(!app.frame.perf_hud.expanded);
-    click(&mut app, (pill.x + pill.w / 2.0, pill.y + pill.h / 2.0));
-    paint(&mut app);
-    assert!(app.frame.perf_hud.expanded);
-    let card = app
-        .hits
-        .perf_hud
-        .expect("perf hud expanded card should render");
-    assert!(card.h > pill.h && card.w >= pill.w);
-
-    click(&mut app, (card.x + card.w / 2.0, card.y + card.h / 2.0));
-    paint(&mut app);
-    assert!(!app.frame.perf_hud.expanded);
-
-    app.settings_toggle(Setting::PerformanceHud);
-    assert_eq!(app.config.ui_perf_hud, Some(false));
-    paint(&mut app);
-    assert_eq!(app.hits.perf_hud, None);
 }
 
 #[test]
@@ -1198,6 +1151,20 @@ fn experimental_agent_switch_controls_agent_page_and_search() {
     );
     app.settings_show_page(SettingsPage::Agent);
     assert_eq!(app.settings_layout().page, SettingsPage::Agent);
+    paint(&mut app);
+    let body = app.settings_layout().body;
+    let renderer = app.frame.renderer.as_ref().unwrap();
+    let agent_layout = crate::layout::settings::agent::compute(&app, body, &mut |font, size, text| {
+        renderer.measure(font, size, text)
+    });
+    assert_eq!(agent_layout.banner.badge.0, "Beta");
+    assert!(
+        agent_layout
+            .banner
+            .desc_lines
+            .join("")
+            .contains("Beta")
+    );
 
     app.settings_toggle(Setting::ExperimentalAgent);
     assert!(!app.agent_enabled());

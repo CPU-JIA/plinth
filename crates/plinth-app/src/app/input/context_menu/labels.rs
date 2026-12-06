@@ -110,6 +110,24 @@ impl App {
                 let title = self.export_preset_label(index);
                 MenuLabel::plain(title.as_ref())
             }
+            MenuCommand::SettingsExternalLocale(index) => {
+                let title = self
+                    .extensions
+                    .localizations
+                    .get(index)
+                    .map(|l| l.name.as_str())
+                    .unwrap_or_default();
+                MenuLabel::plain(title)
+            }
+            MenuCommand::ExtensionKeymap(index) => {
+                let title = self
+                    .extensions
+                    .keymaps
+                    .get(index)
+                    .map(|k| k.title.as_str())
+                    .unwrap_or_default();
+                MenuLabel::plain(title)
+            }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) => self.tab_list_label(i),

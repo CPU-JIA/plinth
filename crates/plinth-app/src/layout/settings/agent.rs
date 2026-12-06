@@ -69,8 +69,17 @@ pub(crate) struct CardGeom {
     pub(crate) snippet: SnippetBox,
 }
 
+pub(crate) struct BetaBanner {
+    pub(crate) rect: Rect,
+    pub(crate) title: &'static str,
+    pub(crate) badge: (&'static str, Rect),
+    pub(crate) desc_lines: Vec<String>,
+    pub(crate) desc_top: f32,
+}
+
 /// 「连接 Agent」页的完整几何，供绘制、滚动范围与鼠标点击共用。
 pub(crate) struct AgentLayout {
+    pub(crate) banner: BetaBanner,
     pub(crate) cards: Vec<CardGeom>,
     pub(crate) content_h: f32,
     pub(crate) body: Rect,
@@ -116,6 +125,35 @@ pub(crate) fn compute(
     let mut y = start_y;
     let mut cards = Vec::with_capacity(4);
     let mut parts = Vec::new();
+
+    // 0. Beta 提示横幅
+    let banner_title = t!("settings-page-agent");
+    let badge_text = t!("settings-badge-beta");
+    let title_w = measure(FontKind::Ui, ui_size, banner_title);
+    let badge_w = measure(FontKind::Ui, small_size, badge_text) + 14.0;
+    let badge_rect = Rect::new(
+        x + CARD_PAD_X + title_w + 8.0,
+        y + CARD_PAD_Y + 1.0,
+        badge_w,
+        18.0,
+    );
+    let desc_top = y + CARD_PAD_Y + 26.0;
+    let desc_lines: Vec<String> = wrap_text(t!("settings-agent-beta-notice"), inner_w, |s| {
+        measure(FontKind::Ui, small_size, s)
+    })
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let desc_h = (desc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
+    let banner_h = (desc_top + desc_h - y) + CARD_PAD_Y;
+    let banner = BetaBanner {
+        rect: Rect::new(x, y, card_w, banner_h),
+        title: banner_title,
+        badge: (badge_text, badge_rect),
+        desc_lines,
+        desc_top,
+    };
+    y = banner.rect.bottom() + CARD_GAP;
 
     // 1. 安装 Skill（推荐）
     let skill_card = build_snippet_card(
@@ -211,6 +249,7 @@ pub(crate) fn compute(
 
     let content_h = (y - start_y) + 4.0 + SETTINGS_BOTTOM;
     AgentLayout {
+        banner,
         cards,
         content_h,
         body,
