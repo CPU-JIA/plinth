@@ -33,6 +33,8 @@ pub struct HtmlTheme<'a> {
     pub base_size: f32,
     /// 行高倍数。
     pub line_height: f32,
+    /// 字间距（em）。
+    pub letter_spacing: f32,
     /// 正文栏宽（像素）。
     pub content_width: f32,
     /// 打印 `@page` 纸张规格（如 `"A4"`、`"Letter"`、`"A5"`）。
@@ -109,6 +111,11 @@ pub fn render_html(
     html::push_html(&mut body_html, events);
 
     let theme = &options.theme;
+    let letter_spacing_css = if theme.letter_spacing.abs() > f32::EPSILON {
+        format!("\n  letter-spacing: {}em;", theme.letter_spacing)
+    } else {
+        String::new()
+    };
     let css = format!(
         r#"@page {{ size: {page_size}; margin: 18mm; }}
 :root {{
@@ -130,7 +137,7 @@ body {{
   color: var(--fg);
   font-family: var(--body-font);
   font-size: {base_size:.1}px;
-  line-height: {line_height:.2};
+  line-height: {line_height:.2};{letter_spacing_css}
   -webkit-font-smoothing: antialiased;
 }}
 main {{
@@ -200,6 +207,7 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
         code_font = theme.code_font,
         base_size = theme.base_size,
         line_height = theme.line_height,
+        letter_spacing_css = letter_spacing_css,
         content_width = theme.content_width,
     );
 
