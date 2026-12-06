@@ -146,3 +146,35 @@ fn finds_active_inline_math_around_caret() {
     );
     assert_eq!(active_inline_math("$$x^2$$", 3), None);
 }
+
+#[test]
+fn tex_macros_expand_safely_and_respect_word_boundaries() {
+    let macros = BTreeMap::from([
+        ("RR".to_owned(), "\\mathbb{R}".to_owned()),
+        ("argmin".to_owned(), "\\operatorname*{arg\\,min}".to_owned()),
+        ("loop".to_owned(), "\\loop\\loop".to_owned()),
+    ]);
+
+    assert_eq!(expand_macros("\\RR^2 + \\R", &macros), "\\mathbb{R}^2 + \\R");
+    assert_eq!(
+        expand_macros("x \\in \\RR \\\\ y = \\argmin_z", &macros),
+        "x \\in \\mathbb{R} \\\\ y = \\operatorname*{arg\\,min}_z"
+    );
+    assert_eq!(
+        parse_with_macros("\\RR", &macros),
+        parse("\\mathbb{R}")
+    );
+
+    // 循环宏在步数/体积上限处安全停止，不触发无限循环。
+    let looped = expand_macros("\\loop", &macros);
+    assert!(looped.len() <= MAX_MACRO_BYTES);
+
+    // 全局宏表切换与清空（thread_local 在测试下互不干扰）。
+    let rev0 = macros_rev();
+    set_macros(macros);
+    assert!(macros_rev() > rev0);
+    assert_eq!(parse("\\RR"), parse("\\mathbb{R}"));
+
+    set_macros(BTreeMap::new());
+    assert_eq!(parse("\\RR"), Node::Error("\\RR".into()));
+}

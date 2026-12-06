@@ -465,6 +465,15 @@ impl MarkdownPreview {
         self.images.forget();
     }
 
+    /// 失效公式解析与排版缓存（扩展宏表变化时调用）。
+    pub(crate) fn invalidate_math_caches(&mut self) {
+        self.memo = Default::default();
+        self.recent_memos.clear();
+        self.checked = None;
+        self.pending = None;
+        self.parse_serial = self.parse_serial.wrapping_add(1);
+    }
+
     /// 解析结果是否与文档版本 `revision` 一致。
     pub(crate) fn is_checked(&self, revision: u64) -> bool {
         self.checked == Some(revision)

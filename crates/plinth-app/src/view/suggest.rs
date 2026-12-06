@@ -68,6 +68,9 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
                 let key = command.action().and_then(crate::keymap::shortcut);
                 (command.label().to_owned(), key.unwrap_or_default())
             }
+            Hit::Snippet {
+                title, extension, ..
+            } => (title.clone(), extension.clone()),
             Hit::Language { id, name, .. } => (name.clone(), id.clone()),
             Hit::WikiNote { title, dir, .. } => (title.clone(), dir.clone()),
             Hit::Callout(Some(alert)) => (alert.title().to_owned(), format!("[!{}]", alert.tag())),
@@ -76,7 +79,12 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         .collect();
     let commands = matches!(
         suggest.hits.first(),
-        Some(Hit::Command(_) | Hit::Language { .. } | Hit::Callout(_))
+        Some(
+            Hit::Command(_)
+                | Hit::Snippet { .. }
+                | Hit::Language { .. }
+                | Hit::Callout(_)
+        )
     );
     let headings = matches!(
         suggest.hits.first(),
@@ -232,6 +240,16 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
                     let center = (rect.x + ICON / 2.0, cy);
                     crate::icons::writing(frame, center, command.glyph(), dim, clip);
                 }
+                Some(Hit::Snippet { .. }) => {
+                    let center = (rect.x + ICON / 2.0, cy);
+                    crate::icons::writing(
+                        frame,
+                        center,
+                        crate::app::preview::markdown::slash::Slash::Code.glyph(),
+                        dim,
+                        clip,
+                    );
+                }
                 Some(Hit::Callout(Some(alert))) => {
                     let colors = plinth_typeset::Colors::new(p.text, p.text_muted, p.accent, night);
                     let badge = colors.alert(night, *alert);
@@ -356,6 +374,7 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
 fn group_of(app: &App, i: usize) -> Option<u8> {
     match app.preview.markdown.suggest.hits.get(i) {
         Some(Hit::Command(command)) => Some(command.group()),
+        Some(Hit::Snippet { .. }) => Some(4),
         _ => None,
     }
 }

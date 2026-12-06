@@ -2278,6 +2278,7 @@ dependencies = [
  "plinth-cpui",
  "plinth-editor",
  "plinth-emoji",
+ "plinth-ext",
  "plinth-i18n",
  "plinth-preview",
  "plinth-pty",
@@ -2384,6 +2385,16 @@ dependencies = [
 [[package]]
 name = "plinth-emoji"
 version = "0.0.0"
+
+[[package]]
+name = "plinth-ext"
+version = "0.0.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "toml",
+]
 
 [[package]]
 name = "plinth-i18n"

@@ -4,9 +4,119 @@
 //! 只识别写公式常用的那部分命令：上下标、分式、根号、大运算符和上下限、`\left(` 与 `\right)`、
 //! 字体、重音、矩阵与 `aligned` 这类环境、颜色。识别不了的命令原样显示为红色文字。
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+#[cfg(not(test))]
+use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 mod table;
 
 use table::{Kind, lookup};
+
+/// 宏展开的最大递归轮数与输出字节上限（防止循环宏或指数膨胀）。
+const MAX_MACRO_PASSES: usize = 8;
+const MAX_MACRO_BYTES: usize = 65_536;
+
+/// 当前激活宏表版本；未安装宏时可跳过展开直接解析。
+static MACROS_REV: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(test))]
+static ACTIVE_MACROS: RwLock<Option<Arc<BTreeMap<String, String>>>> = RwLock::new(None);
+
+#[cfg(test)]
+thread_local! {
+    static ACTIVE_MACROS: std::cell::RefCell<Option<std::rc::Rc<BTreeMap<String, String>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 返回当前 LaTeX 宏表的修订号。
+pub fn macros_rev() -> u64 {
+    MACROS_REV.load(Ordering::Acquire)
+}
+
+/// 设置全局生效的 LaTeX 自定义宏映射（宏名不含前导 `\`）。
+pub fn set_macros(macros: BTreeMap<String, String>) {
+    #[cfg(not(test))]
+    {
+        let next = (!macros.is_empty()).then(|| Arc::new(macros));
+        *ACTIVE_MACROS
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+    }
+    #[cfg(test)]
+    {
+        let next = (!macros.is_empty()).then(|| std::rc::Rc::new(macros));
+        ACTIVE_MACROS.with_borrow_mut(|slot| *slot = next);
+    }
+    MACROS_REV.fetch_add(1, Ordering::AcqRel);
+}
+
+fn expand_pass(tex: &str, macros: &BTreeMap<String, String>) -> Option<String> {
+    let bytes = tex.as_bytes();
+    let mut i = 0;
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut changed = false;
+
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let next = i + 1;
+        if next >= bytes.len() {
+            break;
+        }
+        if !bytes[next].is_ascii_alphabetic() {
+            // 跳过 `\\` 与单字符转义（如 `\{`、`\,`）。
+            i = next + 1;
+            continue;
+        }
+        let mut end = next + 1;
+        while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+            end += 1;
+        }
+        let name = &tex[next..end];
+        if let Some(expansion) = macros.get(name) {
+            if out.len() + (i - copied) + expansion.len() > MAX_MACRO_BYTES {
+                return None;
+            }
+            if !changed {
+                out.reserve(tex.len());
+            }
+            out.push_str(&tex[copied..i]);
+            out.push_str(expansion);
+            copied = end;
+            changed = true;
+        }
+        i = end;
+    }
+
+    if !changed {
+        return None;
+    }
+    if out.len() + (bytes.len() - copied) > MAX_MACRO_BYTES {
+        return None;
+    }
+    out.push_str(&tex[copied..]);
+    Some(out)
+}
+
+/// 使用宏表 `macros` 对 LaTeX 文本执行词法宏展开（带轮数与体积上限保护）。
+pub fn expand_macros(tex: &str, macros: &BTreeMap<String, String>) -> String {
+    if macros.is_empty() || !tex.contains('\\') {
+        return tex.to_owned();
+    }
+    let mut cur = Cow::Borrowed(tex);
+    for _ in 0..MAX_MACRO_PASSES {
+        let Some(next) = expand_pass(&cur, macros) else {
+            break;
+        };
+        cur = Cow::Owned(next);
+    }
+    cur.into_owned()
+}
 
 /// 公式结构树允许的最大嵌套层数（层）：每个 `{…}`、`\left…\right`、环境，以及作为参数的命令
 /// （`\hat\hat x`）各算一层。
@@ -153,11 +263,35 @@ impl Node {
     }
 }
 
-/// 把一段 LaTeX 源码解析成一棵公式树。
+/// 把一段 LaTeX 源码解析成一棵公式树；自动应用当前已安装的扩展宏。
 ///
 /// 空白只决定命令在哪里结束，不显示（`\text` 里的除外）。不在环境里写的 `\\`、`&` 也分行、
 /// 分列（按行排成一张表），这时整个公式是一个 [`Grid`]。
 pub fn parse(tex: &str) -> Node {
+    #[cfg(not(test))]
+    let expanded = {
+        let guard = ACTIVE_MACROS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.as_ref().map(|macros| expand_macros(tex, macros))
+    };
+    #[cfg(test)]
+    let expanded = ACTIVE_MACROS.with_borrow(|slot| {
+        slot.as_ref().map(|macros| expand_macros(tex, macros))
+    });
+    parse_raw(expanded.as_deref().unwrap_or(tex))
+}
+
+/// 显式使用给定宏映射 `macros` 展开并解析 LaTeX 源码。
+pub fn parse_with_macros(tex: &str, macros: &BTreeMap<String, String>) -> Node {
+    if macros.is_empty() {
+        return parse_raw(tex);
+    }
+    let expanded = expand_macros(tex, macros);
+    parse_raw(&expanded)
+}
+
+fn parse_raw(tex: &str) -> Node {
     let mut parser = Parser {
         chars: tex.chars().collect(),
         at: 0,

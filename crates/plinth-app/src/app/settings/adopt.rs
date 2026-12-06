@@ -57,6 +57,8 @@ impl App {
         let stop_terminal = terminal_module && new.terminal_enabled == Some(false);
         let attribution_enabled_changed = old.attribution_enabled != new.attribution_enabled;
         let experimental_agent_changed = old.experimental_agent != new.experimental_agent;
+        let experimental_extensions_changed =
+            old.experimental_extensions != new.experimental_extensions;
 
         if fonts || language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
@@ -118,6 +120,9 @@ impl App {
         self.refresh_project_attribution();
         if !self.agent_enabled() {
             self.attribution.last_paste = None;
+        }
+        if experimental_extensions_changed {
+            self.sync_extensions();
         }
         if (attribution_enabled_changed || experimental_agent_changed) && self.attribution_enabled()
         {

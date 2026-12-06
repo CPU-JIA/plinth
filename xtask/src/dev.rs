@@ -38,6 +38,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("plinth-theme", &[]),
+    ("plinth-ext", &[]),
     (
         "plinth-web",
         &[
@@ -57,6 +58,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-cpui",
             "plinth-editor",
             "plinth-emoji",
+            "plinth-ext",
             "plinth-i18n",
             "plinth-preview",
             "plinth-pty",
@@ -95,6 +97,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         "plinth-typeset",
         &[
             "plinth-emoji",
+            "plinth-ext",
             "plinth-i18n",
             "plinth-preview",
             "plinth-render",
