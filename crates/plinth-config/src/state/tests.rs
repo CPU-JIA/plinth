@@ -78,7 +78,7 @@ fn sample() -> State {
         home_tab_order: vec!["favorites".into(), "recent".into(), "documents".into()],
         note_property_schema: BTreeMap::from([("/b".into(), Json::Object(BTreeMap::new()))]),
         notebook_workspaces: Vec::new(),
-        pinned_folders: vec![PathBuf::from("/a/项目")],
+        pinned_folders: vec![std::env::temp_dir().join("项目")],
         sessions: vec![
             Session {
                 folder: PathBuf::from("/a/项目"),

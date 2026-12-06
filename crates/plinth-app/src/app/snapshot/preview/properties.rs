@@ -462,7 +462,7 @@ fn datetime_preserves_time_and_wikilink_navigates_on_cmd_click() {
     app.pointer.modifiers = command_modifiers();
     super::click(&mut app, center(link_rect));
     app.pointer.modifiers = Default::default();
-    let expected = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    let expected = plinth_config::files::canonicalize(&target).unwrap();
     assert_eq!(
         app.editor.active().and_then(|d| d.path.as_deref()),
         Some(expected.as_path())

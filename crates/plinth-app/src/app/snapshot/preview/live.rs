@@ -1154,14 +1154,19 @@ fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
         .as_ref()
         .unwrap()
         .full_text();
-    let word_char = shown[..shown.find("important").unwrap()].chars().count();
-    let point = point_of(&app, word_char);
+    let word = "important";
+    let word_start = source.find(word).unwrap();
+    let word_char = shown[..shown.find(word).unwrap()].chars().count();
+    // 取词内第一个插入点，避开隐藏标记与正文交界处的原文偏移歧义。
+    let (x, y) = point_of(&app, word_char + 1);
 
     // 第一次点击显露 `**`，会引发水平位移并重绘，使原坐标落到新显露的 `**` 上。
-    super::click(&mut app, point);
+    super::click(&mut app, (x, y));
+    assert_eq!(app.live_caret_source(), Some(word_start + 1));
     paint(&mut app);
+    assert!(app.preview.markdown.source_at(x, y).unwrap() < word_start);
     // 原地双击（第二次点击）不应因为横向显露偏移而改成选中 `*`。
-    super::click(&mut app, point);
+    super::click(&mut app, (x, y));
 
     let doc = app.editor.active().unwrap();
     let selected = doc
@@ -1170,7 +1175,7 @@ fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
         .unwrap()
         .slice(doc.selection.range())
         .to_string();
-    assert_eq!(selected, "important");
+    assert_eq!(selected, word);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
