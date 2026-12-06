@@ -334,3 +334,33 @@ fn select_all_two_stage_handles_paragraph_cell_fenced_and_frontmatter() {
     let f2 = plan_select_all(&rope, Some(&f_leaf), f1, body_start);
     assert_eq!(f2.range(), body_start..rope.len_chars());
 }
+
+#[test]
+fn backspace_after_typing_and_deleting_empty_paragraph_removes_both_newlines() {
+    for (name, doc, line_idx, expected) in [
+        ("eof-no-trailing", "第一段\n\n", 2, "第一段"),
+        ("eof-with-trailing", "第一段\n\n\n", 2, "第一段\n"),
+        ("eof-extra-blanks", "第一段\n\n\n\n", 2, "第一段\n\n"),
+        ("between-extra-blanks", "第一段\n\n\n\n\n第二段\n", 2, "第一段\n\n\n第二段\n"),
+    ] {
+        let rope = Rope::from_str(doc);
+        let parsed = markdown::parse(doc);
+        let caret = rope.line_to_char(line_idx);
+        let leaf = SourceBridge::new(&rope, &parsed, 9, Some(9)).leaf_at(rope.char_to_byte(caret));
+        let BackspaceAction::Replace {
+            range,
+            insert,
+            caret: next,
+        } = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret, 9, Some(9))
+            .unwrap_or_else(|| panic!("expected Replace for {name}"))
+        else {
+            panic!("expected Replace action for {name}");
+        };
+        let mut actual = doc.to_owned();
+        let b0 = rope.char_to_byte(range.start);
+        let b1 = rope.char_to_byte(range.end);
+        actual.replace_range(b0..b1, &insert);
+        assert_eq!(actual, expected, "{name}");
+        assert_eq!(next, Some(rope.byte_to_char("第一段".len())), "{name}");
+    }
+}

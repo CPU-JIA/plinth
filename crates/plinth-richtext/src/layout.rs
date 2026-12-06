@@ -21,7 +21,7 @@ mod query;
 mod types;
 mod widgets;
 
-use blanks::BlankGaps;
+use blanks::{BlankGaps, GapOwner};
 pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{CALLOUT, DETAILS, Memo};
 use query::Hit;
@@ -166,7 +166,11 @@ impl Laid {
         // old source offsets to the newly edited note.
         let checked = editable && input_checked;
         let blank = &parsed.blank_rows;
-        let mut blanks = BlankGaps::new(Arc::clone(blank.offsets()), space_width);
+        let mut blanks = BlankGaps::new(
+            Arc::clone(blank.offsets()),
+            Arc::clone(blank.in_offsets()),
+            space_width,
+        );
         let blank_before = |i: usize, offsets: std::ops::Range<usize>| {
             (checked && !offsets.is_empty() && parsed.collapsed_separator_before(i).is_none())
                 .then_some(offsets)
@@ -176,13 +180,26 @@ impl Laid {
         let blank_after = checked && after.len() > 2;
         let mapped = live.is_some_and(|live| {
             [
-                blank_before(live.block, blank.before(live.block)),
-                blank_before(live.block + 1, blank.before(live.block + 1)),
-                blank_after.then(|| after.clone()),
+                blank_before(live.block, blank.before(live.block)).map(|r| (false, r)),
+                blank_before(live.block + 1, blank.before(live.block + 1)).map(|r| (false, r)),
+                blank_after.then(|| (false, after.clone())),
             ]
             .into_iter()
             .flatten()
-            .any(|r| (blank.offsets()[r.start]..blank.offsets()[r.end - 1]).contains(&live.at))
+            .chain(
+                checked
+                    .then(|| blank.in_block(live.block).map(|r| (true, r)))
+                    .into_iter()
+                    .flatten(),
+            )
+            .any(|(in_blk, r)| {
+                let slice = if in_blk {
+                    blank.in_offsets()
+                } else {
+                    blank.offsets()
+                };
+                (slice[r.start]..slice[r.end - 1]).contains(&live.at)
+            })
         });
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
@@ -256,7 +273,7 @@ impl Laid {
             if already == 0.0
                 && let Some(offsets) = mapped_gap
             {
-                blanks.push(offsets, rope, y, space, Some(i), false);
+                blanks.push(offsets, rope, y, space, GapOwner::BeforeBlock(i));
             }
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
@@ -292,6 +309,15 @@ impl Laid {
             starts.push(chars);
             chars += laid.chars;
             tops.push(top);
+            if checked {
+                let slots = laid.list_blank_slots();
+                let in_gaps: Vec<_> = blank.in_block(i).collect();
+                if slots.len() == in_gaps.len() {
+                    for (offsets, &(slot_top, slot_h)) in in_gaps.into_iter().zip(slots) {
+                        blanks.push(offsets, rope, top + slot_top, slot_h, GapOwner::InBlock(i));
+                    }
+                }
+            }
             y = widget_buckets.place(
                 WidgetPosition::After(i),
                 key.width,
@@ -305,7 +331,7 @@ impl Laid {
             let already = blocks.last().map_or(0.0, |(_, b)| b.editing_blank_height());
             let extra = after.len().saturating_sub(2) as f32 * blank_row;
             if already == 0.0 && blank_after {
-                blanks.push(after, rope, y, extra, None, true);
+                blanks.push(after, rope, y, extra, GapOwner::Trailing);
                 y += extra;
             } else {
                 y += (extra - already).max(0.0);
@@ -577,13 +603,26 @@ impl Laid {
         let blank_after = checked && after.len() > 2;
         if live.is_some_and(|live| {
             [
-                blank_before(live.block, blank.before(live.block)),
-                blank_before(live.block + 1, blank.before(live.block + 1)),
-                blank_after.then(|| after.clone()),
+                blank_before(live.block, blank.before(live.block)).map(|r| (false, r)),
+                blank_before(live.block + 1, blank.before(live.block + 1)).map(|r| (false, r)),
+                blank_after.then(|| (false, after.clone())),
             ]
             .into_iter()
             .flatten()
-            .any(|r| (blank.offsets()[r.start]..blank.offsets()[r.end - 1]).contains(&live.at))
+            .chain(
+                checked
+                    .then(|| blank.in_block(live.block).map(|r| (true, r)))
+                    .into_iter()
+                    .flatten(),
+            )
+            .any(|(in_blk, r)| {
+                let slice = if in_blk {
+                    blank.in_offsets()
+                } else {
+                    blank.offsets()
+                };
+                (slice[r.start]..slice[r.end - 1]).contains(&live.at)
+            })
         }) {
             return None;
         }
@@ -613,7 +652,10 @@ impl Laid {
         }
         dirty.sort_unstable();
         for &i in &dirty {
-            if block_has_toggle(&parsed.blocks[i]) || self.blocks[i].1.editing_blank_height() > 0.0
+            if block_has_toggle(&parsed.blocks[i])
+                || self.blocks[i].1.editing_blank_height() > 0.0
+                || !self.blocks[i].1.list_blank_slots().is_empty()
+                || parsed.blank_rows.in_block(i).next().is_some()
             {
                 return None;
             }
@@ -780,8 +822,11 @@ impl Laid {
             self.ranges[live.block] = live.range.clone();
         }
         self.lines.clone_from(&parsed.lines);
-        self.blanks
-            .commit_edit(&blank_shifts, Arc::clone(blank.offsets()));
+        self.blanks.commit_edit(
+            &blank_shifts,
+            Arc::clone(blank.offsets()),
+            Arc::clone(blank.in_offsets()),
+        );
         self.source = source;
         self.live = live_key;
         self.caret.set(None);

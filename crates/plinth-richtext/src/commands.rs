@@ -1166,16 +1166,11 @@ pub fn plan_backspace(
     if before.is_empty() && blank(line) {
         if blank(line - 1) {
             let prev_is_content = line >= 2 && !blank(line - 2);
-            // 刚好剩 1 个空段（块间 3 个空行 `A\n\n|\n\nB` 或文末 2 个换行 `A\n\n|` / `A\n\n|\n`）：
-            // 退格一次删掉整个空段（2 个换行）并退回上一段末尾，避免光标落进段落分隔空行产生伪删除。
-            let empty_para_between = prev_is_content
-                && line + 2 < rope.len_lines()
-                && blank(line + 1)
-                && !blank(line + 2);
-            let empty_para_at_end = prev_is_content
-                && (line + 1 == rope.len_lines()
-                    || (line + 2 == rope.len_lines() && rope.line(line + 1).len_chars() == 0));
-            if empty_para_between || empty_para_at_end {
+            // Only the empty paragraph separator remains (followed by blank lines or EOF):
+            // remove the full empty paragraph (2 line endings) and return to end of previous block,
+            // even if text was typed and deleted back to empty before pressing Backspace.
+            let has_blank_or_eof_after = line + 1 == rope.len_lines() || blank(line + 1);
+            if prev_is_content && has_blank_or_eof_after {
                 let delete_from = line_end(rope, line - 2);
                 let delete_to = line_end(rope, line);
                 if delete_from < delete_to {

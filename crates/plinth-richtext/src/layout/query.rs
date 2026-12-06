@@ -239,7 +239,7 @@ pub(super) fn point_in_items(
             .clone()
             .filter(|(.., span, _)| span.source.is_some_and(|s| (s as usize) < source))
             .max_by_key(|(.., span, _)| span.source)
-        && span.char_at_source(text, source) == Some(span.advances.len())
+        && span.source_of(text, span.advances.len()) == Some(source)
     {
         let x = x + span.x_at(span.advances.len());
         let (y, h) = line_box(top + baseline, size);

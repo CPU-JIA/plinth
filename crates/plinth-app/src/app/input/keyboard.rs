@@ -344,6 +344,8 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if self.bars.find.open {
                     self.close_search();
+                } else if self.virtual_tail_active() {
+                    self.clear_virtual_tail();
                 } else if let Some(doc) = self.editor.active_mut() {
                     doc.selection = Selection::point(doc.selection.head);
                 }

@@ -53,6 +53,8 @@ enum EditTransient<D> {
     },
     /// 表格工具刚修改的文档版本：后台排版接手时保持页面滚动位置。
     TableEdit { document: D, revision: u64 },
+    /// Virtual blank line at the bottom of the document without mutating Rope or dirtying state.
+    VirtualTail { document: D, revision: u64 },
 }
 
 /// 可编辑 Markdown 预览的交互与导航状态。
@@ -144,7 +146,10 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.upstream_line_end = wrapped.then_some((CharOffset(pos), revision));
         self.nav.goal = None;
         self.nav.pending_click_anchor = None;
-        if matches!(self.transient, EditTransient::EmptyParagraph { .. }) {
+        if matches!(
+            self.transient,
+            EditTransient::EmptyParagraph { .. } | EditTransient::VirtualTail { .. }
+        ) {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
@@ -162,7 +167,10 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
         self.nav.goal = Some((goal, CharOffset(pos)));
         self.nav.pending_click_anchor = None;
-        if matches!(self.transient, EditTransient::EmptyParagraph { .. }) {
+        if matches!(
+            self.transient,
+            EditTransient::EmptyParagraph { .. } | EditTransient::VirtualTail { .. }
+        ) {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
@@ -428,6 +436,31 @@ impl<D: Copy + Eq> LiveState<D> {
         self.transient = EditTransient::None;
         self.nav.goal = None;
         self.editing = doc;
+    }
+
+    /// Enter a non-mutating virtual trailing blank line at the bottom of `document`.
+    pub fn enter_virtual_tail(&mut self, document: D, revision: u64) {
+        self.transient = EditTransient::VirtualTail { document, revision };
+        self.editing = Some(document);
+        self.nav.clear();
+    }
+
+    /// Whether `document` at `revision` currently has the virtual trailing blank line active.
+    pub fn is_virtual_tail(&self, document: D, revision: u64) -> bool {
+        matches!(
+            self.transient,
+            EditTransient::VirtualTail {
+                document: d,
+                revision: r
+            } if d == document && r == revision
+        )
+    }
+
+    /// Leave the virtual trailing blank line without mutating the document.
+    pub fn clear_virtual_tail(&mut self) {
+        if matches!(self.transient, EditTransient::VirtualTail { .. }) {
+            self.transient = EditTransient::None;
+        }
     }
 }
 
@@ -742,6 +775,18 @@ mod tests {
             None
         );
         assert!(!state.is_upstream(22, 4));
+
+        // VirtualTail 仅匹配指定文档版本，任何导航/重置都会静默清理
+        state.enter_virtual_tail(2, 10);
+        assert!(state.is_virtual_tail(2, 10));
+        assert!(!state.is_virtual_tail(2, 11));
+        assert!(state.caret_shown_for(Some(2)));
+        state.clear_virtual_tail();
+        assert!(!state.is_virtual_tail(2, 10));
+
+        state.enter_virtual_tail(2, 10);
+        state.finish_vertical_move(Some(2), false, 5, 10, 0.0);
+        assert!(!state.is_virtual_tail(2, 10));
     }
 
     #[test]

@@ -719,3 +719,94 @@ fn m7_4_cross_list_quote_and_table_selection_paste_keeps_valid_table() {
     );
     assert!(tx.after.head <= rope.len_chars());
 }
+
+#[test]
+fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hits_intra_list_blanks()
+{
+    let doc = "- item one\n\n\n- item two\n";
+    let rope = Rope::from_str(doc);
+    let mut session = plinth_richtext::DocumentSession::default();
+    session.reset(Some(1));
+    session.dispatch(plinth_richtext::SessionInput::Settle {
+        rope: &rope,
+        edit: None,
+    });
+    let parsed = session.parsed.as_ref().unwrap();
+    let item2_start = doc.find("item two").unwrap();
+
+    let mut renderer = plinth_render::Renderer::offscreen(
+        600.0,
+        400.0,
+        1.0,
+        plinth_render::Color::hex(0xffffff),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut memo = plinth_typeset::Memo::default();
+    let toggled = std::collections::HashSet::new();
+    let images = std::collections::HashMap::new();
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    let key = plinth_richtext::Key {
+        width: 500.0,
+        base: 16.0,
+        line_height: 1.6,
+        paragraph_gap: 0.75,
+        letter_spacing: 0.0,
+        fonts: 0,
+        theme_rev: 0,
+        text: plinth_render::Color::hex(0x202020),
+        background: plinth_render::Color::hex(0xffffff),
+        images: 0,
+        numbers: false,
+        tall: 400.0,
+    };
+    let mut laid = None;
+    renderer.draw(|frame| {
+        let input = plinth_richtext::LayoutInput {
+            style: &style,
+            rope: Some(&rope),
+            preedit: "",
+            surface: plinth_render::Color::hex(0xffffff),
+            accent: plinth_render::Color::hex(0x3574f0),
+            colors: plinth_typeset::Colors::new(
+                plinth_render::Color::hex(0x202020),
+                plinth_render::Color::hex(0x808080),
+                plinth_render::Color::hex(0x3574f0),
+                false,
+            ),
+            dark: false,
+            token: &|_| plinth_render::Color::hex(0x000000),
+            images: &images,
+            image_path: &|_| None,
+            memo: &mut memo,
+            toggled: &toggled,
+            editable: true,
+            checked: true,
+            properties: None,
+            decorations: None,
+        };
+        let (built, _) =
+            plinth_richtext::Laid::build(input, frame, parsed, key, 1, None, Vec::new(), None, None);
+        laid = Some(built);
+    });
+    let laid = laid.unwrap();
+
+    // Item 4: upstream affinity at start of item 2 must land on item 2's row, not item 1's end.
+    let (_, y_up, _) = laid
+        .caret_point_with_affinity(item2_start, true)
+        .expect("item2 upstream caret");
+    let (_, y_down, _) = laid
+        .caret_point_with_affinity(item2_start, false)
+        .expect("item2 downstream caret");
+    assert!((y_up - y_down).abs() < 0.5, "y_up={y_up}, y_down={y_down}");
+
+    // Item 5: blank line between item 1 and item 2 is addressable via caret_point & hit.
+    let blank_byte = doc.find('\n').unwrap() + 1;
+    let (_, blank_y, _) = laid
+        .caret_point(blank_byte)
+        .expect("intra-list blank line should have caret point");
+    assert!(blank_y < y_down, "blank_y={blank_y}, y_down={y_down}");
+    let hit = laid.source_at(0.0, 0.0, 4.0, blank_y + 2.0);
+    assert_eq!(hit, Some(blank_byte));
+}

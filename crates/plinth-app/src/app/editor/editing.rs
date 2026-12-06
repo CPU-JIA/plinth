@@ -613,8 +613,40 @@ impl App {
         self.execute_text_command(command, EditTarget::PropertyPatch);
     }
 
-    fn execute_text_command(&mut self, command: Command, target: EditTarget) {
+    fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
         let property_patch = target == EditTarget::PropertyPatch;
+        if self.virtual_tail_active() {
+            let materialize = if !property_patch && self.focus == Focus::Editor {
+                match &command {
+                    Command::Insert(_) | Command::Paste(_) => {
+                        self.editor.active().and_then(|doc| {
+                            let rope = doc.text().rope()?;
+                            plinth_richtext::commands::plan_open_paragraph_below_body(
+                                rope,
+                                doc.selection,
+                            )
+                        })
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            self.preview.markdown.session.live.clear_virtual_tail();
+            if let Some((_, mut prefix)) = materialize {
+                match &mut command {
+                    Command::Insert(text) => {
+                        prefix.push_str(text);
+                        *text = prefix;
+                    }
+                    Command::Paste(text) => {
+                        prefix.push_str(text);
+                        *text = prefix;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let page = self.page_lines();
         let tab_width = self.editor.active_tab_width();
         if matches!(command, Command::Undo | Command::Redo) {
