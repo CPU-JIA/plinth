@@ -272,6 +272,8 @@ pub struct Item {
     pub task_source: usize,
     /// 内容。
     pub blocks: Vec<Block>,
+    /// Count of blank lines strictly between the preceding sibling item and this item.
+    pub blank_lines_before: u16,
     /// 记号之后没有空格的空项（原文只有 `-`、`1.`）：按文字显示记号，不画圆点和序号。
     ///
     /// 输入记号后再输入空格才成为列表项；`blocks` 是记号原文构成的一个段落。

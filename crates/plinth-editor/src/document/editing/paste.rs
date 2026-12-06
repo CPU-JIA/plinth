@@ -29,7 +29,7 @@ const DATE: &str = "${date}";
 ///
 /// 与 [`plinth_preview::image::is_image`]（编辑器能否作为图片预览）不同：这里还包括 SVG、AVIF、
 /// HEIC、TIFF 等编辑器自己不作预览、但写进 Markdown 后能显示成图片的格式。
-fn is_markdown_image(path: &Path) -> bool {
+pub fn is_markdown_image(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -106,6 +106,35 @@ pub fn image_folder(doc: &Path, folder: Option<&str>) -> PathBuf {
     match folder.map(str::trim).filter(|f| !f.is_empty()) {
         Some(folder) => dir.join(folder.replace(FILENAME, &doc_stem(doc))),
         None => dir.to_path_buf(),
+    }
+}
+
+/// Resolve per-workspace attachment folder (`folder` in `.plinth/config.json`) relative to workspace
+/// `root` when it is a plain path (e.g. `assets/images`), or relative to `doc`'s directory when it
+/// starts with `./`, `../`, is `.` / `..`, or expands `${filename}`.
+pub fn workspace_image_folder(root: Option<&Path>, doc: &Path, folder: &str) -> PathBuf {
+    let trimmed = folder.trim();
+    if trimmed.is_empty() {
+        return doc.parent().unwrap_or(Path::new("")).to_path_buf();
+    }
+    let expanded = trimmed.replace(FILENAME, &doc_stem(doc));
+    let expanded_path = Path::new(&expanded);
+    if expanded_path.is_absolute() {
+        return expanded_path.to_path_buf();
+    }
+    let doc_relative = trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with("./")
+        || trimmed.starts_with("../")
+        || trimmed.starts_with(".\\")
+        || trimmed.starts_with("..\\")
+        || trimmed.contains(FILENAME);
+    if doc_relative {
+        doc.parent().unwrap_or(Path::new("")).join(expanded_path)
+    } else {
+        root.or_else(|| doc.parent())
+            .unwrap_or(Path::new(""))
+            .join(expanded_path)
     }
 }
 

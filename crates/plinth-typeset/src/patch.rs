@@ -343,6 +343,8 @@ impl Cx<'_, '_> {
             || (p.width - width).abs() >= 0.01
             || (p.base - self.base).abs() >= 0.01
             || p.color != env.color
+            || !laid.list_blank_slots().is_empty()
+            || list_items.iter().any(|item| item.blank_lines_before > 0)
         {
             return false;
         }
@@ -429,7 +431,7 @@ impl Cx<'_, '_> {
         {
             return false;
         }
-        let baseline = flow.first_baseline;
+        let baseline = flow.marker_baseline();
         match (item.task, start) {
             _ if item.bare => {}
             (Some(checked), _) => {

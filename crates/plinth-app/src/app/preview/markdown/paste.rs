@@ -8,23 +8,50 @@ use super::*;
 pub(super) type Spot = PasteSpot;
 
 impl App {
-    /// 返回 Markdown 中粘贴 `content` 时改写成的文字；按普通方式粘贴时为 `None`。
-    pub(in crate::app) fn markdown_paste(&self, content: &str) -> Option<String> {
+    /// 返回 Markdown 中粘贴 `content` 的替换计划；按普通方式粘贴时为 `None`。
+    pub(in crate::app) fn markdown_paste_plan(&self, content: &str) -> Option<clipboard::PastePlan> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         if self.markdown_shown_area().is_some()
             && !doc.has_cursors()
-            && let Some(text) = plinth_richtext::plan_table_paste(
+            && let Some(insert) = plinth_richtext::plan_table_paste(
                 rope,
                 self.live_leaf().as_ref(),
                 doc.selection,
                 content,
             )
         {
-            return Some(text);
+            return Some(clipboard::PastePlan {
+                replace_before: 0,
+                text: insert,
+            });
         }
         let spot = self.prose_spot()?;
+        if let Some(plan) = clipboard::plan_paste_list(doc.selection, &spot, content) {
+            return Some(plan);
+        }
         clipboard::plan_paste_text(rope, doc.selection, &spot, content, self.markdown_live())
+            .map(|text| clipboard::PastePlan {
+                replace_before: 0,
+                text,
+            })
+    }
+
+    /// 原样 Markdown 粘贴文本 `content` 时，若目标在空白续行/列表记号上且内容是顶层列表，
+    /// 保持为一级列表而不缩进成二级。
+    pub(in crate::app) fn markdown_raw_list_paste_plan(
+        &self,
+        content: &str,
+    ) -> Option<clipboard::PastePlan> {
+        let doc = self.editor.active()?;
+        let spot = self.prose_spot()?;
+        clipboard::plan_paste_list(doc.selection, &spot, content)
+    }
+
+    /// 返回 Markdown 中粘贴 `content` 时改写成的文字；按普通方式粘贴时为 `None`。
+    #[cfg(test)]
+    pub(in crate::app) fn markdown_paste(&self, content: &str) -> Option<String> {
+        self.markdown_paste_plan(content).map(|plan| plan.text)
     }
 
     /// 选中文字后粘贴裸网址时将选中文字作为链接标签。
@@ -36,11 +63,14 @@ impl App {
         Some(rewritten)
     }
 
-    /// 返回 Markdown 中粘贴剪贴板 HTML 时写成的 Markdown；HTML 没有结构时为 `None`。
-    pub(in crate::app) fn markdown_html_paste(&mut self, has_plain: bool) -> Option<String> {
+    /// 返回 Markdown 中粘贴剪贴板 HTML 的替换计划；HTML 没有结构时为 `None`。
+    pub(in crate::app) fn markdown_html_paste_plan(
+        &mut self,
+        has_plain: bool,
+    ) -> Option<clipboard::PastePlan> {
         let spot = self.prose_spot()?;
         let html = self.clipboard.html()?;
-        clipboard::plan_paste_html(&spot, &html, has_plain, self.markdown_live())
+        clipboard::plan_paste_html_action(&spot, &html, has_plain, self.markdown_live())
     }
 
     /// 编辑可见选区及其完整覆盖的隐藏 Markdown 语法。

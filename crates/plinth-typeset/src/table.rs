@@ -27,10 +27,7 @@ impl Cx<'_, '_> {
             .unwrap_or(0)
             .max(aligns.len());
         if cols == 0 {
-            return Flow {
-                height: 0.0,
-                first_baseline: None,
-            };
+            return Flow::default();
         }
         let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
@@ -200,6 +197,7 @@ impl Cx<'_, '_> {
         Flow {
             height,
             first_baseline,
+            first_marker_baseline: None,
         }
     }
 
@@ -284,6 +282,7 @@ impl Cx<'_, '_> {
                         Flow {
                             height: piece.height,
                             first_baseline: piece.first_baseline.map(|b| top + pad_y + b),
+                            first_marker_baseline: None,
                         }
                     }
                     Ok(cell) => self.flow_at_source(

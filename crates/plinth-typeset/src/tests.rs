@@ -1217,3 +1217,75 @@ fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
         }
     )));
 }
+
+#[test]
+fn list_markers_align_near_top_when_item_starts_with_tall_image() {
+    let mut images = HashMap::new();
+    images.insert(PathBuf::from("pic.png"), ready_image(200, 160));
+
+    let bullet_out = &lay_with_images("- ![](pic.png)\n", 500.0, &images)[0].0;
+    let bullet_y = bullet_out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Fill { rect, .. } => Some(rect.y),
+            _ => None,
+        })
+        .expect("bullet dot should exist");
+    let img_top = bullet_out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Image { rect, .. } => Some(rect.y),
+            _ => None,
+        })
+        .expect("image should exist");
+    assert!(
+        bullet_y < img_top + 30.0,
+        "bullet should align near top of tall image: bullet_y={bullet_y}, img_top={img_top}"
+    );
+
+    let ordered_out = &lay_with_images("1. ![](pic.png)\n", 500.0, &images)[0].0;
+    let marker_baseline = ordered_out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text {
+                text, baseline, ..
+            } if text.as_ref() == "1." => Some(*baseline),
+            _ => None,
+        })
+        .expect("ordered marker should exist");
+    assert!(
+        marker_baseline < img_top + 30.0,
+        "ordered marker should align near top of tall image: marker_baseline={marker_baseline}"
+    );
+
+    let task_out = &lay_with_images("- [ ] ![](pic.png)\n", 500.0, &images)[0].0;
+    let check_y = task_out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Check { rect, .. } => Some(rect.y),
+            _ => None,
+        })
+        .expect("task checkbox should exist");
+    assert!(
+        check_y < img_top + 30.0,
+        "task checkbox should align near top of tall image: check_y={check_y}"
+    );
+}
+
+#[test]
+fn intra_list_blank_lines_allocate_proportional_height_and_slots() {
+    let tight = &lay("- 甲\n- 乙\n", 500.0)[0];
+    let one_blank = &lay("- 甲\n\n- 乙\n", 500.0)[0];
+    let three_blanks = &lay("- 甲\n\n\n\n- 乙\n", 500.0)[0];
+
+    assert!(tight.0.list_blanks.is_empty());
+    assert_eq!(one_blank.0.list_blanks.len(), 1);
+    assert_eq!(three_blanks.0.list_blanks.len(), 1);
+    assert!(one_blank.1 > tight.1);
+    assert!(three_blanks.1 > one_blank.1);
+    assert!(three_blanks.0.list_blanks[0].1 > one_blank.0.list_blanks[0].1);
+}

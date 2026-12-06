@@ -680,3 +680,69 @@ fn backward_drag_over_multiline_emphasis_deletes_hidden_markers_and_restores_sel
     assert_eq!(app.editor.active().unwrap().selection, expected);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn double_and_triple_click_in_list_item_does_not_bleed_into_preceding_blank_row() {
+    let source = "- First item\n\n- Second item\n";
+    let (mut app, dir) = live_doc("md-list-click-no-bleed", source);
+    app.config.markdown_selection_toolbar = Some(false);
+    let preview = &app.preview.markdown;
+    let laid = preview.session.layout.as_ref().unwrap();
+    let second_line_at = source.find("- Second").unwrap();
+    let second_at = source.find("Second").unwrap();
+    let first_end = source.find("First item").unwrap() + "First item".len();
+    let (_, first_y, first_h) = laid.caret_point(first_end).unwrap();
+    let (sx, sy, sh) = laid.caret_point(second_at).unwrap();
+    let origin_y = laid.origin_y(preview.area.y, preview.scroll());
+    let click_pt = (
+        laid.column_bounds().0 + sx + 8.0,
+        origin_y + laid.content_y(sy) + sh * 0.5,
+    );
+    let first_bottom = first_y + first_h;
+    let mid_gap_y = first_bottom + (sy - first_bottom) * 0.5;
+    let bg_x = ((laid.column_bounds().0 + 40.0) * SCALE) as usize;
+    let bg_y = ((origin_y + laid.height() + 10.0) * SCALE) as usize;
+    let gap_probe_y = ((origin_y + laid.content_y(mid_gap_y)) * SCALE) as usize;
+    let sel_probe_y = (click_pt.1 * SCALE) as usize;
+    let sel_probe_x = (click_pt.0 * SCALE) as usize;
+
+    // Double-click word "Second": selection stays strictly in word "Second", never bleeding into blank row above.
+    app.on_mouse_move(click_pt.0, click_pt.1);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(2));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+
+    let sel = app.editor.active().unwrap().selection;
+    assert_eq!(
+        sel.from()..sel.to(),
+        second_at..(second_at + "Second".len()),
+        "double-click should select only 'Second'"
+    );
+    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let bg = image.pixels[bg_y * image.width as usize + bg_x];
+    let sel_pixel = image.pixels[sel_probe_y * image.width as usize + sel_probe_x];
+    assert_ne!(sel_pixel, bg, "word selection should visibly highlight text");
+    let pixel = image.pixels[gap_probe_y * image.width as usize + bg_x];
+    assert_eq!(
+        pixel, bg,
+        "double-click in item 2 must not paint selection on gap above"
+    );
+
+    // Triple-click line "Second item": selection starts at item 2 and never bleeds upward into blank row.
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(3));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    let sel = app.editor.active().unwrap().selection;
+    assert!(
+        sel.from() >= second_line_at,
+        "triple-click should not select preceding blank row: {sel:?}"
+    );
+    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let bg = image.pixels[bg_y * image.width as usize + bg_x];
+    let pixel = image.pixels[gap_probe_y * image.width as usize + bg_x];
+    assert_eq!(
+        pixel, bg,
+        "triple-click in item 2 must not paint selection on gap above"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

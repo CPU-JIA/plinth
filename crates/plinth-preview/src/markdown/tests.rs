@@ -920,3 +920,35 @@ fn toc_bolds_level_one_headings_only() {
     assert_eq!(h2.text, "二级标题");
     assert!(h2.runs().all(|(_, s)| !s.has(Style::STRONG)));
 }
+
+#[test]
+fn intra_list_blank_lines_record_offsets_and_item_counts() {
+    let source = "- 第一项\n\n\n- 第二项\n  - 子项一\n\n  - 子项二\n- 第三项\n";
+    let doc = parse(source);
+    let Block::List(None, items) = &doc.blocks[0] else {
+        panic!("expected list");
+    };
+    assert_eq!(items[0].blank_lines_before, 0);
+    assert_eq!(items[1].blank_lines_before, 2);
+    assert_eq!(items[2].blank_lines_before, 0);
+
+    let Block::List(None, sub) = &items[1].blocks[1] else {
+        panic!("expected nested list");
+    };
+    assert_eq!(sub[0].blank_lines_before, 0);
+    assert_eq!(sub[1].blank_lines_before, 1);
+
+    let gaps: Vec<_> = doc.blank_rows.in_block(0).collect();
+    assert_eq!(gaps.len(), 2);
+    let in_off = doc.blank_rows.in_offsets();
+    let item2_line_start = source.find("- 第二项").unwrap();
+    assert_eq!(
+        &in_off[gaps[0].clone()],
+        &[item2_line_start - 2, item2_line_start - 1, item2_line_start]
+    );
+    let sub2_line_start = source.find("  - 子项二").unwrap();
+    assert_eq!(
+        &in_off[gaps[1].clone()],
+        &[sub2_line_start - 1, sub2_line_start]
+    );
+}

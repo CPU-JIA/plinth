@@ -621,6 +621,7 @@ impl Cx<'_, '_> {
             .flatten();
         let mut top = y;
         let mut first_baseline = None;
+        let mut first_marker_baseline = None;
         self.frame.prepare_font(para.font);
         let main = self.frame.metrics(para.font, para.size);
         let mut prev_end = 0;
@@ -683,11 +684,22 @@ impl Cx<'_, '_> {
                     _ => {}
                 }
             }
+            let first_line = first_baseline.is_none();
             let half = ((line_h - ascent - descent) / 2.0).max(0.0);
             let above = (ascent + half).max(image_h);
             let below = (descent + half).max(math_below);
             let baseline = top + above;
             first_baseline.get_or_insert(baseline);
+            if first_line && image_h > ascent + half {
+                let has_non_space_text = atoms.iter().any(|a| match &a.kind {
+                    AtomKind::Char(_) => !a.space,
+                    AtomKind::Math { .. } => true,
+                    _ => false,
+                });
+                if !has_non_space_text {
+                    first_marker_baseline = Some(top + ascent + half);
+                }
+            }
             let height = above + below;
 
             let used: f32 = atoms
@@ -759,6 +771,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+            first_marker_baseline,
         }
     }
 

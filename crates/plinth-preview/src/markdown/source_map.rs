@@ -11,12 +11,23 @@ use std::sync::Arc;
 /// 每次查找都扫到块尾。
 const REACH: usize = 4096;
 
+/// Blank row offsets strictly inside a single top-level container block (e.g. between list items).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BlockBlankGap {
+    /// Index of the owning top-level block in [`Markdown::blocks`].
+    pub block: usize,
+    /// Indices into [`BlankRows::in_offsets`].
+    pub offsets: Range<usize>,
+}
+
 /// 顶层块之间与文档末尾的有意空行位置，供实时预览排版留出对应的空白高度。
 #[derive(Debug, Default, Clone, Eq)]
 pub struct BlankRows {
     offsets: Arc<[usize]>,
     before: Vec<Range<usize>>,
     after: Range<usize>,
+    in_offsets: Arc<[usize]>,
+    in_block: Vec<BlockBlankGap>,
 }
 
 impl PartialEq for BlankRows {
@@ -29,6 +40,8 @@ impl PartialEq for BlankRows {
                 .zip(&other.before)
                 .all(|(a, b)| (a.is_empty() && b.is_empty()) || a == b)
             && ((self.after.is_empty() && other.after.is_empty()) || self.after == other.after)
+            && self.in_offsets == other.in_offsets
+            && self.in_block == other.in_block
     }
 }
 
@@ -61,12 +74,30 @@ impl BlankRows {
         &self.offsets
     }
 
+    /// Shared byte offsets for blank rows strictly inside top-level blocks.
+    pub fn in_offsets(&self) -> &Arc<[usize]> {
+        &self.in_offsets
+    }
+
+    /// All intra-block blank gaps inside the given top-level block, in document order.
+    pub fn in_block(&self, block: usize) -> impl Iterator<Item = Range<usize>> + '_ {
+        let start = self.in_block.partition_point(|g| g.block < block);
+        self.in_block[start..]
+            .iter()
+            .take_while(move |g| g.block == block)
+            .map(|g| g.offsets.clone())
+    }
+
     pub(super) fn shift_after(&mut self, after: usize, delta: isize) {
         if delta == 0 {
             return;
         }
         let first = self.offsets.partition_point(|&offset| offset < after);
         for at in &mut Arc::make_mut(&mut self.offsets)[first..] {
+            *at = at.saturating_add_signed(delta);
+        }
+        let in_first = self.in_offsets.partition_point(|&offset| offset < after);
+        for at in &mut Arc::make_mut(&mut self.in_offsets)[in_first..] {
             *at = at.saturating_add_signed(delta);
         }
     }
@@ -85,7 +116,11 @@ impl BlankRows {
     ) {
         let shift_byte = |pos: usize| (pos as isize + byte_delta) as usize;
         let new_main = main - (b1 - b0) + local_len;
-        let can_patch = local_len == b1 - b0 && b1 < main && {
+        let can_patch = self.in_block.is_empty()
+            && local.in_block.is_empty()
+            && local_len == b1 - b0
+            && b1 < main
+            && {
             let old_span_start = self.before(b0).start;
             let old_span_end = self.before(b1).end;
             let mut new_local_count = 0usize;
@@ -172,6 +207,38 @@ impl BlankRows {
         self.offsets = offsets.into();
         self.before = before;
         self.after = after_start..self.offsets.len();
+
+        let mut in_offsets = Vec::with_capacity(self.in_offsets.len() + local.in_offsets.len());
+        let mut in_block = Vec::with_capacity(self.in_block.len() + local.in_block.len());
+        for gap in self.in_block.iter().filter(|g| g.block < b0) {
+            let s = in_offsets.len();
+            in_offsets.extend_from_slice(&self.in_offsets[gap.offsets.clone()]);
+            in_block.push(BlockBlankGap {
+                block: gap.block,
+                offsets: s..in_offsets.len(),
+            });
+        }
+        for gap in &local.in_block {
+            let s = in_offsets.len();
+            in_offsets.extend(local.in_offsets[gap.offsets.clone()].iter().map(|&o| o + old_start));
+            in_block.push(BlockBlankGap {
+                block: b0 + gap.block,
+                offsets: s..in_offsets.len(),
+            });
+        }
+        if b1 < main {
+            let block_delta = local_len as isize - (b1 - b0) as isize;
+            for gap in self.in_block.iter().filter(|g| g.block >= b1) {
+                let s = in_offsets.len();
+                in_offsets.extend(self.in_offsets[gap.offsets.clone()].iter().map(|&o| shift_byte(o)));
+                in_block.push(BlockBlankGap {
+                    block: gap.block.saturating_add_signed(block_delta),
+                    offsets: s..in_offsets.len(),
+                });
+            }
+        }
+        self.in_offsets = in_offsets.into();
+        self.in_block = in_block;
     }
 }
 
@@ -384,8 +451,33 @@ pub(super) fn locate(
     }
 }
 
+/// Count blank lines strictly between the end of content in `prev_start..next_start` and `next_start`.
+pub(super) fn count_blank_lines_between(source: &str, prev_start: usize, next_start: usize) -> usize {
+    let bytes = source.as_bytes();
+    if prev_start >= next_start || next_start > bytes.len() {
+        return 0;
+    }
+    let is_white = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    let prefix = &bytes[prev_start..next_start];
+    let content_end = prefix
+        .iter()
+        .rposition(|b| !is_white(b))
+        .map_or(0, |i| i + 1);
+    if content_end == 0 {
+        return 0;
+    }
+    memchr::memchr_iter(b'\n', &prefix[content_end..])
+        .count()
+        .saturating_sub(1)
+}
+
 /// Recover intentional blank rows without treating hidden definitions or generated blocks as spacing.
-pub(super) fn blank_rows(source: &str, ranges: &[Range<usize>], main: usize) -> BlankRows {
+pub(super) fn blank_rows(
+    source: &str,
+    ranges: &[Range<usize>],
+    main: usize,
+    intra_gaps: &[(usize, usize, usize)],
+) -> BlankRows {
     let mut before = vec![0..0; main];
     let mut offsets = Vec::new();
     let is_white = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
@@ -462,10 +554,31 @@ pub(super) fn blank_rows(source: &str, ranges: &[Range<usize>], main: usize) -> 
             }
         });
     let after = push(after, source.len(), true);
+    let mut in_offsets = Vec::new();
+    let mut in_block = Vec::with_capacity(intra_gaps.len());
+    for &(block, at, rows) in intra_gaps {
+        if rows == 0 || at > source.len() {
+            continue;
+        }
+        let s = in_offsets.len();
+        let mut line = line_start(at);
+        for _ in 0..rows {
+            in_offsets.push(line);
+            line = previous_line(line);
+        }
+        in_offsets.push(line);
+        in_offsets[s..].reverse();
+        in_block.push(BlockBlankGap {
+            block,
+            offsets: s..in_offsets.len(),
+        });
+    }
     BlankRows {
         offsets: offsets.into(),
         before,
         after,
+        in_offsets: in_offsets.into(),
+        in_block,
     }
 }
 

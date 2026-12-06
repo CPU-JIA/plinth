@@ -88,6 +88,7 @@ impl Cx<'_, '_> {
         Flow {
             height,
             first_baseline,
+            first_marker_baseline: None,
         }
     }
 
@@ -253,6 +254,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top + row.line_h,
             first_baseline: Some(baseline(0.0)),
+            first_marker_baseline: None,
         }
     }
 }

@@ -159,6 +159,7 @@ pub struct Piece {
     pub(crate) height: f32,
     /// 第一行的基线（逻辑像素，从这段的顶部算起）；没有文字时为 `None`。
     pub(crate) first_baseline: Option<f32>,
+    pub(crate) first_marker_baseline: Option<f32>,
     /// 排这段时它在原文中的位置（相对顶层块）；移动到其他位置时，文字的原文位置按差值平移。
     pub(crate) source: u32,
 }
@@ -198,6 +199,7 @@ impl Cx<'_, '_> {
             chars: std::mem::replace(&mut self.chars, chars),
             height: flow.height,
             first_baseline: flow.first_baseline,
+            first_marker_baseline: flow.first_marker_baseline,
             source: 0,
         }
     }
@@ -289,6 +291,7 @@ impl Cx<'_, '_> {
         Flow {
             height: piece.height,
             first_baseline: piece.first_baseline.map(|b| b + y),
+            first_marker_baseline: piece.first_marker_baseline.map(|b| b + y),
         }
     }
 

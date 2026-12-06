@@ -643,12 +643,21 @@ struct Row {
 }
 
 /// 排一段行内文字的结果。
-#[derive(Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 pub struct Flow {
     /// 占用的高度（逻辑像素）。
     pub height: f32,
     /// 第一行的基线（逻辑像素，相对 `y`）；没有文字时为 `None`。
     first_baseline: Option<f32>,
+    /// Override baseline for list/container markers when the first line holds only tall images.
+    first_marker_baseline: Option<f32>,
+}
+
+impl Flow {
+    /// Baseline for aligning list markers (`first_marker_baseline.or(first_baseline)`).
+    pub(crate) fn marker_baseline(self) -> Option<f32> {
+        self.first_marker_baseline.or(self.first_baseline)
+    }
 }
 
 impl Cx<'_, '_> {
@@ -665,6 +674,7 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let mut top = y;
         let mut first_baseline = None;
+        let mut first_marker_baseline = None;
         let mut below: Option<f32> = None;
         for block in blocks {
             let (margin_top, margin_bottom) = themed_margins(
@@ -680,6 +690,7 @@ impl Cx<'_, '_> {
             let laid = self.block(block, x, top, width, env, out);
             if first_baseline.is_none() {
                 first_baseline = laid.first_baseline;
+                first_marker_baseline = laid.first_marker_baseline;
             }
             top += laid.height;
             below = Some(margin_bottom);
@@ -687,6 +698,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+            first_marker_baseline,
         }
     }
 
@@ -733,6 +745,11 @@ impl Cx<'_, '_> {
         Flow {
             height: first.height + gap + rest.height,
             first_baseline: first.first_baseline.or(rest.first_baseline),
+            first_marker_baseline: if first.first_baseline.is_some() {
+                first.first_marker_baseline
+            } else {
+                rest.first_marker_baseline
+            },
         }
     }
 
@@ -748,6 +765,7 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let mut top = y;
         let mut first_baseline = None;
+        let mut first_marker_baseline = None;
         let mut below: Option<f32> = None;
         for block in blocks {
             let (margin_top, margin_bottom) = themed_margins(
@@ -779,6 +797,7 @@ impl Cx<'_, '_> {
             };
             if first_baseline.is_none() {
                 first_baseline = laid.first_baseline;
+                first_marker_baseline = laid.first_marker_baseline;
             }
             top += laid.height;
             below = Some(margin_bottom);
@@ -786,6 +805,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+            first_marker_baseline,
         }
     }
 
@@ -815,10 +835,7 @@ impl Cx<'_, '_> {
                 return flow;
             }
             RawState::Skip => {
-                return Flow {
-                    height: 0.0,
-                    first_baseline: None,
-                };
+                return Flow::default();
             }
             RawState::Rule => return self.raw_rule(x, y, width, out),
         }
@@ -885,7 +902,7 @@ impl Cx<'_, '_> {
                 }
                 Flow {
                     height: h,
-                    first_baseline: None,
+                    ..Flow::default()
                 }
             }
             Block::Footnote(label, blocks) => {
@@ -900,7 +917,7 @@ impl Cx<'_, '_> {
                 let flow = self.blocks(blocks, x + indent, y, width - indent, env, out);
                 let marker = format!("{label}.");
                 out.items
-                    .push(self.marker(&marker, x + indent, y, flow.first_baseline, env.color));
+                    .push(self.marker(&marker, x + indent, y, flow.marker_baseline(), env.color));
                 flow
             }
             Block::Details {
@@ -991,9 +1008,19 @@ impl Cx<'_, '_> {
         let mut live_item = None;
         let mut top = y;
         let mut first_baseline = None;
+        let mut first_marker_baseline = None;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                top += base * list_gap;
+                let list_gap_px = base * list_gap;
+                if item.blank_lines_before > 0 {
+                    let blank_row_h =
+                        blank_row_height_with(base, self.line_height, self.paragraph_gap);
+                    let blank_h = (f32::from(item.blank_lines_before) * blank_row_h).max(list_gap_px);
+                    out.list_blanks.push((top, blank_h));
+                    top += blank_h;
+                } else {
+                    top += list_gap_px;
+                }
             }
             let item_top = top;
             let item_start = out.items.len() as u32;
@@ -1019,8 +1046,11 @@ impl Cx<'_, '_> {
             if !was_done && now_done {
                 live_item = Some(i);
             }
-            first_baseline = first_baseline.or(flow.first_baseline);
-            let baseline = flow.first_baseline;
+            if first_baseline.is_none() {
+                first_baseline = flow.first_baseline;
+                first_marker_baseline = flow.first_marker_baseline;
+            }
+            let baseline = flow.marker_baseline();
             match (item.task, start) {
                 _ if item.bare => {}
                 (Some(checked), _) => {
@@ -1089,6 +1119,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+            first_marker_baseline,
         }
     }
 
@@ -1237,6 +1268,8 @@ pub struct Out {
     pub anchors: Vec<(String, f32)>,
     /// 比正文宽、可以横向滚动的表格。
     pub scrolls: Vec<Scroller>,
+    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
+    pub list_blanks: Vec<(f32, f32)>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
     pub preview: Option<(u32, f32)>,
     /// 超大单块的原位修补索引（小块为 `None`）。
