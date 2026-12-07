@@ -223,9 +223,15 @@ impl App {
         self.open_then(path, self.preview_on_click(), then);
     }
 
-    fn open_then(&mut self, path: &Path, preview: bool, then: impl FnOnce(&mut App) + 'static) {
+    pub(in crate::app) fn open_then_with(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        force_new_tab: bool,
+        then: impl FnOnce(&mut App) + 'static,
+    ) {
         let from = self.editor.active().map(|d| d.id);
-        if !self.open_file(path, preview) {
+        if !self.open_file_with(path, preview, force_new_tab) {
             return;
         }
         let switched = self.editor.active().map(|d| d.id) != from;
@@ -235,6 +241,10 @@ impl App {
                 app.scroll.glide = None;
             }
         });
+    }
+
+    fn open_then(&mut self, path: &Path, preview: bool, then: impl FnOnce(&mut App) + 'static) {
+        self.open_then_with(path, preview, false, then);
     }
 
     /// 标签 `id` 正在读取时读了多少（0 到 1）；不在读或还不知道文件大小时为 `None`。

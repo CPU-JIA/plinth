@@ -189,26 +189,51 @@ impl App {
             self.overlays.picker.recent = recent.len();
             hits.splice(0..0, recent);
         }
+        if self.extensions_enabled() && !self.extensions.templates.is_empty() {
+            let base = palette().len();
+            let q = needle(&query);
+            if q.is_empty() {
+                hits.extend((0..self.extensions.templates.len()).map(|i| base + i));
+            } else {
+                let mut scored: Vec<(u32, usize)> = self
+                    .extensions
+                    .templates
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, tpl)| {
+                        let best = [tpl.title.as_str(), tpl.extension_id.as_str()]
+                            .into_iter()
+                            .filter_map(|text| rate(&q, text))
+                            .min()?;
+                        Some((best, base + i))
+                    })
+                    .collect();
+                scored.sort();
+                hits.extend(scored.into_iter().map(|(_, i)| i));
+            }
+        }
         self.overlays.picker.hits = hits;
     }
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
     pub(in crate::app) fn palette_accept(&mut self) {
-        let Some(&action) = self
-            .overlays
-            .picker
-            .hits
-            .get(self.overlays.picker.selected)
-            .and_then(|&i| palette().get(i))
-        else {
+        let Some(&hit) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
         };
-        self.close_picker();
-        self.history.commands.retain(|&a| a != action);
-        self.history.commands.insert(0, action);
-        self.history.commands.truncate(5);
-        self.run_action(action);
-        self.request_redraw();
+        if let Some(&action) = palette().get(hit) {
+            self.close_picker();
+            self.history.commands.retain(|&a| a != action);
+            self.history.commands.insert(0, action);
+            self.history.commands.truncate(5);
+            self.run_action(action);
+            self.request_redraw();
+            return;
+        }
+        let tpl_idx = hit.saturating_sub(palette().len());
+        if let Some(tpl) = self.extensions.templates.get(tpl_idx).cloned() {
+            self.close_picker();
+            self.new_file_from_template(&tpl.content);
+        }
     }
 }
 

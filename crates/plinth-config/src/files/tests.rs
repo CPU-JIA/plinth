@@ -145,3 +145,13 @@ fn the_first_portable_run_imports_existing_files_once() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn extension_paths_resolve_under_config_dir() {
+    let base = config_dir().expect("config_dir available");
+    assert_eq!(extensions_dir(), Some(base.join("extensions")));
+    assert_eq!(
+        extensions_state_path(),
+        Some(base.join("extensions-state.json"))
+    );
+}

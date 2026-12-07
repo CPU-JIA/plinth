@@ -6,7 +6,14 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {
-        if self.config.language.unwrap_or_default() == choice {
+        let had_external = self.extensions.state.active_locale.is_some()
+            || plinth_i18n::external_locale().is_some();
+        if had_external {
+            self.extensions.state.active_locale = None;
+            self.extensions.save_state();
+            plinth_i18n::clear_external_locale();
+        }
+        if !had_external && self.config.language.unwrap_or_default() == choice {
             return;
         }
         self.config.language = Some(choice);
@@ -57,16 +64,23 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            auto_save_label, content_width_label, drop_folder_label, front_matter_export_label,
-            language_label, letter_spacing_label, line_height_label, open_folder_label,
-            option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
-            sync_conflict_policy_label, whitespace_label,
+            content_width_label, drop_folder_label, front_matter_export_label, language_label,
+            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
+            paragraph_spacing_label, pdf_page_size_label, sync_conflict_policy_label,
+            whitespace_label,
         };
 
         let label = match setting {
             Setting::LightTheme => return Cow::Owned(self.theme_dropdown_label(false)),
             Setting::DarkTheme => return Cow::Owned(self.theme_dropdown_label(true)),
-            Setting::Language => language_label(self.config.language.unwrap_or_default()),
+            Setting::Language => {
+                if self.extensions_enabled()
+                    && let Some((_, loc)) = self.extensions.active_localization()
+                {
+                    return Cow::Borrowed(&loc.name);
+                }
+                language_label(self.config.language.unwrap_or_default())
+            }
             Setting::OpenFolder => open_folder_label(self.config.open_folder_in_new_window),
             Setting::BodyFont | Setting::CodeFont => {
                 let configured = if setting == Setting::BodyFont {
@@ -96,7 +110,6 @@ impl App {
             Setting::RenderWhitespace => {
                 whitespace_label(self.config.render_whitespace.unwrap_or_default())
             }
-            Setting::AutoSave => auto_save_label(self.config.auto_save.unwrap_or_default()),
             Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
             Setting::ExportPreset => {
                 let idx = self
@@ -200,6 +213,17 @@ impl App {
                 );
                 return;
             }
+            Setting::ExtensionsDirectory => {
+                self.settings.selected = setting;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.open_extensions_dir();
+                return;
+            }
+            Setting::ExtensionsReload => {
+                self.settings.selected = setting;
+                self.reload_extensions();
+                return;
+            }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => {
@@ -282,7 +306,6 @@ impl App {
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
             Setting::RenderWhitespace => MenuTarget::Whitespace,
             Setting::DropFolder => MenuTarget::DropFolder,
-            Setting::AutoSave => MenuTarget::AutoSave,
             Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportPdfPageSize => MenuTarget::ExportPdfPageSize,

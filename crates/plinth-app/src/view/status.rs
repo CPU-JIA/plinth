@@ -24,6 +24,7 @@ const CRUMB_PAD: f32 = 5.0;
 
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
+    StatusKey::SaveState,
     StatusKey::Words,
     StatusKey::Position,
     StatusKey::LineEnding,
@@ -564,6 +565,23 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 ),
             };
             items.insert(0, (StatusKey::Words, words, None));
+        }
+        let save_state = if app.saving(doc.id) {
+            Some(t!("workspace-status-saving").to_owned())
+        } else if doc.is_dirty() {
+            let label = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+                t!("workspace-status-unsaved")
+            } else {
+                t!("workspace-status-editing")
+            };
+            Some(label.to_owned())
+        } else if app.saved_notice_visible(doc.id) {
+            Some(t!("workspace-status-saved").to_owned())
+        } else {
+            None
+        };
+        if let Some(state) = save_state {
+            items.insert(0, (StatusKey::SaveState, state, None));
         }
         items.extend([
             (

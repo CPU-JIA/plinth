@@ -300,14 +300,53 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
         assert_eq!(doc_text(&app), source);
         app.on_mouse_up(MouseButton::Left);
         settle(&mut app);
-        let expected = format!("{source}{extra}");
-        assert_eq!(doc_text(&app), expected, "{name}");
-        assert_eq!(app.live_caret_source(), Some(expected.len()));
+
+        // Clicking below body enters virtual trailing blank line without mutating Rope or dirtying doc.
+        assert_eq!(doc_text(&app), source, "{name}");
+        assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
+        assert!(app.virtual_tail_active(), "{name}");
+        assert!(app.ime.cursor.is_some(), "{name}");
+
+        let single_click = |app: &mut App, (px, py): (f32, f32)| {
+            app.on_mouse_move(px, py);
+            app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+            app.on_mouse_up(MouseButton::Left);
+        };
         let at = below(&app);
-        super::click(&mut app, at);
+        single_click(&mut app, at);
+        assert_eq!(doc_text(&app), source, "{name}");
+        assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
+
+        // Pressing Esc dismisses the virtual trailing line cleanly without dirtying.
+        app.on_key_editor(
+            &crate::app::input::keyboard::KeyPress {
+                state: winit::event::ElementState::Pressed,
+                logical_key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+                physical_key: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+                location: winit::keyboard::KeyLocation::Standard,
+                text: None,
+                repeat: false,
+            },
+            false,
+        );
+        assert!(!app.virtual_tail_active(), "{name}");
+        assert_eq!(doc_text(&app), source, "{name}");
+        assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
+
+        // Re-click below body and type text: separator + text materialize in a single undo group.
+        let pt = below(&app);
+        single_click(&mut app, pt);
+        assert!(app.virtual_tail_active(), "{name}");
+        app.run(Command::Insert("新段落".into()));
+        let expected = format!("{source}{extra}新段落");
         assert_eq!(doc_text(&app), expected, "{name}");
+        assert!(!app.virtual_tail_active(), "{name}");
+        assert!(app.editor.active().unwrap().is_dirty(), "{name}");
+
+        // One Cmd+Z undoes both separator and text, returning doc to clean state.
         app.run(Command::Undo);
         assert_eq!(doc_text(&app), source, "{name}");
+        assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -323,10 +362,20 @@ fn a_blank_paragraph_at_the_end_has_a_body_height_caret() {
     let y = area.y + layout.height() - app.preview.markdown.scroll() + 20.0;
     super::click(&mut app, (x, y));
     settle(&mut app);
-    assert_eq!(with_caret(&app), "最后一段。\n\n|");
+    assert!(app.virtual_tail_active());
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert_eq!(with_caret(&app), "最后一段。\n|");
     let blank_caret = app.ime.cursor.unwrap();
-    let _ = std::fs::remove_dir_all(dir);
     assert_eq!(blank_caret.h, body_caret.h);
+
+    // Typing materializes the trailing paragraph, and deleting back to empty keeps body caret height too.
+    app.run(plinth_editor::Command::Insert("x".into()));
+    app.run(plinth_editor::Command::Backspace { word: false });
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "最后一段。\n\n|");
+    let materialized_caret = app.ime.cursor.unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(materialized_caret.h, body_caret.h);
 }
 
 #[test]
@@ -1038,5 +1087,116 @@ fn holding_a_key_with_async_parse_does_not_scroll_the_page() {
         (after_scroll - initial_scroll).abs() < 0.5,
         "连续输入字符不应导致页面持续滚动: before={initial_scroll}, after={after_scroll}"
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn intra_list_blank_lines_allocate_visible_editable_space() {
+    let tight = "- Alpha\n- Beta\n";
+    let gapped = "- Alpha\n\n\n- Beta\n";
+    let (mut app_tight, dir_t) = live_doc("md-list-tight", tight);
+    paint(&mut app_tight);
+    let h_tight = app_tight
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .height;
+
+    let (mut app_gap, dir_g) = live_doc("md-list-gapped", gapped);
+    paint(&mut app_gap);
+    let laid = app_gap.preview.markdown.session.layout.as_ref().unwrap();
+    assert!(
+        laid.height > h_tight,
+        "intra-list blank lines must remain visible: gapped={}, tight={}",
+        laid.height,
+        h_tight
+    );
+    let blank_byte = gapped.find("\n\n\n").unwrap() + 1;
+    assert!(laid.blank_point(blank_byte).is_some());
+    std::fs::remove_dir_all(dir_t).unwrap();
+    std::fs::remove_dir_all(dir_g).unwrap();
+}
+
+#[test]
+fn focus_mode_dims_all_blocks_on_blank_line_and_virtual_tail() {
+    let source = "FirstBlockText\n\n\nSecondBlockText\n";
+    let (mut app, dir) = live_doc("md-focus-blank-line", source);
+    app.config.markdown_focus = Some(true);
+    app.focus = crate::app::Focus::Editor;
+    put_caret(&mut app, "FirstBlockText", false);
+    settle(&mut app);
+
+    // Measure darkest text channel inside FirstBlockText while focused on block 0.
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (fx, fy, fh) = laid
+        .caret_point(source.find("FirstBlockText").unwrap())
+        .unwrap();
+    let ox = laid.column_bounds().0 + fx;
+    let oy = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll())
+        + laid.content_y(fy);
+    let sample_min_luma = |app: &App| {
+        let img = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = ((ox + 1.0) * SCALE) as usize;
+        let x1 = ((ox + 60.0) * SCALE) as usize;
+        let y0 = (oy * SCALE) as usize;
+        let y1 = ((oy + fh) * SCALE) as usize;
+        let mut min_lum = u32::MAX;
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let p = img.pixels[py * img.width as usize + px];
+                let lum = ((p >> 16) & 0xff) + ((p >> 8) & 0xff) + (p & 0xff);
+                min_lum = min_lum.min(lum);
+            }
+        }
+        min_lum
+    };
+    let focused_luma = sample_min_luma(&app);
+
+    // Move caret onto the blank line between paragraphs: FirstBlockText must dim.
+    let blank_byte = source.find("\n\n\n").unwrap() + 2;
+    let blank_char = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .byte_to_char(blank_byte);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(blank_char);
+    settle(&mut app);
+    assert!(app.live_caret_on_blank_line());
+    let blank_luma = sample_min_luma(&app);
+    assert!(
+        blank_luma > focused_luma + 40,
+        "blank line in focus mode must dim FirstBlockText: focused={focused_luma}, blank={blank_luma}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn enter_type_delete_then_backspace_removes_both_paragraph_newlines() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-enter-type-del-bs", "第一段");
+    put_caret(&mut app, "第一段", true);
+    settle(&mut app);
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(doc_text(&app), "第一段\n\n");
+    app.run(Command::Insert("abc".into()));
+    assert_eq!(doc_text(&app), "第一段\n\nabc");
+    for _ in 0..3 {
+        app.run(Command::Backspace { word: false });
+    }
+    assert_eq!(doc_text(&app), "第一段\n\n");
+
+    // Next Backspace deletes both separating newlines and lands at the end of 第一段.
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    assert_eq!(doc_text(&app), "第一段");
+    assert_eq!(app.live_caret_source(), Some("第一段".len()));
     std::fs::remove_dir_all(dir).unwrap();
 }

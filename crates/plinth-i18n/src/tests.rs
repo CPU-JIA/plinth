@@ -372,3 +372,53 @@ fn switching_the_locale_changes_cached_text() {
     // 两个槽位互不影响：同一个 `id` 在不同语言下分别保存首次查找的结果。
     assert_eq!((*zh, *en), ("取消", "Cancel"));
 }
+
+#[test]
+fn external_locale_overlay_overrides_falls_back_and_restores_fast_path() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            clear_external_locale();
+        }
+    }
+
+    let _lock = LOCK.lock().unwrap();
+    let _guard = Guard;
+
+    clear_external_locale();
+    let rev0 = locale_rev();
+    assert_eq!(external_locale(), None);
+    let slot = Slot::new();
+    assert_eq!(slot.get("common-cancel"), "取消");
+
+    let sources = [(
+        "ui.ftl",
+        "common-cancel = Annuler\nsettings-theme-removed = Thème { $id } supprimé\n",
+    )];
+    set_external_locale("fr", &sources).unwrap();
+    let rev1 = locale_rev();
+    assert!(rev1 > rev0);
+    assert_eq!(external_locale().as_deref(), Some("fr"));
+    assert_eq!(slot.get("common-cancel"), "Annuler");
+
+    let mut args = FluentArgs::new();
+    args.set("id", "plinth.ash");
+    assert_eq!(
+        format("settings-theme-removed", &args),
+        "Thème plinth.ash supprimé"
+    );
+
+    // 缺失的键自动回退至源语言 Locale::SOURCE（简体中文）。
+    assert_eq!(slot.get("common-save"), "保存");
+
+    // 非法 FTL 不得覆盖当前正在使用的语言包。
+    assert!(set_external_locale("fr", &[("bad.ftl", "broken = {")]).is_err());
+    assert_eq!(slot.get("common-cancel"), "Annuler");
+
+    clear_external_locale();
+    let rev2 = locale_rev();
+    assert!(rev2 > rev1);
+    assert_eq!(external_locale(), None);
+    assert_eq!(slot.get("common-cancel"), "取消");
+}

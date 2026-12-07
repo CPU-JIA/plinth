@@ -94,8 +94,8 @@ fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
     let description = truncate_end(frame, &description, app.fonts.ui_small, room);
     ui_text_small(frame, app, x, bottom, &description, p.text_muted, row);
     let hovered = app.settings.hover == Some(SettingsPart::Keymap);
-    let preset = crate::keymap::current_preset().title();
-    super::controls::popup_value(app, frame, header.value, preset, false, hovered, row);
+    let preset = crate::keymap::current_keymap_title();
+    super::controls::popup_value(app, frame, header.value, &preset, false, hovered, row);
 }
 
 /// 绘制输入框外沿 1 逻辑像素的细边。

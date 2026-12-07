@@ -229,6 +229,7 @@ fn link_paths_are_suggested_while_typing() {
                 Hit::File(path, _) => path.clone(),
                 Hit::Heading(_, _, slug) => format!("#{slug}"),
                 Hit::Command(command) => format!("/{}", command.label()),
+                Hit::Snippet { title, .. } => format!("/{title}"),
                 Hit::Language { id, .. } => id.clone(),
                 Hit::WikiNote { insert, .. } => insert.clone(),
                 Hit::Callout(Some(alert)) => alert.tag().to_owned(),

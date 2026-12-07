@@ -274,6 +274,7 @@ fn library_browses_real_folders_and_returns_to_the_same_notes() {
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_ref(), Some(&note));
     let id = doc.id;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.run(Command::Insert("未保存".into()));
     assert!(app.editor.active().unwrap().is_dirty());
 
@@ -334,6 +335,7 @@ fn notebook_main_area_browses_all_visible_files_and_follows_the_sidebar() {
 
     let config_card = hit(&app, LibraryTarget::Card(1));
     press(&mut app, config_card);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&config));
     app.run(Command::Insert("saved when browsing\n".into()));
 

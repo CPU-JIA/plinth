@@ -3,6 +3,8 @@
 //! 系统文件面板由 [`Pick`] 描述用途，[`App::pick`] 弹出，选择结果经事件循环回到
 //! [`App::on_picked`]。保存有界面线程与后台两条路径，后台保存见 `background_save.rs`。
 
+use std::io;
+
 use web_time::{Duration, Instant};
 
 use plinth_config::AutoSave;
@@ -10,6 +12,8 @@ use plinth_i18n::t;
 
 use super::*;
 use crate::system;
+
+mod picker;
 
 /// 写作窗口从第一次修改计时；其他窗口在「停止输入后」从最后一次修改计时。
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -24,12 +28,6 @@ pub(crate) struct AutoSaveWatch {
     /// 上次保存时的文档和版本号。
     tried: Vec<(DocumentId, u64)>,
 }
-
-/// 从系统文件选择器插入媒体时优先筛选的图片扩展名。
-#[cfg(any(target_os = "macos", windows))]
-const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "heic",
-];
 
 /// 系统文件对话框的用途。
 #[derive(Debug, Clone)]
@@ -256,14 +254,24 @@ impl App {
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]）。
     pub(in crate::app) fn open_file(&mut self, path: &Path, preview: bool) -> bool {
+        self.open_file_with(path, preview, false)
+    }
+
+    pub(in crate::app) fn open_file_with(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        force_new_tab: bool,
+    ) -> bool {
         if self.is_folder(path) {
             self.open_folder(path);
             return true;
         }
 
         let writing = self.writing_workspace();
-        let multi_tab = writing && self.editor.documents.len() > 1;
-        let pristine_untitled = if multi_tab {
+        let multi_tab = force_new_tab
+            || (writing && (self.persistent_tabs() || self.editor.documents.len() > 1));
+        let pristine_untitled = if multi_tab && !force_new_tab {
             let canonical = plinth_editor::canonical_path(path);
             let already_open = self
                 .editor
@@ -369,7 +377,7 @@ impl App {
         if closing.is_empty() {
             return true;
         }
-        if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
+        if self.effective_auto_save() == AutoSave::Off {
             for &id in &closing {
                 self.wait_for_save(id);
             }
@@ -733,9 +741,125 @@ impl App {
         self.request_redraw();
     }
 
-    /// 新建标签页（保留已有标签页，不关闭当前文档），切入多标签模式并聚焦新笔记。
+    /// 按纯 `.md` 模板内容新建未命名笔记。
+    pub(in crate::app) fn new_file_from_template(&mut self, content: &str) {
+        if !self.prepare_writing_switch(None, Some(CloseRequest::NewFile)) {
+            return;
+        }
+        self.editor.new_untitled_note();
+        if !content.is_empty() {
+            self.run_source_edit(plinth_editor::Command::Insert(content.to_owned()));
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = plinth_core::Selection::point(0);
+                doc.history.seal();
+            }
+        }
+        self.focus = Focus::Editor;
+        self.relayout();
+        if self.markdown_live() {
+            self.start_live_editing();
+            self.reset_blink();
+        }
+        self.request_redraw();
+    }
+
+    /// 返回新建笔记应落入的目录：正在浏览书库子目录时取该子目录，否则取当前文档所在的
+    /// 工作区子目录，最后回退到工作区根目录；无工作区时返回 `None`。
+    pub(in crate::app) fn current_note_dir(&self) -> Option<PathBuf> {
+        let root = self.editor.root()?;
+        let root_canon =
+            plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        if self.library_shown()
+            && let Some(folder) = self.library.folder.as_deref()
+        {
+            let folder_canon =
+                plinth_config::files::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+            if folder_canon.starts_with(&root_canon) {
+                return Some(folder_canon);
+            }
+        }
+        if let Some(dir) = self
+            .editor
+            .active()
+            .and_then(|doc| doc.path.as_deref())
+            .and_then(Path::parent)
+        {
+            let dir_canon =
+                plinth_config::files::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            if dir_canon.starts_with(&root_canon) {
+                return Some(dir_canon);
+            }
+        }
+        if let Some(ws) = self.editor.workspace.as_ref() {
+            let dir = ws.target_dir();
+            let dir_canon =
+                plinth_config::files::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if dir_canon.starts_with(&root_canon) {
+                return Some(dir_canon);
+            }
+        }
+        Some(root_canon)
+    }
+
+    /// 直接在 `dir` 中创建一篇空笔记（`untitled.md` / `untitled-2.md` …）并在编辑区打开；
+    /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
+    pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return false;
+        };
+        let created = (|| {
+            let root = plinth_config::files::canonicalize(&root)?;
+            let dir = plinth_config::files::canonicalize(&dir)?;
+            if !dir.starts_with(&root) {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            for n in 1..=1000 {
+                let name = if n == 1 {
+                    "untitled.md".to_owned()
+                } else {
+                    format!("untitled-{n}.md")
+                };
+                match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, &[]) {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    result => return result,
+                }
+            }
+            Err(io::Error::from(io::ErrorKind::AlreadyExists))
+        })();
+        match created {
+            Ok(path) => {
+                if let Some(ws) = &mut self.editor.workspace {
+                    ws.created(&path);
+                }
+                self.picker_touched(vec![path.clone()]);
+                self.library_paths_changed(false, std::slice::from_ref(&path));
+                self.open_then_with(&path, false, new_tab, |app| {
+                    if app.markdown_live() {
+                        app.start_live_editing();
+                        app.reset_blink();
+                    }
+                });
+                true
+            }
+            Err(error) => {
+                self.flash(t!(
+                    "workspace-library-create-failed",
+                    error = error.to_string()
+                ));
+                false
+            }
+        }
+    }
+
+    /// 新建标签页（保留已有标签页，不关闭当前文档），优先在当前目录创建 `.md` 笔记文件；
+    /// 无工作区时回退到未命名草稿标签。
     pub(in crate::app) fn new_tab(&mut self) {
         self.auto_save_active();
+        if let Some(dir) = self.current_note_dir()
+            && self.create_note_in_dir(dir, true)
+        {
+            return;
+        }
         self.editor.new_untitled_note();
         self.focus = Focus::Editor;
         self.relayout();
@@ -793,11 +917,14 @@ impl App {
         }
     }
 
-    /// 设置什么时候自动保存。
-    pub(in crate::app) fn set_auto_save(&mut self, choice: AutoSave) {
-        self.config.auto_save = Some(choice);
-        self.save_config();
-        self.request_redraw();
+    /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
+    pub(crate) fn effective_auto_save(&self) -> AutoSave {
+        self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
+    }
+
+    /// 是否开启「常驻标签页」：即使只有一篇文档也显示标签栏，侧栏点击在新标签页打开。
+    pub(crate) fn persistent_tabs(&self) -> bool {
+        self.config.ui_persistent_tabs == Some(true)
     }
 
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
@@ -815,8 +942,9 @@ impl App {
         }
 
         let writing = self.writing_workspace();
+        let auto_save = self.effective_auto_save();
         let watch = &mut self.auto_save_watch;
-        if self.config.auto_save != Some(AutoSave::AfterDelay) {
+        if auto_save != AutoSave::AfterDelay {
             watch.due = None;
             return None;
         }
@@ -866,7 +994,7 @@ impl App {
     /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
     /// 时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
-        if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
+        if self.effective_auto_save() == AutoSave::Off {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -1040,6 +1168,7 @@ impl App {
             Ok(()) => {
                 self.save_document_attribution(id, lock.as_ref());
                 drop(lock);
+                self.mark_document_saved(id);
                 if !quiet && !self.writing_workspace() {
                     self.flash(t!("workspace-saved", name = name));
                 }
@@ -1086,293 +1215,6 @@ impl App {
                 }
             },
         )
-    }
-
-    /// 弹出系统的打开或另存为面板，选择完成后经事件循环回到 `on_picked`。
-    ///
-    /// macOS 上是系统的面板；Windows 上是系统的文件对话框；其他 Unix 平台通过 XDG 桌面门户由
-    /// 桌面环境显示面板（`portal.rs`），门户不可用时说明原因（`App::pick_failed`）。
-    pub(in crate::app) fn pick(&mut self, kind: Pick) {
-        let Some(proxy) = self.link.proxy.clone() else {
-            return;
-        };
-        // 另存为：默认使用原来的名字，从原来所在的目录开始；新文件从已打开的目录开始。
-        let (name, dir) = match &kind {
-            Pick::SaveAs(id) => {
-                let doc = self.editor.document(*id);
-                let name = self.save_as_name(*id);
-                let dir = doc
-                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
-                    .or_else(|| self.editor.root().map(Path::to_path_buf));
-                (name, dir)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::Export(format, id) => {
-                let doc = self.editor.document(*id);
-                let name = format.default_filename(doc.and_then(|d| d.path.as_deref()));
-                let dir = doc
-                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
-                    .or_else(|| self.editor.root().map(Path::to_path_buf));
-                (name, dir)
-            }
-            Pick::InsertImage(id) | Pick::ReplaceImage(id, ..) | Pick::AttachFile(id) => {
-                let dir = self
-                    .editor
-                    .document(*id)
-                    .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
-                    .or_else(|| self.editor.root().map(Path::to_path_buf));
-                (String::new(), dir)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Import(_) => (String::new(), None),
-            Pick::Open | Pick::OpenFolder | Pick::AddFolder => (String::new(), None),
-        };
-
-        #[cfg(target_os = "macos")]
-        {
-            use crate::macos::{Panel, show_panel};
-
-            let Some(window) = self.window.handle.clone() else {
-                return;
-            };
-            let panel = match &kind {
-                Pick::Open => Panel::Open {
-                    files: true,
-                    directories: true,
-                    dir: None,
-                    extensions: None,
-                },
-                Pick::InstallTheme => Panel::Open {
-                    files: true,
-                    directories: true,
-                    dir: None,
-                    extensions: Some(&["toml"]),
-                },
-                Pick::OpenFolder | Pick::AddFolder | Pick::AddSyncFolder => Panel::Open {
-                    files: false,
-                    directories: true,
-                    dir: None,
-                    extensions: None,
-                },
-                Pick::Import(format) => match format {
-                    crate::app::import::ImportFormat::MarkdownFolder => Panel::Open {
-                        files: false,
-                        directories: true,
-                        dir: None,
-                        extensions: None,
-                    },
-                    crate::app::import::ImportFormat::Docx => Panel::Open {
-                        files: true,
-                        directories: false,
-                        dir: None,
-                        extensions: Some(&["docx", "docm"]),
-                    },
-                    _ => Panel::Open {
-                        files: true,
-                        directories: true,
-                        dir: None,
-                        extensions: Some(&[
-                            "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
-                        ]),
-                    },
-                },
-                Pick::InsertImage(_) | Pick::ReplaceImage(..) => Panel::Open {
-                    files: true,
-                    directories: false,
-                    dir: dir.as_deref(),
-                    extensions: Some(IMAGE_EXTENSIONS),
-                },
-                Pick::AttachFile(_) => Panel::Open {
-                    files: true,
-                    directories: false,
-                    dir: dir.as_deref(),
-                    extensions: None,
-                },
-                Pick::SaveAs(_) | Pick::Export(..) => Panel::Save {
-                    name: &name,
-                    dir: dir.as_deref(),
-                },
-            };
-
-            let unshown = kind.clone();
-            let shown = show_panel(&window, panel, move |path| {
-                let _ = proxy.send_event(UserEvent::Picked(kind.clone(), path));
-            });
-            // 没有弹出时按取消处理：关闭流程里等这次另存为的部分随之放弃，不一直等下去。
-            if !self.dialog_shown(shown) {
-                self.on_picked(unshown, None);
-            }
-        }
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            use crate::portal::Choose;
-            // 门户的面板只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
-            let (choose, title) = match &kind {
-                Pick::Open => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: None,
-                    };
-                    (choose, t!("cmd-open-file"))
-                }
-                Pick::InsertImage(_) => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("preview-slash-image"))
-                }
-                Pick::ReplaceImage(..) => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("preview-image-replace"))
-                }
-                Pick::InstallTheme => (
-                    Choose::Open {
-                        directory: false,
-                        dir: None,
-                    },
-                    t!("settings-install-theme"),
-                ),
-                Pick::AttachFile(_) => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("preview-slash-file"))
-                }
-                Pick::OpenFolder | Pick::AddFolder => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: None,
-                    };
-                    (choose, t!("cmd-open-folder"))
-                }
-                Pick::AddSyncFolder => {
-                    let choose = Choose::Open {
-                        directory: true,
-                        dir: None,
-                    };
-                    (choose, t!("settings-sync-add-folder-btn"))
-                }
-                Pick::Import(format) => {
-                    let directory =
-                        matches!(format, crate::app::import::ImportFormat::MarkdownFolder);
-                    (
-                        Choose::Open {
-                            directory,
-                            dir: None,
-                        },
-                        t!("menu-import-group"),
-                    )
-                }
-                Pick::SaveAs(_) => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("cmd-save-as"),
-                ),
-                Pick::Export(..) => (
-                    Choose::Save {
-                        name: &name,
-                        dir: dir.as_deref(),
-                    },
-                    t!("menu-export-group"),
-                ),
-            };
-            // 面板的标题不带省略号。
-            let title = title.trim_end_matches('…');
-            crate::portal::choose(choose, title, move |result| {
-                let event = match result {
-                    Ok(path) => UserEvent::Picked(kind, path),
-                    Err(error) => UserEvent::PickFailed(kind, error),
-                };
-                let _ = proxy.send_event(event);
-            });
-        }
-
-        #[cfg(windows)]
-        {
-            // 系统的对话框只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
-            let title = match &kind {
-                Pick::Open => t!("cmd-open-file"),
-                Pick::OpenFolder => t!("cmd-open-folder"),
-                Pick::InstallTheme => t!("settings-install-theme"),
-                Pick::AddFolder => t!("cmd-add-folder"),
-                Pick::AddSyncFolder => t!("settings-sync-add-folder-btn"),
-                Pick::Import(..) => t!("menu-import-group"),
-                Pick::SaveAs(_) => t!("cmd-save-as"),
-                Pick::Export(..) => t!("menu-export-group"),
-                Pick::InsertImage(_) => t!("preview-slash-image"),
-                Pick::ReplaceImage(..) => t!("preview-image-replace"),
-                Pick::AttachFile(_) => t!("preview-slash-file"),
-            };
-            // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
-            let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
-            if matches!(kind, Pick::InsertImage(_) | Pick::ReplaceImage(..)) {
-                dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
-            }
-            if matches!(kind, Pick::InstallTheme) {
-                dialog = dialog.add_filter("TOML", &["toml"]);
-            }
-            if let Pick::Export(format, _) = kind {
-                dialog = dialog.add_filter(
-                    format.extension().to_ascii_uppercase(),
-                    &[format.extension()],
-                );
-            }
-            if let Pick::Import(format) = kind {
-                match format {
-                    crate::app::import::ImportFormat::Docx => {
-                        dialog = dialog.add_filter("Word", &["docx", "docm"]);
-                    }
-                    crate::app::import::ImportFormat::MarkdownFolder => {}
-                    _ => {
-                        dialog = dialog.add_filter(
-                            "Import",
-                            &[
-                                "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
-                            ],
-                        );
-                    }
-                }
-            }
-            if let Some(window) = &self.window.handle {
-                dialog = dialog.set_parent(&**window);
-            }
-            if let Some(dir) = &dir {
-                dialog = dialog.set_directory(dir);
-            }
-            // 对话框有自己的消息循环，在后台线程上等待关闭，事件循环正常运行。
-            std::thread::spawn(move || {
-                let path = match &kind {
-                    Pick::Open
-                    | Pick::InstallTheme
-                    | Pick::InsertImage(_)
-                    | Pick::ReplaceImage(..)
-                    | Pick::AttachFile(_) => dialog.pick_file(),
-                    Pick::OpenFolder
-                    | Pick::AddFolder
-                    | Pick::AddSyncFolder
-                    | Pick::Import(crate::app::import::ImportFormat::MarkdownFolder) => {
-                        dialog.pick_folder()
-                    }
-                    Pick::Import(_) => dialog.pick_file(),
-                    Pick::SaveAs(_) | Pick::Export(..) => dialog.set_file_name(&name).save_file(),
-                };
-                let _ = proxy.send_event(UserEvent::Picked(kind, path));
-            });
-        }
-
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (kind, name, dir, proxy);
-            self.flash(t!("workspace-drop-to-open"));
-        }
     }
 
     /// 选择面板打不开：按取消处理，并说明原因；没有门户（`error` 为 `None`）时说明替代的办法。

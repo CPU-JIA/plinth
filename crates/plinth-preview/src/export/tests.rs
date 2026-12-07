@@ -16,6 +16,7 @@ fn sample_theme<'a>() -> HtmlTheme<'a> {
         code_font: "ui-monospace, monospace",
         base_size: 16.0,
         line_height: 1.65,
+        letter_spacing: 0.0,
         content_width: 760.0,
         page_size_css: "A4",
     }

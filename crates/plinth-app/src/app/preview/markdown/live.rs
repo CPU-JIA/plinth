@@ -197,6 +197,37 @@ impl App {
             return false;
         };
         use plinth_preview::markdown::cells::Step;
+        if self.virtual_tail_active() {
+            match action {
+                LiveKeyAction::Backspace
+                | LiveKeyAction::Horizontal { right: false }
+                | LiveKeyAction::Vertical {
+                    down: false,
+                    page: false,
+                }
+                | LiveKeyAction::LineEdge { .. } => {
+                    self.clear_virtual_tail();
+                    return true;
+                }
+                LiveKeyAction::Vertical {
+                    down: false,
+                    page: true,
+                } => {
+                    self.clear_virtual_tail();
+                    self.live_vertical(false, Some((area.h * 0.9).max(self.fonts.line_height)));
+                    return true;
+                }
+                LiveKeyAction::Horizontal { right: true }
+                | LiveKeyAction::Vertical { down: true, .. }
+                | LiveKeyAction::Delete => return true,
+                LiveKeyAction::SpaceRule | LiveKeyAction::FenceChar(_) => return false,
+                LiveKeyAction::Enter { .. } => {
+                    self.run(plinth_editor::Command::Insert("\n".to_owned()));
+                    return true;
+                }
+                _ => self.clear_virtual_tail(),
+            }
+        }
         match action {
             LiveKeyAction::LineEdge { end } => self.live_line_edge(end),
             LiveKeyAction::LeaveFenced => self.live_leave_fenced(),

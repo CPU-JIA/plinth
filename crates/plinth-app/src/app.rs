@@ -14,7 +14,6 @@ pub(crate) mod hits;
 pub(crate) mod import;
 mod input;
 mod lifecycle;
-pub(crate) mod perf_hud;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;
@@ -126,6 +125,9 @@ pub enum UserEvent {
     /// 用户主题目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     ThemeFilesChanged,
+    /// 用户扩展目录有变化。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionFilesChanged,
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
@@ -468,8 +470,6 @@ pub enum Hover {
     ConflictButton(ConflictAction),
     /// 差异标签中的可点击目标。
     Diff(DiffTarget),
-    /// 右下角性能悬浮监控。
-    PerfHud,
 }
 
 impl Hover {
@@ -740,6 +740,8 @@ pub struct App {
     pub(crate) theme_rev: u64,
     /// 当前可选择的主题。
     pub(crate) themes: crate::theme::registry::ThemeRegistry,
+    /// 已安装的扩展与活跃 L0 贡献能力（由实验性开关控制）。
+    pub(crate) extensions: crate::extensions::ExtensionRegistry,
     /// 界面字体和等宽字体的字体、字号。
     pub fonts: ViewFonts,
     /// 字体重载版本号，切换正文或代码字体时递增以失效排版缓存。
@@ -1036,7 +1038,6 @@ impl App {
             && self.preview.markdown.diagram.is_none()
             && self.panes.drop.is_none()
             && self.overlays.tooltip.link.borrow().is_none()
-            && !self.perf_hud_enabled()
             && !self.animating()
     }
 

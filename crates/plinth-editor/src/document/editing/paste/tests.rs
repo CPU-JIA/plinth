@@ -284,3 +284,25 @@ fn link_targets_need_brackets_only_when_ambiguous() {
     assert_eq!(escape_link_path("a <b>.png"), r"<a \<b\>.png>");
     assert_eq!(escape_brackets("a[1]"), r"a\[1\]");
 }
+
+#[test]
+fn workspace_image_folder_resolves_workspace_and_doc_relative_paths() {
+    let root = Path::new("/tmp/ws");
+    let doc = Path::new("/tmp/ws/sub/note.md");
+    assert_eq!(
+        workspace_image_folder(Some(root), doc, "attachments"),
+        PathBuf::from("/tmp/ws/attachments")
+    );
+    assert_eq!(
+        workspace_image_folder(Some(root), doc, "./assets"),
+        PathBuf::from("/tmp/ws/sub/./assets")
+    );
+    assert_eq!(
+        workspace_image_folder(Some(root), doc, "${filename}.assets"),
+        PathBuf::from("/tmp/ws/sub/note.assets")
+    );
+    assert_eq!(
+        workspace_image_folder(Some(root), doc, ""),
+        PathBuf::from("/tmp/ws/sub")
+    );
+}

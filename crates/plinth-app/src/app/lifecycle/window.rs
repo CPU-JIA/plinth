@@ -370,6 +370,7 @@ impl App {
         self.place_terminal();
         self.place_window_controls();
         let single_doc = self.writing_workspace()
+            && !self.persistent_tabs()
             && self.editor.documents.len() <= 1
             && !self.editor.panes.is_split();
         if !single_doc {
@@ -791,8 +792,7 @@ impl App {
         self.track_search_rows();
         self.track_words();
         self.track_suggest();
-        let perf_hud = self.perf_hud_enabled();
-        let timed = self.frame.frame_log.enabled() || self.frame.bench.silent() || perf_hud;
+        let timed = self.frame.frame_log.enabled() || self.frame.bench.silent();
         crate::frame_log::begin_frame(timed);
         crate::frame_log::time_layout(|| self.relayout());
         self.run_when_loaded();
@@ -831,21 +831,10 @@ impl App {
         let Some(present) = present else {
             crate::frame_log::cancel_frame();
             self.frame.frame_log.frame_skipped();
-            if perf_hud {
-                self.frame.perf_hud.record_skipped();
-            }
             self.retry_frame(started);
             return;
         };
         let phases = crate::frame_log::finish_frame(elapsed, present);
-        if perf_hud {
-            let refresh = self
-                .window
-                .handle
-                .as_ref()
-                .map_or(self.frame.frame_interval, |w| frame_interval(w));
-            self.frame.perf_hud.record(phases, refresh);
-        }
         if self.frame.frame_log.enabled()
             && let Some(window) = &self.window.handle
         {

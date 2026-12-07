@@ -65,8 +65,6 @@ pub struct Hits {
     pub(crate) notice_card: Option<Rect>,
     /// 提示条上按钮的位置，绘制时记录。
     pub(crate) notice_button: Option<Rect>,
-    /// 右下角性能悬浮监控卡片的区域，绘制时记录。
-    pub(crate) perf_hud: Option<Rect>,
     /// 上一帧绘制的链接（区域和地址），点击时据此查找。
     pub(crate) markdown_controls:
         std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
@@ -124,6 +122,8 @@ pub struct Hits {
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
     /// 当前帧「连接 Agent」卡片页中绘制出的按钮、开关、链接和复制卡片区；悬停和点击用这里的。
     pub(crate) agent_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    /// 当前帧「扩展 (Beta)」卡片页中绘制出的按钮与开关；悬停和点击用这里的。
+    pub(crate) extensions_parts: Vec<(Rect, crate::layout::SettingsPart)>,
 }
 
 impl Hits {
@@ -183,7 +183,6 @@ impl Hits {
             terminal,
             notice_card,
             notice_button,
-            perf_hud,
             markdown_links,
             markdown_controls,
             markdown_images,
@@ -205,6 +204,7 @@ impl Hits {
             install_links,
             keys_parts,
             agent_parts,
+            extensions_parts,
         } = self;
         start.clear();
         library.clear();
@@ -234,7 +234,6 @@ impl Hits {
         terminal.clear();
         *notice_card = None;
         *notice_button = None;
-        *perf_hud = None;
         markdown_links.clear();
         markdown_controls.clear();
         markdown_images.clear();
@@ -251,6 +250,7 @@ impl Hits {
         install_links.clear();
         keys_parts.clear();
         agent_parts.clear();
+        extensions_parts.clear();
     }
 }
 

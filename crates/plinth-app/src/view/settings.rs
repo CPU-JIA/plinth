@@ -4,6 +4,7 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 pub(crate) mod agent;
+mod extensions;
 mod keys;
 mod sync;
 mod themes;
@@ -143,6 +144,10 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         keys::draw(app, frame, layout)
     } else if layout.page == SettingsPage::Agent && !layout.searching {
         frame.within(layout.body, |frame| agent::draw(app, frame, layout.body))
+    } else if layout.page == SettingsPage::Extensions && !layout.searching {
+        frame.within(layout.body, |frame| {
+            extensions::draw(app, frame, layout.body)
+        })
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
@@ -190,6 +195,11 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 .terminal
                 .opacity(app.terminal_enabled()),
             SettingsPage::Agent => app.motion.module_fx.agent.opacity(app.agent_enabled()),
+            SettingsPage::Extensions => app
+                .motion
+                .module_fx
+                .extensions
+                .opacity(app.extensions_enabled()),
             _ => 1.0,
         };
         let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
@@ -197,6 +207,22 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             draw_nav_row(app, frame, layout, page, row, full);
         });
     }
+}
+
+fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
+    let p = &app.palette;
+    let label = t!("settings-badge-beta");
+    let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+    let h = 18.0_f32.min((row.h - 4.0).max(14.0));
+    let w = text_w + 12.0;
+    let rect = Rect::new(x, row.y + (row.h - h) / 2.0, w, h);
+    if rect.right() > clip.right() {
+        return;
+    }
+    frame.rect_clipped(rect, p.group_bg, h / 2.0, clip);
+    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, h / 2.0);
+    frame.stroke(&outline, 1.0, p.border, clip);
+    ui_text_small(frame, app, rect.x + 6.0, rect, label, p.text_muted, clip);
 }
 
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（图标、文字）。
@@ -227,6 +253,7 @@ fn draw_nav_row(
         SettingsPage::Appearance => icons::appearance(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Editor => icons::code(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Agent => icons::brackets(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Extensions => icons::code(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text_muted, layout.nav),
         SettingsPage::General => icons::gear(frame, icon, p.text_muted, layout.nav),
@@ -234,8 +261,21 @@ fn draw_nav_row(
         SettingsPage::ImportExport => icons::import_export(frame, icon, p.text_muted, layout.nav),
     }
     let color = if current { p.text } else { p.text_muted };
-    let title = truncate_end(frame, page.title(), app.fonts.ui, (full.w - 38.0).max(0.0));
-    ui_text(frame, app, full.x + 32.0, full, &title, color, layout.nav);
+    let beta_reserve = if page == SettingsPage::Agent {
+        frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
+    } else {
+        0.0
+    };
+    let title = truncate_end(
+        frame,
+        page.title(),
+        app.fonts.ui,
+        (full.w - 38.0 - beta_reserve).max(0.0),
+    );
+    let end = ui_text(frame, app, full.x + 32.0, full, &title, color, layout.nav);
+    if page == SettingsPage::Agent {
+        draw_beta_badge(app, frame, end + 6.0, full, layout.nav);
+    }
 }
 
 /// 绘制标题「设置 › 外观」和右上角的关闭按钮；标题各段之间用箭头隔开，与状态栏中的路径样式相同。
@@ -268,13 +308,20 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             p.text,
             header,
         );
+        if !layout.searching && layout.page == SettingsPage::Agent {
+            let page_w = frame.measure(FontKind::Ui, size, page);
+            draw_beta_badge(app, frame, x + page_w + 10.0, header, header);
+        }
         return;
     }
     let title = t!("settings-title");
     let x = ui_text(frame, app, x, header, title, p.text_muted, header);
     let arrow = (x + 10.0, header.y + header.h / 2.0);
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
-    ui_text(frame, app, x + 20.0, header, page, p.text, header);
+    let end = ui_text(frame, app, x + 20.0, header, page, p.text, header);
+    if !layout.searching && layout.page == SettingsPage::Agent {
+        draw_beta_badge(app, frame, end + 8.0, header, header);
+    }
 
     let close = layout.close;
     let hovered = app.settings.hover == Some(SettingsPart::Close);
@@ -409,10 +456,15 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         p.text
     };
     let room = crate::layout::description_room(row.row, row.control);
+    let badge_reserve = if row.setting == Setting::ExperimentalAgent {
+        frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
+    } else {
+        0.0
+    };
     let max_label_width = if row.setting == Setting::KeySearch {
         (row.row.w - SETTINGS_INSET * 2.0 - 20.0).max(0.0)
     } else {
-        room
+        (room - badge_reserve).max(0.0)
     };
     let label = truncate_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
@@ -425,7 +477,10 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     match row.setting.control() {
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
-            ui_text(frame, app, x, top, &label, label_color, clip);
+            let end = ui_text(frame, app, x, top, &label, label_color, clip);
+            if row.setting == Setting::ExperimentalAgent {
+                draw_beta_badge(app, frame, end + 8.0, top, clip);
+            }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
                 // 更新：说明换成当前的状态，找到新版本时用强调色。
@@ -444,6 +499,10 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         } else {
                             t!("settings-agent-install-cli-missing")
                         }
+                    } else if setting == Setting::WorkspaceImageFolder
+                        && app.workspace_config_root().is_none()
+                    {
+                        t!("settings-workspace-image-folder-no-workspace")
                     } else if setting == Setting::WorkspaceConfig
                         && app.settings_workspace_config().is_none()
                     {
@@ -571,6 +630,29 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         label,
                         ButtonRole::Normal,
                         enabled,
+                        hovered,
+                    );
+                }
+                Setting::ExtensionsDirectory => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    draw_action_button(
+                        app,
+                        frame,
+                        row.control,
+                        t!("settings-extensions-open-dir"),
+                        ButtonRole::Normal,
+                        true,
+                        hovered,
+                    );
+                }
+                Setting::ExtensionsReload => {
+                    draw_action_button(
+                        app,
+                        frame,
+                        row.control,
+                        t!("settings-extensions-reload"),
+                        ButtonRole::Normal,
+                        true,
                         hovered,
                     );
                 }
@@ -751,6 +833,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             t!("settings-terminal-font-default"),
         ),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
+        Setting::WorkspaceImageFolder => (
+            app.panels.project_image_folder.clone(),
+            t!("settings-workspace-image-folder-placeholder"),
+        ),
         Setting::ImageFolder => (app.config.markdown_image_folder.clone(), "."),
         Setting::ImageName => (app.config.markdown_image_name.clone(), "image"),
         #[cfg(not(target_arch = "wasm32"))]

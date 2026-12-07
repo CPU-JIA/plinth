@@ -181,6 +181,13 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置 Markdown 字间距并写回配置；`None` 表示自动（跟随主题）。
+    pub(in crate::app) fn set_markdown_letter_spacing(&mut self, value: Option<f32>) {
+        self.config.markdown_letter_spacing = value;
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置 Markdown 编辑窗口内容宽度并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_content_width(&mut self, value: Option<u16>) {
         self.config.markdown_content_width = value;

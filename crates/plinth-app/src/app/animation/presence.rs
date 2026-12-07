@@ -85,6 +85,8 @@ pub struct ModuleFx {
     pub terminal: Presence,
     /// 设置分类栏中的「连接 Agent」一项：随实验性 Agent 开关出现、消失。
     pub agent: Presence,
+    /// 设置分类栏中的「扩展」一项：随实验性扩展开关出现、消失。
+    pub extensions: Presence,
     /// 标签栏右端「源代码 / 分栏 / 预览」三个按钮的显示状态。
     pub preview: Presence,
     /// 最近一帧绘制时三个按钮中选中的模式，供切换到不可预览的文件后按钮收起的动画使用。
@@ -98,21 +100,24 @@ impl ModuleFx {
     pub fn moving(&self) -> bool {
         self.terminal.moving()
             || self.agent.moving()
+            || self.extensions.moving()
             || self.preview.moving()
             || self.browser.moving()
     }
 }
 
 impl App {
-    /// 每帧绘制前调用：与上一帧比较终端开关、Agent 开关、预览切换和「在浏览器中打开」是否出现或消失。
+    /// 每帧绘制前调用：与上一帧比较终端开关、Agent 开关、扩展开关、预览切换和「在浏览器中打开」是否出现或消失。
     pub(in crate::app) fn track_modules(&mut self) {
         let terminal = self.terminal_enabled();
         let agent = self.agent_enabled();
+        let extensions = self.extensions_enabled();
         let preview = self.preview_switch_available();
         let browser = self.browser_page().is_some();
         let fx = &self.motion.module_fx;
         let changed = fx.terminal.shown != terminal
             || fx.agent.shown != agent
+            || fx.extensions.shown != extensions
             || fx.preview.shown != preview
             || fx.browser.shown != browser;
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
@@ -124,6 +129,7 @@ impl App {
         let fx = &mut self.motion.module_fx;
         fx.terminal.track(terminal, clock);
         fx.agent.track(agent, clock);
+        fx.extensions.track(extensions, clock);
         fx.preview.track(preview, clock);
         fx.browser.track(browser, clock);
         if !preview && !fx.preview.moving() {

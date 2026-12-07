@@ -92,6 +92,16 @@ pub fn themes_dir() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("themes"))
 }
 
+/// 返回用户可安装扩展的目录。
+pub fn extensions_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("extensions"))
+}
+
+/// 返回扩展启用状态、授权快照与配置的文件路径。
+pub fn extensions_state_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("extensions-state.json"))
+}
+
 /// 返回 plinth 的本机状态目录：便携版为便携数据目录（见 [`portable_dir`]），否则为用户目录中的状态
 /// 目录（[`user_state_dir`]）；无法确定用户目录时返回 `None`。
 pub(crate) fn state_dir() -> Option<PathBuf> {

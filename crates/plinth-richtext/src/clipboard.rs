@@ -335,6 +335,98 @@ pub fn plan_paste_text(
         .or_else(|| plan_paste_tsv(selection, spot, content, live))
 }
 
+/// Planned replacement for pasting structured Markdown content (e.g., dedented lists).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastePlan {
+    /// Bytes immediately before the caret on the current line to remove before inserting `text`.
+    pub replace_before: usize,
+    /// Normalized Markdown text to insert.
+    pub text: String,
+}
+
+fn is_markdown_list_block(text: &str) -> bool {
+    let mut lines = text
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty());
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let trimmed = first.trim_start_matches([' ', '\t']);
+    if enter::list_prefix(trimmed).is_none() {
+        return false;
+    }
+    let base_indent = first.len() - trimmed.len();
+    lines.all(|line| {
+        let rest = line.trim_start_matches([' ', '\t']);
+        let indent = line.len() - rest.len();
+        indent > base_indent || enter::list_prefix(rest).is_some()
+    })
+}
+
+fn dedent_common_indent(text: &str) -> String {
+    let min_indent = text
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.bytes().take_while(|&b| b == b' ' || b == b'\t').count())
+        .min()
+        .unwrap_or(0);
+    if min_indent == 0 {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    for (i, segment) in text.split_inclusive('\n').enumerate() {
+        let _ = i;
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        let stripped = if line.trim().is_empty() {
+            line
+        } else {
+            line.get(min_indent..).unwrap_or(line)
+        };
+        out.push_str(stripped);
+        if segment.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Normalize pasting a Markdown list onto a blank/continuation line or empty list item so it stays
+/// at level-1 (preserving internal sub-item nesting).
+pub fn plan_paste_list(selection: Selection, spot: &PasteSpot, content: &str) -> Option<PastePlan> {
+    if !selection.is_empty() || !spot.after.trim().is_empty() || !is_markdown_list_block(content) {
+        return None;
+    }
+    let normalized = dedent_common_indent(content);
+    let whitespace_only_before = spot.before.trim().is_empty() && !spot.before.is_empty();
+    let empty_marker_before = enter::list_prefix(&spot.before).is_some_and(|m| {
+        spot.before[m.end..].trim().is_empty()
+            && (spot.blank_above || enter::margins(&spot.before).1 == 0)
+    });
+    if whitespace_only_before || empty_marker_before {
+        let replace_before = spot.before.len();
+        let needs_leading_newline =
+            whitespace_only_before && !spot.blank_above && !normalized.starts_with('\n');
+        let text = if needs_leading_newline {
+            format!("\n{normalized}")
+        } else {
+            normalized
+        };
+        return Some(PastePlan {
+            replace_before,
+            text,
+        });
+    }
+    if spot.before.is_empty() && normalized != content {
+        return Some(PastePlan {
+            replace_before: 0,
+            text: normalized,
+        });
+    }
+    None
+}
+
 /// 规划在正文中粘贴剪贴板 HTML 时的 Markdown 转换与块级分隔。
 pub fn plan_paste_html(
     spot: &PasteSpot,
@@ -342,6 +434,17 @@ pub fn plan_paste_html(
     has_plain: bool,
     live: bool,
 ) -> Option<String> {
+    plan_paste_html_action(spot, html, has_plain, live).map(|plan| plan.text)
+}
+
+/// Plan pasting clipboard HTML, including stripping residual leading whitespace on blank continuation
+/// lines before block/list inserts.
+pub fn plan_paste_html_action(
+    spot: &PasteSpot,
+    html: &str,
+    has_plain: bool,
+    live: bool,
+) -> Option<PastePlan> {
     let converted = from_html(html);
     let body = converted.text.trim_end();
     if body.is_empty() || (!converted.rich && has_plain) {
@@ -354,7 +457,10 @@ pub fn plan_paste_html(
             .split_once(". ")
             .is_some_and(|(n, _)| n.chars().all(|c| c.is_ascii_digit()));
     if !body.contains('\n') && !starts_block {
-        return Some(body.to_owned());
+        return Some(PastePlan {
+            replace_before: 0,
+            text: body.to_owned(),
+        });
     }
     let end_in_prose = live
         && spot.after.trim().is_empty()
@@ -363,7 +469,22 @@ pub fn plan_paste_html(
             .next_back()
             .is_some_and(|line| line.starts_with('|') && line.ends_with('|'))
         && matches!(markdown::parse(body).blocks.last(), Some(Block::Table(..)));
-    Some(spot.block(&converted.text, end_in_prose))
+    if spot.before.trim().is_empty() && !spot.before.is_empty() && is_markdown_list_block(body) {
+        let normalized = dedent_common_indent(&converted.text);
+        let text = if spot.blank_above {
+            normalized
+        } else {
+            format!("\n{normalized}")
+        };
+        return Some(PastePlan {
+            replace_before: spot.before.len(),
+            text,
+        });
+    }
+    Some(PastePlan {
+        replace_before: 0,
+        text: spot.block(&converted.text, end_in_prose),
+    })
 }
 
 /// 跨行（或插入含换行的内容）替换/删除选区时，修复两端未被完全覆盖的简单强调标记
@@ -811,5 +932,41 @@ mod tests {
 
         let html = plan_paste_html(&spot, "<strong>重点</strong>", true, true);
         assert_eq!(html.as_deref(), Some("**重点**"));
+    }
+
+    #[test]
+    fn paste_list_on_blank_or_continuation_or_empty_marker_stays_level_one() {
+        // 1. Continuation/indented blank line after a list item: `- item 1\n\n  |`
+        let spot_indented_blank = PasteSpot {
+            before: "  ".to_owned(),
+            after: String::new(),
+            blank_above: true,
+        };
+        let plan = plan_paste_list(Selection::point(12), &spot_indented_blank, "- a\n- b")
+            .expect("should normalize indented blank line");
+        assert_eq!(plan.replace_before, 2);
+        assert_eq!(plan.text, "- a\n- b");
+
+        // 2. Empty top-level list marker `- |`
+        let spot_empty_marker = PasteSpot {
+            before: "- ".to_owned(),
+            after: String::new(),
+            blank_above: false,
+        };
+        let plan = plan_paste_list(Selection::point(10), &spot_empty_marker, "- a\n- b")
+            .expect("should replace empty top-level list marker");
+        assert_eq!(plan.replace_before, 2);
+        assert_eq!(plan.text, "- a\n- b");
+
+        // 3. Copied indented list pasted onto col-0 blank line preserves sub-nesting at level-1.
+        let spot_col0 = PasteSpot {
+            before: String::new(),
+            after: String::new(),
+            blank_above: true,
+        };
+        let plan = plan_paste_list(Selection::point(10), &spot_col0, "  - a\n    - sub\n  - b")
+            .expect("should dedent common indent");
+        assert_eq!(plan.replace_before, 0);
+        assert_eq!(plan.text, "- a\n  - sub\n- b");
     }
 }

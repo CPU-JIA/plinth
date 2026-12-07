@@ -102,7 +102,12 @@ impl App {
 
     /// 改用键位方案 `preset`；改过的键保留。
     pub(in crate::app) fn set_keymap_preset(&mut self, preset: Preset) {
-        if keymap::current_preset() == preset {
+        let was_ext = keymap::is_extension_keymap_active();
+        if was_ext {
+            self.extensions.state.active_keymap = None;
+            self.extensions.save_state();
+        }
+        if !was_ext && keymap::current_preset() == preset {
             return;
         }
         self.config.keymap = Some(preset.key().to_owned());
@@ -119,10 +124,18 @@ impl App {
         self.reinstall_keymap();
     }
 
-    /// 按配置重新安装键位表。
-    fn reinstall_keymap(&mut self) {
-        for problem in keymap::install_from(&self.config) {
-            eprintln!("plinth: {problem}");
+    /// 按配置重新安装键位表（若启用扩展键位方案则叠加上层）。
+    pub(in crate::app) fn reinstall_keymap(&mut self) {
+        if let Some((base, layer, title)) = self.active_extension_keymap_layer() {
+            let (custom, problems) = Custom::from_config(&self.config.shortcuts);
+            for problem in problems {
+                eprintln!("plinth: {problem}");
+            }
+            keymap::install_with_layer(base, Some(&layer), Some(title), &custom);
+        } else {
+            for problem in keymap::install_from(&self.config) {
+                eprintln!("plinth: {problem}");
+            }
         }
         self.keymap_changed();
     }

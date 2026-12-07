@@ -560,6 +560,7 @@ fn saving_from_the_close_prompt_formats_too() {
     let dir = format_folder("format-close-save");
     std::fs::write(dir.join("src/lib.rs"), "fn a() {\n  b();\n}\n").unwrap();
     let mut app = app_with(&dir, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     use_reindent(&mut app, &dir);
     app.config.format_on_save = Some(true);
     let on_disk = |name: &str| std::fs::read_to_string(dir.join("src").join(name)).unwrap();

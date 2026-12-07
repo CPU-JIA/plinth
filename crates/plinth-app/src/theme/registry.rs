@@ -21,6 +21,8 @@ pub(crate) type ThemeLoadErrors = Vec<(Option<String>, String)>;
 pub(crate) struct ThemeRegistry {
     // 菜单命令使用稳定索引。失效主题保留索引，已经打开的菜单不会误选另一主题。
     custom: Vec<(String, Option<Arc<Theme>>)>,
+    /// 来自已启用 L0 扩展的主题包（放在用户主题之后）。
+    extension_themes: Vec<Arc<Theme>>,
     #[cfg(not(target_arch = "wasm32"))]
     _watcher: Option<notify::RecommendedWatcher>,
 }
@@ -45,7 +47,16 @@ impl ThemeRegistry {
         &BUILTINS[usize::from(dark)]
     }
 
+    pub(crate) fn set_extension_themes(&mut self, themes: Vec<Arc<Theme>>) {
+        self.extension_themes = themes;
+    }
+
+    pub(crate) fn is_user_theme_index(&self, index: usize) -> bool {
+        index < self.custom.len()
+    }
+
     pub(crate) fn custom_entries(&self, dark: bool) -> impl Iterator<Item = (usize, &Arc<Theme>)> {
+        let base = self.custom.len();
         self.custom
             .iter()
             .enumerate()
@@ -55,10 +66,21 @@ impl ThemeRegistry {
                     .filter(|theme| theme.variant(dark).is_some())
                     .map(|theme| (i, theme))
             })
+            .chain(
+                self.extension_themes
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, theme)| theme.variant(dark).is_some())
+                    .map(move |(i, theme)| (base + i, theme)),
+            )
     }
 
     pub(crate) fn custom_by_index(&self, index: usize) -> Option<&Arc<Theme>> {
-        self.custom.get(index).and_then(|(_, theme)| theme.as_ref())
+        if let Some((_, theme)) = self.custom.get(index) {
+            return theme.as_ref();
+        }
+        self.extension_themes
+            .get(index.saturating_sub(self.custom.len()))
     }
 
     pub(crate) fn find_custom(&self, id: &str) -> Option<&Arc<Theme>> {
@@ -66,11 +88,12 @@ impl ThemeRegistry {
             .iter()
             .find(|(key, _)| key == id)
             .and_then(|(_, theme)| theme.as_ref())
+            .or_else(|| self.extension_themes.iter().find(|t| t.meta.id == id))
     }
 
     pub(crate) fn select(&self, id: Option<&str>, dark: bool) -> Arc<Theme> {
         if let Some(id) = id
-            && let Some((_, Some(theme))) = self.custom.iter().find(|(key, _)| key == id)
+            && let Some(theme) = self.find_custom(id)
             && theme.variant(dark).is_some()
         {
             return Arc::clone(theme);

@@ -153,6 +153,8 @@ pub enum MenuCommand {
     ShortcutReset,
     /// 「快捷键」页：改用一个键位方案。
     KeymapPreset(crate::keymap::Preset),
+    /// 设置快捷键页中「键位方案」菜单的扩展键位方案（下标指向 `ExtensionRegistry::keymaps`）。
+    ExtensionKeymap(usize),
     /// 「快捷键」页：恢复全部命令的默认快捷键。
     ResetAllShortcuts,
     /// 在文件树中显示并选中该文件。
@@ -186,9 +188,6 @@ pub enum MenuCommand {
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
-    /// 设置中「自动保存」菜单的一项，参数为
-    /// [`AutoSave::ALL`](plinth_config::AutoSave::ALL) 中的序号（从 0 起）。
-    AutoSave(usize),
     /// 设置中「同步冲突策略」菜单的一项，参数为
     /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
     SyncConflictPolicy(usize),
@@ -197,6 +196,8 @@ pub enum MenuCommand {
     ExportPdfPageSize(usize),
     ExportMarkdownFrontMatter(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
+    /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
+    SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
     /// 设置中「默认 Shell」菜单的一项：`None` 为系统默认，`Some(i)` 为检测到的第 `i` 个 shell
     /// （从 0 起）。
@@ -399,6 +400,7 @@ impl MenuCommand {
             MenuCommand::ShortcutRemove => t!("menu-shortcut-remove"),
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
             MenuCommand::KeymapPreset(preset) => preset.title(),
+            MenuCommand::ExtensionKeymap(_) => "",
             MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
@@ -468,10 +470,8 @@ impl MenuCommand {
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
+            MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
-            MenuCommand::AutoSave(i) => plinth_config::AutoSave::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::auto_save_label(choice)),
             MenuCommand::SyncConflictPolicy(i) => plinth_config::SyncConflictPolicy::ALL
                 .get(i)
                 .map_or("", |&choice| {
@@ -496,9 +496,9 @@ impl MenuCommand {
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
             | MenuCommand::LineHeight(None)
+            | MenuCommand::LetterSpacing(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::LetterSpacing(None) => t!("settings-letter-spacing-default"),
             MenuCommand::LineHeight(Some(_))
             | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
@@ -724,8 +724,6 @@ pub enum MenuTarget {
     Whitespace,
     /// 设置的编辑器页中的「拖入目录」。
     DropFolder,
-    /// 设置的「文件与同步」页中的「自动保存」。
-    AutoSave,
     /// 设置的「文件与同步」页中的「同步冲突策略」。
     SyncConflictPolicy,
     /// Active export preset dropdown in Import & Export settings.

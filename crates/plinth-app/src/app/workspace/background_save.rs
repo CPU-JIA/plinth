@@ -41,7 +41,7 @@ impl Default for BackgroundSaves {
 
 impl App {
     /// 文档 `id` 是否正在后台保存。
-    pub(in crate::app) fn saving(&self, id: DocumentId) -> bool {
+    pub(crate) fn saving(&self, id: DocumentId) -> bool {
         self.disk.saves.running.contains(&id)
     }
 
@@ -113,6 +113,7 @@ impl App {
         let path = doc.path.clone();
         match doc.finish_save(saved) {
             Ok(()) => {
+                self.mark_document_saved(id);
                 if !quiet && !self.writing_workspace() {
                     self.flash(plinth_i18n::t!("workspace-saved", name = name));
                 }

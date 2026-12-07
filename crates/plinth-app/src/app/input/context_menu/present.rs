@@ -289,9 +289,12 @@ impl App {
         );
         let entries = match &target {
             #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::CustomTheme(_) => vec![
+            MenuTarget::CustomTheme(index) => vec![
                 MenuEntry::Item(MenuCommand::RevealTheme, true),
-                MenuEntry::Item(MenuCommand::RemoveTheme, true),
+                MenuEntry::Item(
+                    MenuCommand::RemoveTheme,
+                    self.themes.is_user_theme_index(*index),
+                ),
             ],
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(target, MenuTarget::DarkTheme);
@@ -331,16 +334,23 @@ impl App {
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
-            MenuTarget::SettingsLanguage => plinth_i18n::LocaleChoice::ALL
-                .into_iter()
-                .map(|choice| MenuEntry::Item(MenuCommand::SettingsLanguage(choice), true))
-                .collect(),
+            MenuTarget::SettingsLanguage => {
+                let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
+                    .into_iter()
+                    .map(|choice| MenuEntry::Item(MenuCommand::SettingsLanguage(choice), true))
+                    .collect();
+                if self.extensions_enabled() && !self.extensions.localizations.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                    entries
+                        .extend((0..self.extensions.localizations.len()).map(|i| {
+                            MenuEntry::Item(MenuCommand::SettingsExternalLocale(i), true)
+                        }));
+                }
+                entries
+            }
             MenuTarget::OpenFolderMode => crate::layout::OPEN_FOLDER_OPTIONS
                 .into_iter()
                 .map(|choice| MenuEntry::Item(MenuCommand::OpenFolderMode(choice), true))
-                .collect(),
-            MenuTarget::AutoSave => (0..plinth_config::AutoSave::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
                 .collect(),
             MenuTarget::SyncConflictPolicy => (0..plinth_config::SyncConflictPolicy::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SyncConflictPolicy(i), true))
@@ -652,7 +662,19 @@ impl App {
             }
             MenuTarget::Keymap => {
                 let customized = !self.config.shortcuts.is_empty();
-                keymap_menu(customized)
+                let mut entries = keymap_menu(customized);
+                if self.extensions_enabled() && !self.extensions.keymaps.is_empty() {
+                    // 插入在「恢复全部默认」之前的分隔线位置。
+                    let insert_at = entries.len().saturating_sub(2);
+                    let extra: Vec<MenuEntry> = std::iter::once(MenuEntry::Separator)
+                        .chain(
+                            (0..self.extensions.keymaps.len())
+                                .map(|i| MenuEntry::Item(MenuCommand::ExtensionKeymap(i), true)),
+                        )
+                        .collect();
+                    entries.splice(insert_at..insert_at, extra);
+                }
+                entries
             }
             &MenuTarget::Shortcut(action) => {
                 let has_keys = !self.current_keys(action).is_empty();
@@ -701,7 +723,6 @@ impl App {
                 | MenuTarget::DropFolder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
-                | MenuTarget::AutoSave
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
@@ -719,7 +740,6 @@ impl App {
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
             MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
-            MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),

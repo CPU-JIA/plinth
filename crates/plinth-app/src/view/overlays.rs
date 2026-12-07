@@ -567,8 +567,38 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
+    let builtin_len = crate::app::palette().len();
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(&action) = crate::app::palette().get(app.overlays.picker.hits[i]) else {
+        let hit = app.overlays.picker.hits[i];
+        let Some(&action) = crate::app::palette().get(hit) else {
+            let Some(tpl) = app
+                .extensions
+                .templates
+                .get(hit.saturating_sub(builtin_len))
+            else {
+                continue;
+            };
+            let row = parts.row(i, scroll);
+            let clip = row.intersect(list);
+            draw_pick_row(app, frame, row, i, clip);
+            let marked = app.palette_matched(&tpl.title);
+            let at = (row.x + PICKER_TEXT_X, row);
+            let x = marked_label(
+                frame,
+                app,
+                app.fonts.ui,
+                at,
+                &tpl.title,
+                &marked,
+                p.text,
+                clip,
+            );
+            let sub = t!("palette-template-label", id = tpl.extension_id.as_str());
+            let room = (row.right() - 14.0 - x - 8.0).max(0.0);
+            if room > 20.0 {
+                let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
+                ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
+            }
             continue;
         };
         let row = parts.row(i, scroll);

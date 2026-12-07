@@ -8,7 +8,7 @@ use crate::app::TabHit;
 /// Use path history in writing windows and tabs in multi-document windows.
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
-        if app.writing_workspace() && app.editor.documents.len() <= 1 {
+        if app.writing_workspace() && !app.persistent_tabs() && app.editor.documents.len() <= 1 {
             app.tabs = Default::default();
             draw_workspace_history(app, frame);
         } else {
@@ -198,10 +198,14 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
         end = ui_text(frame, app, end, pill, ext, p.text_dim, bar);
     }
     if dirty {
-        let dot_color = if p.dark {
-            Color::hex(0x60A5FA)
+        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+            if p.dark {
+                Color::hex(0x60A5FA)
+            } else {
+                Color::hex(0x3B82F6)
+            }
         } else {
-            Color::hex(0x3B82F6)
+            p.text_dim.alpha(0.55)
         };
         let dot = Rect::new(end + 5.0, cy - 2.75, 5.5, 5.5);
         frame.rect_clipped(dot, dot_color, 2.75, bar);
@@ -727,8 +731,13 @@ fn draw_tab(
 
     let close = tab_close(tab);
     if doc.is_dirty() && !hovered {
+        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+            p.modified_dot
+        } else {
+            p.text_dim.alpha(0.6)
+        };
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
-        frame.rect_clipped(dot, p.modified_dot, 3.0, view);
+        frame.rect_clipped(dot, dot_color, 3.0, view);
     } else if hovered || active {
         draw_tab_close(
             frame,

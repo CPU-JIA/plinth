@@ -482,6 +482,7 @@ pub fn reparse_list_items_local(
             return None;
         }
         let meta = items[index].meta.as_ref()?;
+        let blank_lines_before = items[index].blank_lines_before;
         let start = base + meta.range.start;
         let leaf_index = doc.leaves.partition_point(|leaf| leaf.range.end <= start);
         let previous = doc.leaves.get(leaf_index)?;
@@ -514,6 +515,7 @@ pub fn reparse_list_items_local(
             return None;
         };
         let mut item = item.clone();
+        item.blank_lines_before = blank_lines_before;
         let shift = (start - base) as isize;
         shift_item(&mut item, shift);
         if new_end - start != raw.trim_end_matches(['\r', '\n']).len()

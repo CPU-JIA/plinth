@@ -300,7 +300,7 @@ impl Cx<'_, '_> {
 
         Flow {
             height: card_h + 12.0,
-            first_baseline: None,
+            ..Flow::default()
         }
     }
 

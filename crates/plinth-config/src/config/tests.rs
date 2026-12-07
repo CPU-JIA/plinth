@@ -257,7 +257,7 @@ fn round_trips_through_json() {
         ui_zoom: Some(150),
         ui_native_title_bar: Some(true),
         ui_animations: Some(false),
-        ui_perf_hud: Some(true),
+        ui_persistent_tabs: Some(true),
         smooth_scrolling: Some(false),
         ui_font_weight: Some(500),
         tab_width: Some(8),
@@ -335,6 +335,7 @@ fn round_trips_through_json() {
         attribution_enabled: Some(true),
         attribution_show_highlights: Some(false),
         experimental_agent: Some(true),
+        experimental_extensions: Some(true),
         import_localize_images: Some(false),
         import_open_after: Some(false),
         export_pdf_page_size: Some(PdfPageSize::A5),
@@ -600,6 +601,20 @@ fn experimental_agent_defaults_to_none_and_is_rejected_in_project_config() {
 }
 
 #[test]
+fn experimental_extensions_defaults_to_none_and_is_rejected_in_project_config() {
+    assert_eq!(Config::default().experimental_extensions, None);
+
+    let (parsed, problems) = Config::parse(r#"{"experimental": {"extensions": true}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.experimental_extensions, Some(true));
+    assert!(parsed.to_json().contains("\"extensions\""));
+
+    let (project, problems) = Config::parse_project(r#"{"experimental": {"extensions": true}}"#);
+    assert_eq!(project.experimental_extensions, None);
+    assert!(!problems.is_empty());
+}
+
+#[test]
 fn import_and_export_settings_round_trip_and_reject_invalid_values() {
     let raw = r#"{
         "import": {
@@ -641,4 +656,43 @@ fn import_and_export_settings_round_trip_and_reject_invalid_values() {
     let (project, problems) = Config::parse_project(r#"{"export": {"pdfPageSize": "a4"}}"#);
     assert_eq!(project.export_pdf_page_size, None);
     assert!(!problems.is_empty());
+}
+
+#[test]
+fn legacy_perf_hud_is_ignored_silently_and_not_serialized() {
+    let (parsed, problems) = Config::parse(r#"{"ui": {"perfHud": true, "persistentTabs": true}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.ui_persistent_tabs, Some(true));
+    let json = parsed.to_json();
+    assert!(!json.contains("perfHud"));
+    assert!(json.contains("persistentTabs"));
+}
+
+#[test]
+fn project_markdown_image_folder_round_trips_and_preserves_other_keys() {
+    let dir = std::env::temp_dir().join(format!("plinth-proj-img-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".plinth")).unwrap();
+    std::fs::write(
+        dir.join(".plinth/config.json"),
+        "{\n  \"attribution\": {\n    \"enabled\": true\n  }\n}\n",
+    )
+    .unwrap();
+
+    Config::save_project_image_folder(&dir, Some("assets/images")).unwrap();
+    let (loaded, problems) = Config::load_project(&dir).expect("project config should exist");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(loaded.attribution_enabled, Some(true));
+    assert_eq!(
+        loaded.markdown_image_folder.as_deref(),
+        Some("assets/images")
+    );
+
+    Config::save_project_image_folder(&dir, None).unwrap();
+    let (cleared, problems) = Config::load_project(&dir).expect("project config should exist");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(cleared.attribution_enabled, Some(true));
+    assert_eq!(cleared.markdown_image_folder, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

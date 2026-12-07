@@ -429,7 +429,17 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.markdown_paragraph_gap(), 1.25);
     app.settings_open_menu(Setting::LetterSpacing);
     assert!(app.menu_checked(MenuCommand::LetterSpacing(None)));
-    app.run_menu_command(MenuCommand::LetterSpacing(Some(3)));
+    assert_eq!(
+        app.settings_popup_label(Setting::LetterSpacing),
+        "自动（跟随主题）"
+    );
+    app.run_menu_command(MenuCommand::LetterSpacing(Some(2))); // 0 em explicit override
+    assert_eq!(app.config.markdown_letter_spacing, Some(0.0));
+    assert_eq!(app.settings_popup_label(Setting::LetterSpacing), "0 em");
+    app.settings_open_menu(Setting::LetterSpacing);
+    assert!(!app.menu_checked(MenuCommand::LetterSpacing(None)));
+    assert!(app.menu_checked(MenuCommand::LetterSpacing(Some(2))));
+    app.run_menu_command(MenuCommand::LetterSpacing(Some(4))); // +0.04 em
     assert_eq!(app.config.markdown_letter_spacing, Some(0.04));
 
     app.close_settings();
@@ -464,6 +474,27 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.config.markdown_custom_font_size, Some(false));
     assert_eq!(app.markdown_line_height(), plinth_typeset::BODY_LINE);
     assert_eq!(app.markdown_paragraph_gap(), plinth_typeset::PARAGRAPH_GAP);
+
+    // 自定义主题中的字间距在默认「自动（跟随主题）」时生效，且可被显式 0 em 覆盖。
+    let themes_root = dir.join("themes");
+    let custom_dir = themes_root.join("custom.letter");
+    std::fs::create_dir_all(&custom_dir).unwrap();
+    let theme_toml = include_str!("../../../../../../examples/themes/plinth.ash/theme.toml")
+        .replace("plinth.ash", "custom.letter")
+        .replace("Plinth Ash", "Custom Letter")
+        .replace("[typography]\n", "[typography]\nletter_spacing = 0.06\n");
+    std::fs::write(custom_dir.join("theme.toml"), theme_toml).unwrap();
+    assert!(app.themes.scan(&themes_root).is_empty());
+    app.config.light_theme = Some("custom.letter".into());
+    app.apply_theme(ThemeChoice::Light);
+    assert!((app.markdown_letter_spacing() - 0.06).abs() < 0.0005);
+    assert_eq!(
+        app.settings_popup_label(Setting::LetterSpacing),
+        "自动（跟随主题）"
+    );
+    app.set_markdown_letter_spacing(Some(0.0));
+    assert_eq!(app.markdown_letter_spacing(), 0.0);
+    assert_eq!(app.settings_popup_label(Setting::LetterSpacing), "0 em");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

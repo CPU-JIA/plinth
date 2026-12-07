@@ -248,6 +248,59 @@ impl App {
         applied
     }
 
+    /// 插入扩展 `/` 片段 `body`（支持 `$0` 或 `\u{1}` 光标占位），作为单步撤销事务执行。
+    pub(super) fn apply_snippet(&mut self, body: &str, inline: bool, start: usize) -> bool {
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        let id = doc.id;
+        doc.begin_undo_group();
+        let caret = doc.selection.head;
+        doc.selection = plinth_core::Selection::new(start, caret);
+        self.run_source_edit(plinth_editor::Command::Insert(String::new()));
+
+        let text = if body.contains(CARET) {
+            body.to_owned()
+        } else if let Some(pos) = body.find("$0") {
+            let mut replaced = String::with_capacity(body.len());
+            replaced.push_str(&body[..pos]);
+            replaced.push(CARET);
+            replaced.push_str(&body[pos + 2..]);
+            replaced
+        } else {
+            body.to_owned()
+        };
+
+        let at = text.find(CARET).unwrap_or(text.len());
+        let plain = text.replace(CARET, "");
+        let caret_offset = text[..at].chars().count();
+
+        let applied = if inline {
+            let cur = self.editor.active().map_or(0, |d| d.selection.head);
+            self.run(plinth_editor::Command::Insert(plain));
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = plinth_core::Selection::point(cur + caret_offset);
+            }
+            true
+        } else if let Some((line, _, _)) = self.selected_lines()
+            && let Some(rope) = self.editor.active().and_then(|d| d.text().rope())
+        {
+            let content = line_text(rope, line);
+            match content.trim().is_empty() {
+                true => self.replace_lines(line, line, &plain, caret_offset..caret_offset),
+                false => self.insert_below(line, &plain, caret_offset),
+            }
+            true
+        } else {
+            false
+        };
+
+        if let Some(doc) = self.editor.document_mut(id) {
+            doc.end_undo_group();
+        }
+        applied
+    }
+
     fn apply_slash(&mut self, command: Slash, start: usize) -> bool {
         let Some(doc) = self.editor.active_mut() else {
             return false;

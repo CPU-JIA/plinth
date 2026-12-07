@@ -8,6 +8,14 @@ use plinth_render::Rect;
 
 use super::types::{Point, line_box};
 
+/// What owns a [`BlankGap`] in the laid-out document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GapOwner {
+    BeforeBlock(usize),
+    InBlock(usize),
+    Trailing,
+}
+
 /// 一段连续可编辑空行，按行高均分命中与光标槽位并保留真实源码偏移。
 struct BlankGap {
     top: f32,
@@ -15,10 +23,8 @@ struct BlankGap {
     offsets: Range<usize>,
     /// 各空行在换行符之前已有的水平空白字节数（用于支持空行上键入空格）。
     row_cols: Vec<usize>,
-    /// 位于该顶层块之前；文末空行为 `None`。
-    before_block: Option<usize>,
-    /// 是否位于文档末尾（下方没有后续块，末行光标可按正文完整高度绘制）。
-    trailing: bool,
+    /// Owning block/edge for this gap.
+    owner: GapOwner,
 }
 
 impl BlankGap {
@@ -28,8 +34,7 @@ impl BlankGap {
         rope: Option<&ropey::Rope>,
         top: f32,
         height: f32,
-        before_block: Option<usize>,
-        trailing: bool,
+        owner: GapOwner,
     ) -> Self {
         let count = offsets.len() - 1;
         let row = height / count as f32;
@@ -54,8 +59,7 @@ impl BlankGap {
             row,
             offsets,
             row_cols,
-            before_block,
-            trailing,
+            owner,
         }
     }
 
@@ -68,16 +72,25 @@ impl BlankGap {
 pub(super) struct BlankGaps {
     gaps: Vec<BlankGap>,
     offsets: Arc<[usize]>,
+    in_offsets: Arc<[usize]>,
     space_width: f32,
 }
 
 impl BlankGaps {
     /// 使用解析得到的空行偏移表与空格宽度构造空的空行槽集合。
-    pub(super) fn new(offsets: Arc<[usize]>, space_width: f32) -> Self {
+    pub(super) fn new(offsets: Arc<[usize]>, in_offsets: Arc<[usize]>, space_width: f32) -> Self {
         Self {
             gaps: Vec::new(),
             offsets,
+            in_offsets,
             space_width,
+        }
+    }
+
+    fn slice_for(&self, gap: &BlankGap) -> &[usize] {
+        match gap.owner {
+            GapOwner::InBlock(_) => &self.in_offsets[gap.offsets.clone()],
+            GapOwner::BeforeBlock(_) | GapOwner::Trailing => &self.offsets[gap.offsets.clone()],
         }
     }
 
@@ -89,49 +102,79 @@ impl BlankGaps {
         rope: Option<&ropey::Rope>,
         top: f32,
         height: f32,
-        before_block: Option<usize>,
-        trailing: bool,
+        owner: GapOwner,
     ) {
-        self.gaps.push(BlankGap::new(
-            offsets,
-            &self.offsets,
-            rope,
-            top,
-            height,
-            before_block,
-            trailing,
-        ));
+        let all = match owner {
+            GapOwner::InBlock(_) => &*self.in_offsets,
+            GapOwner::BeforeBlock(_) | GapOwner::Trailing => &*self.offsets,
+        };
+        self.gaps
+            .push(BlankGap::new(offsets, all, rope, top, height, owner));
     }
 
     /// 判断新解析的 `blank` 空行索引结构是否与当前空行槽完全一致，以决定能否走单块就地平移快路径。
     pub(super) fn matches_layout(&self, blank: &BlankRows) -> bool {
-        if blank.offsets().len() != self.offsets.len() {
+        if blank.offsets().len() != self.offsets.len()
+            || blank.in_offsets().len() != self.in_offsets.len()
+        {
             return false;
         }
+        let mut in_counts: Vec<(usize, usize)> = Vec::new();
         for gap in &self.gaps {
-            let expected = match gap.before_block {
-                Some(b) => blank.before(b),
-                None => blank.after(),
-            };
-            if gap.offsets != expected {
-                return false;
+            match gap.owner {
+                GapOwner::BeforeBlock(b) => {
+                    if gap.offsets != blank.before(b) {
+                        return false;
+                    }
+                }
+                GapOwner::Trailing => {
+                    if gap.offsets != blank.after() {
+                        return false;
+                    }
+                }
+                GapOwner::InBlock(b) => {
+                    let seen = match in_counts.iter_mut().find(|(block, _)| *block == b) {
+                        Some((_, count)) => {
+                            let idx = *count;
+                            *count += 1;
+                            idx
+                        }
+                        None => {
+                            in_counts.push((b, 1));
+                            0
+                        }
+                    };
+                    if blank.in_block(b).nth(seen).as_ref() != Some(&gap.offsets) {
+                        return false;
+                    }
+                }
             }
         }
         true
     }
 
     /// 块级单步编辑完成后，按各块高度变化同步平移其后的空行槽，并更新最新解析的空行偏移表。
-    pub(super) fn commit_edit(&mut self, block_shifts: &[(usize, f32)], offsets: Arc<[usize]>) {
+    pub(super) fn commit_edit(
+        &mut self,
+        block_shifts: &[(usize, f32)],
+        offsets: Arc<[usize]>,
+        in_offsets: Arc<[usize]>,
+    ) {
         for &(block, dy) in block_shifts {
             if dy.abs() > 0.0 {
                 for gap in &mut self.gaps {
-                    if gap.before_block.is_none_or(|b| b > block) {
+                    let after = match gap.owner {
+                        GapOwner::BeforeBlock(b) | GapOwner::InBlock(b) => b > block,
+                        GapOwner::Trailing => true,
+                    };
+                    if after {
                         gap.top += dy;
                     }
                 }
             }
         }
         self.offsets = offsets;
+        self.in_offsets = in_offsets;
     }
 
     /// 命中内容坐标 `(x, y)` 处的空行原文字节偏移。
@@ -142,7 +185,8 @@ impl BlankGaps {
             .checked_sub(1)?;
         let gap = &self.gaps[i];
         let row = ((y - gap.top) / gap.row).floor() as usize;
-        let start = *self.offsets[gap.offsets.start..gap.offsets.end - 1].get(row)?;
+        let slice = self.slice_for(gap);
+        let start = *slice[..slice.len().saturating_sub(1)].get(row)?;
         let max_col = gap.row_cols.get(row).copied().unwrap_or(0);
         let col = if max_col > 0 && x > 0.0 {
             ((x / self.space_width).round() as usize).min(max_col)
@@ -156,10 +200,10 @@ impl BlankGaps {
     pub(super) fn point(&self, source: usize, base: f32, pad: f32) -> Option<Point> {
         let i = self
             .gaps
-            .partition_point(|gap| self.offsets[gap.offsets.start] <= source)
+            .partition_point(|gap| self.slice_for(gap)[0] <= source)
             .checked_sub(1)?;
         let gap = &self.gaps[i];
-        let (end, starts) = self.offsets[gap.offsets.clone()].split_last()?;
+        let (end, starts) = self.slice_for(gap).split_last()?;
         if source >= *end {
             return None;
         }
@@ -173,7 +217,7 @@ impl BlankGaps {
         let (_, body_height) = line_box(0.0, base);
         // 空行光标与正文光标保持一致高度；在整段空行槽内居中并留出上下 1px 间隙，
         // 既不会因为单行槽高偏窄而变短，也不会侵入上下相邻段落。
-        let (caret_y, caret_h) = if gap.trailing && row + 1 == count {
+        let (caret_y, caret_h) = if gap.owner == GapOwner::Trailing && row + 1 == count {
             (slot_top, body_height)
         } else {
             let min_y = gap.top + 1.0;
@@ -191,7 +235,7 @@ impl BlankGaps {
     pub(super) fn top_after(&self, block: usize) -> Option<f32> {
         self.gaps
             .iter()
-            .find(|gap| gap.before_block == Some(block + 1))
+            .find(|gap| gap.owner == GapOwner::BeforeBlock(block + 1))
             .map(|gap| gap.top)
     }
 
@@ -209,14 +253,15 @@ impl BlankGaps {
         let (_, body_height) = line_box(0.0, base);
         let mut rects = Vec::new();
         for gap in &self.gaps {
-            let Some((&end, starts)) = self.offsets[gap.offsets.clone()].split_last() else {
+            let slice = self.slice_for(gap);
+            let Some((&end, starts)) = slice.split_last() else {
                 continue;
             };
             if end <= from || starts[0] >= to {
                 continue;
             }
             for (row, &row_start) in starts.iter().enumerate() {
-                let row_next = self.offsets[gap.offsets.start + row + 1];
+                let row_next = slice[row + 1];
                 if to <= row_start || from >= row_next {
                     continue;
                 }
@@ -318,9 +363,9 @@ mod tests {
     #[test]
     fn narrow_multi_row_gap_keeps_distinct_carets_and_never_traps_arrows() {
         let offsets: Arc<[usize]> = Arc::from([10_usize, 11, 12]);
-        let mut gaps = BlankGaps::new(offsets, 8.0);
+        let mut gaps = BlankGaps::new(offsets, Arc::from([]), 8.0);
         // 两行空行总高 36px（每行 18px < body_height 24px），以前会导致两行光标被夹到同侧并锁死。
-        gaps.push(0..3, None, 100.0, 36.0, Some(1), false);
+        gaps.push(0..3, None, 100.0, 36.0, GapOwner::BeforeBlock(1));
         let pad = 24.0;
         let (_, y0, h0) = gaps.point(10, 16.0, pad).unwrap();
         let (_, y1, h1) = gaps.point(11, 16.0, pad).unwrap();

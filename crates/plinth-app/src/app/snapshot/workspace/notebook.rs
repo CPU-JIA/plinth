@@ -2,6 +2,7 @@ use super::*;
 use crate::app::OutlineTarget;
 use crate::layout::SidebarView;
 
+mod attachments;
 mod showcase;
 
 #[test]
@@ -53,6 +54,7 @@ fn notebook_places_icloud_badges_to_the_right_and_marks_an_opening_file() {
 #[test]
 fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     let (mut app, root) = note_app("minc-folder-arrow");
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
@@ -592,6 +594,7 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
 
     use_vscode_keys();
     let (mut app, root) = note_app("minc-writing-manual-save");
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
@@ -720,6 +723,7 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
 #[test]
 fn notebook_switch_prompts_to_save_when_auto_save_is_off() {
     let (mut app, root) = note_app("minc-switch-confirm");
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
     let original_tea = std::fs::read_to_string(&tea).unwrap();
@@ -969,23 +973,46 @@ fn notebook_new_tab_button_restores_multi_tab_bar_and_preserves_open_tabs() {
     assert_eq!(app.hits.tabs.len(), 2);
     assert_eq!(app.editor.documents[0].path.as_ref(), Some(&mint));
     assert_eq!(app.editor.active, Some(1));
-    assert!(app.editor.active().unwrap().path.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&root.join("untitled.md")).as_path())
+    );
+    assert!(root.join("untitled.md").exists());
 
-    // 在多标签模式下继续打开文件时保留已打开标签。
+    // 在子目录笔记中点击「+」，在当前子目录创建新笔记；再次点击自动递增文件名。
     app.open_path(&tea);
     paint(&mut app);
-    assert_eq!(app.editor.documents.len(), 2);
-    assert!(
-        app.editor
-            .documents
-            .iter()
-            .any(|d| d.path.as_ref() == Some(&mint))
+    let sub_new_tab = app.tabs.new_tab;
+    press(&mut app, sub_new_tab);
+    paint(&mut app);
+    let sub_untitled = root.join("Recipes/untitled.md");
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&sub_untitled).as_path())
     );
-    assert!(
-        app.editor
-            .documents
-            .iter()
-            .any(|d| d.path.as_ref() == Some(&tea))
+    assert!(sub_untitled.exists());
+
+    let sub_new_tab2 = app.tabs.new_tab;
+    press(&mut app, sub_new_tab2);
+    paint(&mut app);
+    let sub_untitled_2 = root.join("Recipes/untitled-2.md");
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&sub_untitled_2).as_path())
+    );
+    assert!(sub_untitled_2.exists());
+
+    // 浏览子目录书库卡片时点击「+」也在该子目录创建新笔记。
+    let notes_dir = root.join("Drafts");
+    std::fs::create_dir_all(&notes_dir).unwrap();
+    app.browse_library_folder(notes_dir.clone(), crate::app::Focus::Editor);
+    paint(&mut app);
+    let lib_new_tab = app.tabs.new_tab;
+    press(&mut app, lib_new_tab);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&notes_dir.join("untitled.md")).as_path())
     );
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
@@ -1343,4 +1370,51 @@ fn standalone_markdown_outline_respects_the_outline_setting() {
     assert!(!app.outline_shown());
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn auto_save_defaults_on_and_persistent_tabs_and_status_behave_as_configured() {
+    use plinth_config::AutoSave;
+
+    let (mut app, root) = note_app("minc-autosave-tabs-status");
+    let mint = root.join("薄荷.md");
+    let tea = root.join("Recipes/茶.md");
+
+    // Auto-Save defaults to ON (AfterDelay), and Settings toggle switches Off <-> AfterDelay.
+    assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
+    assert!(app.switch_on(crate::layout::Setting::AutoSave));
+    assert!(!app.persistent_tabs());
+    app.open_path(&mint);
+    paint(&mut app);
+    assert!(app.hits.tabs.is_empty());
+
+    app.settings_toggle(crate::layout::Setting::AutoSave);
+    assert_eq!(app.config.auto_save, Some(AutoSave::Off));
+    assert_eq!(app.effective_auto_save(), AutoSave::Off);
+    assert!(!app.switch_on(crate::layout::Setting::AutoSave));
+
+    app.settings_toggle(crate::layout::Setting::AutoSave);
+    assert_eq!(app.config.auto_save, Some(AutoSave::AfterDelay));
+    assert!(app.switch_on(crate::layout::Setting::AutoSave));
+
+    // Persistent Tabs keeps the tab bar visible even for 1 doc and opens sidebar clicks in new tabs.
+    app.settings_toggle(crate::layout::Setting::PersistentTabs);
+    assert!(app.persistent_tabs());
+    paint(&mut app);
+    assert_eq!(app.hits.tabs.len(), 1);
+    app.open_path(&tea);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.hits.tabs.len(), 2);
+
+    // Status state reflects Editing (auto-save ON), Unsaved (auto-save OFF), and Saved notice.
+    app.run(Command::Insert("hello ".into()));
+    paint(&mut app);
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.save_active();
+    app.wait_for_saves();
+    paint(&mut app);
+    let doc_id = app.editor.active().unwrap().id;
+    assert!(app.saved_notice_visible(doc_id));
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }

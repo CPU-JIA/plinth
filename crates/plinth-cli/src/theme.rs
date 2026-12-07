@@ -187,11 +187,12 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
     );
     let light = "frame = \"#eeede8\"\ncard = \"#faf9f6\"\ntext = \"#252725\"\ntext_muted = \"#595d57\"\naccent = \"#27624b\"\n";
     let dark = "frame = \"#151719\"\ncard = \"#202325\"\ntext = \"#ebedea\"\ntext_muted = \"#b6bdb6\"\naccent = \"#8ac6ac\"\n";
+    let typography = "\n[typography]\nletter_spacing = 0.0\n";
     match scheme {
-        Scheme::Light => source.push_str(&format!("\n[palette]\n{light}")),
-        Scheme::Dark => source.push_str(&format!("\n[palette]\n{dark}")),
+        Scheme::Light => source.push_str(&format!("\n[palette]\n{light}{typography}")),
+        Scheme::Dark => source.push_str(&format!("\n[palette]\n{dark}{typography}")),
         Scheme::Auto => source.push_str(&format!(
-            "\n[light.palette]\n{light}\n[dark.palette]\n{dark}"
+            "\n[light.palette]\n{light}\n[dark.palette]\n{dark}{typography}"
         )),
     }
     fs::create_dir_all(dir).map_err(CliError::io)?;

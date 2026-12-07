@@ -154,6 +154,7 @@ impl App {
             }
         }
         self.preview.markdown.table_selection = None;
+        self.preview.markdown.session.live.clear_virtual_tail();
         let tail = count == 1
             && self.pointer.modifiers.is_empty()
             && self
@@ -320,6 +321,7 @@ impl App {
                 return;
             }
             self.preview.markdown.table_selection = None;
+            self.preview.markdown.session.live.clear_virtual_tail();
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;
             };

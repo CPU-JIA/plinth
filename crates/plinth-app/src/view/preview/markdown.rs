@@ -431,6 +431,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         });
     crate::frame_log::time_layout(|| laid.place(left, pad, app.live_upstream()));
     app.preview.markdown.height = laid.height + pad * 2.0;
+    if app.markdown_live() && app.virtual_tail_active() {
+        let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
+        app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);
+    }
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
         app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
@@ -502,6 +506,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             .active()
             .is_some_and(|d| d.readonly_reason().is_none());
     let label_size = app.fonts.ui_small;
+    let virtual_tail = live && app.virtual_tail_active();
+    let focus_blank_line = app.live_caret_on_blank_line();
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -520,10 +526,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 可横向滚动的表格的滚动条，各块绘制完成后再绘制：（块，表格，显示区域，滚动位置）。
     let mut bars = Vec::new();
     let first = laid.first_visible_block(origin_y, area.y);
-    // 专注模式：光标所在的块以外画得淡一些。
+    // 专注模式：光标所在的块以外画得淡一些；位于空行或文末虚拟新增空行时所有块均淡化。
     let focused = live_caret
-        .filter(|_| focus)
+        .filter(|&source| {
+            focus && !virtual_tail && !focus_blank_line && laid.blank_point(source).is_none()
+        })
         .and_then(|source| laid.block_at_source(source));
+    let focus_active = focus && (live_caret.is_some() || virtual_tail);
     let editing_yaml = !app.panes.drawing_background
         && app
             .overlays
@@ -538,9 +547,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         draw_decoration_gaps(frame, &laid, &md.session.decorations, left, origin_y, area);
     }
     for (i, block_top, block) in laid.iter_blocks().skip(first) {
-        let opacity = match focused {
-            Some(b) if b != i => crate::theme::FOCUS_DIM,
-            _ => 1.0,
+        let opacity = if focus_active {
+            if focused == Some(i) {
+                1.0
+            } else {
+                crate::theme::FOCUS_DIM
+            }
+        } else {
+            1.0
         };
         let offset = |i: usize| motion.as_ref().map_or(0.0, |m| m.offset(i));
         let top = origin_y + block_top + offset(i);
@@ -1161,53 +1175,59 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         caret.map(|(_, y, h)| Rect::new(left - pad / 2.0 - 1.0, area.y - scroll + y, 2.0, h));
     // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
     // 滑动过程中随所在的块移动。
-    let live_point = live_caret.and_then(|source| {
-        let point = laid.caret_point(source);
-        if point.is_none()
-            && parsed
-                .properties
-                .as_ref()
-                .is_some_and(|&(end, _)| source < end)
-        {
-            return None;
-        }
-        let (x, y, h) = point.unwrap_or((0.0, pad, line_box(0.0, key.base).1));
-        let gap_row = laid.blank_point(source).is_some();
-        // 空行的命中高度由段距决定：槽位高于正文光标时按正文字号居中，窄槽位保留安全高度避免撞进邻接段落。
-        let (y, h) = if gap_row {
-            let (_, body_height) = line_box(0.0, key.base);
-            if h > body_height {
-                (y + (h - body_height) / 2.0, body_height)
+    let live_point = if virtual_tail {
+        let (x, y, h) = App::virtual_tail_caret_point(&laid);
+        let body = (plinth_render::FontKind::Body, Default::default(), key.base);
+        Some(((x, y, h), Some(Some(body))))
+    } else {
+        live_caret.and_then(|source| {
+            let point = laid.caret_point(source);
+            if point.is_none()
+                && parsed
+                    .properties
+                    .as_ref()
+                    .is_some_and(|&(end, _)| source < end)
+            {
+                return None;
+            }
+            let (x, y, h) = point.unwrap_or((0.0, pad, line_box(0.0, key.base).1));
+            let gap_row = laid.blank_point(source).is_some();
+            // 空行的命中高度由段距决定：槽位高于正文光标时按正文字号居中，窄槽位保留安全高度避免撞进邻接段落。
+            let (y, h) = if gap_row {
+                let (_, body_height) = line_box(0.0, key.base);
+                if h > body_height {
+                    (y + (h - body_height) / 2.0, body_height)
+                } else {
+                    (y, h)
+                }
             } else {
                 (y, h)
-            }
-        } else {
-            (y, h)
-        };
-        let block = laid.block_at_source(source);
-        let shift = motion.as_ref().zip(block).map_or(0.0, |(m, b)| {
-            // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
-            let below = laid
-                .block_at(b)
-                .and_then(|block| block.preview_split())
-                .map(|(_, top)| top + laid.top(b) + pad);
-            let inner = m
-                .inner(b)
-                .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
-            m.offset(b) + inner.map_or(0.0, |(_, d)| d)
-        });
-        let point = (x, y + shift, h);
-        // 正文中的组字文字已排入所在的行，不再在其上重复绘制。
-        let inline = laid.has_preedit();
-        // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
-        let body = (plinth_render::FontKind::Body, Default::default(), key.base);
-        let font = if blank || gap_row {
-            Some(body)
-        } else {
-            laid.font_at(source)
-        };
-        Some((point, (!inline).then_some(font)))
-    });
+            };
+            let block = laid.block_at_source(source);
+            let shift = motion.as_ref().zip(block).map_or(0.0, |(m, b)| {
+                // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
+                let below = laid
+                    .block_at(b)
+                    .and_then(|block| block.preview_split())
+                    .map(|(_, top)| top + laid.top(b) + pad);
+                let inner = m
+                    .inner(b)
+                    .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
+                m.offset(b) + inner.map_or(0.0, |(_, d)| d)
+            });
+            let point = (x, y + shift, h);
+            // 正文中的组字文字已排入所在的行，不再在其上重复绘制。
+            let inline = laid.has_preedit();
+            // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
+            let body = (plinth_render::FontKind::Body, Default::default(), key.base);
+            let font = if blank || gap_row {
+                Some(body)
+            } else {
+                laid.font_at(source)
+            };
+            Some((point, (!inline).then_some(font)))
+        })
+    };
     md.session.mount_view(laid);
     md.motion = motion;
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，

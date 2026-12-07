@@ -87,15 +87,15 @@ pub(super) fn draw(
         }
     }
 
-    let point = |offset| {
+    let point = |offset, upstream| {
         (range.start..=range.end)
             .contains(&offset)
-            .then(|| laid.caret_point_with_affinity(offset, true))
+            .then(|| laid.caret_point_with_affinity(offset, upstream))
             .flatten()
             .map(|(x, y, _)| (body.x + x, body.y + laid.content_y(y) - laid.top(block)))
     };
-    let start = point(from);
-    let end_top = point(to).map(|(_, top)| top);
+    let start = point(from, false);
+    let end_top = point(to, true).map(|(_, top)| top);
     for (i, row) in rows.iter().enumerate() {
         let continues = to > row.end && end_top.is_none_or(|top| top > row.top + 0.5);
         let selected = row.selected.or_else(|| {

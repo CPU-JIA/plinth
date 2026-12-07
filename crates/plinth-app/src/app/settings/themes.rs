@@ -250,9 +250,13 @@ impl App {
         let Some(theme) = self.themes.custom_by_index(custom_index) else {
             return;
         };
-        let result = plinth_config::files::themes_dir()
+        let path = if self.themes.is_user_theme_index(custom_index) {
+            plinth_config::files::themes_dir().map(|root| root.join(&theme.meta.id))
+        } else {
+            self.extensions.effective_dir()
+        };
+        let result = path
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
-            .map(|root| root.join(&theme.meta.id))
             .and_then(|path| crate::system::open_with_default_app(&path));
         if let Err(error) = result {
             self.flash(t!("settings-link-open-failed", error = error.to_string()));
@@ -261,6 +265,9 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn remove_custom_theme(&mut self, custom_index: usize) {
+        if !self.themes.is_user_theme_index(custom_index) {
+            return;
+        }
         let Some(id) = self
             .themes
             .custom_by_index(custom_index)

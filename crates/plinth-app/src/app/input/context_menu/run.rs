@@ -197,23 +197,16 @@ impl App {
                     self.set_drop_folder(choice);
                 }
             }
-            MenuTarget::SettingsLanguage => {
-                if let MenuCommand::SettingsLanguage(choice) = command {
-                    self.set_settings_language(choice);
-                }
-            }
+            MenuTarget::SettingsLanguage => match command {
+                MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
+                MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
+                _ => {}
+            },
             MenuTarget::OpenFolderMode => {
                 if let MenuCommand::OpenFolderMode(choice) = command {
                     self.config.open_folder_in_new_window = choice;
                     self.save_config();
                     self.request_redraw();
-                }
-            }
-            MenuTarget::AutoSave => {
-                if let MenuCommand::AutoSave(i) = command
-                    && let Some(&choice) = plinth_config::AutoSave::ALL.get(i)
-                {
-                    self.set_auto_save(choice);
                 }
             }
             MenuTarget::SyncConflictPolicy => {
@@ -318,21 +311,15 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::LetterSpacing => {
-                if let MenuCommand::LetterSpacing(index) = command {
-                    self.config.markdown_letter_spacing = match index {
-                        None => None,
-                        Some(i) => {
-                            let Some(&value) = crate::layout::LETTER_SPACING_OPTIONS.get(i) else {
-                                return;
-                            };
-                            Some(value)
-                        }
-                    };
-                    self.save_config();
-                    self.request_redraw();
+            MenuTarget::LetterSpacing => match command {
+                MenuCommand::LetterSpacing(None) => self.set_markdown_letter_spacing(None),
+                MenuCommand::LetterSpacing(Some(i)) => {
+                    if let Some(&value) = crate::layout::LETTER_SPACING_OPTIONS.get(i) {
+                        self.set_markdown_letter_spacing(Some(value));
+                    }
                 }
-            }
+                _ => {}
+            },
             MenuTarget::ContentWidth => match command {
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
@@ -367,6 +354,7 @@ impl App {
             },
             MenuTarget::Keymap => match command {
                 MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
+                MenuCommand::ExtensionKeymap(i) => self.set_extension_keymap(i),
                 MenuCommand::ResetAllShortcuts => self.reset_all_shortcuts(),
                 _ => {}
             },

@@ -556,6 +556,7 @@ impl Builder<'_> {
                 task: None,
                 task_source: 0,
                 blocks: vec![Block::Paragraph(empty_inline)],
+                blank_lines_before: 0,
                 bare: false,
             };
             self.place(Block::List(None, vec![item]));
@@ -918,11 +919,25 @@ impl Builder<'_> {
                             plain_line: incremental::plain_list_content(raw).is_some(),
                         }
                     });
+                    let blank_lines_before = match (
+                        items.last().and_then(|prev| prev.meta.as_ref()),
+                        meta.as_ref(),
+                    ) {
+                        (Some(prev_meta), Some(cur_meta)) => source_map::count_blank_lines_between(
+                            self.source,
+                            prev_meta.range.start,
+                            cur_meta.range.start,
+                        )
+                        .min(u16::MAX as usize)
+                            as u16,
+                        _ => 0,
+                    };
                     items.push(Item {
                         meta,
                         task: task.map(|(checked, _)| checked),
                         task_source: task.map_or(0, |(_, at)| at),
                         blocks,
+                        blank_lines_before,
                         bare,
                     });
                 }
@@ -1054,7 +1069,11 @@ impl Builder<'_> {
                 leaves.push(leaf);
             }
         }
-        let blank_rows = blank_rows(source, &self.ranges, main);
+        let mut intra_gaps = Vec::new();
+        for (block_idx, (block, range)) in self.root[..main].iter().zip(&self.ranges).enumerate() {
+            collect_list_blank_gaps(block, range.start, block_idx, &mut intra_gaps);
+        }
+        let blank_rows = blank_rows(source, &self.ranges, main, &intra_gaps);
         let properties = match properties::header(source) {
             properties::Header::Valid { end, fields }
                 if self
@@ -1157,11 +1176,45 @@ fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
             task: None,
             task_source: 0,
             blocks,
+            blank_lines_before: 0,
             bare: false,
         });
         i = end;
     }
     items
+}
+
+/// Collect `(top_level_block, abs_item_start, blank_lines_before)` in document order.
+fn collect_list_blank_gaps(
+    block: &Block,
+    block_start: usize,
+    block_idx: usize,
+    out: &mut Vec<(usize, usize, usize)>,
+) {
+    match block {
+        Block::List(_, items) => {
+            for item in items {
+                if item.blank_lines_before > 0
+                    && let Some(meta) = &item.meta
+                {
+                    out.push((
+                        block_idx,
+                        block_start + meta.range.start,
+                        usize::from(item.blank_lines_before),
+                    ));
+                }
+                for child in &item.blocks {
+                    collect_list_blank_gaps(child, block_start, block_idx, out);
+                }
+            }
+        }
+        Block::Quote(_, blocks) | Block::Footnote(_, blocks) | Block::Details { blocks, .. } => {
+            for child in blocks {
+                collect_list_blank_gaps(child, block_start, block_idx, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn block_hash(block: &Block, source: Option<&str>) -> u64 {

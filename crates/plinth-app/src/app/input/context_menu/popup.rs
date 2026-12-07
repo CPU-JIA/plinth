@@ -801,7 +801,13 @@ impl App {
         }
 
         match command {
-            MenuCommand::KeymapPreset(preset) => crate::keymap::current_preset() == preset,
+            MenuCommand::KeymapPreset(preset) => {
+                crate::keymap::current_preset() == preset
+                    && !crate::keymap::is_extension_keymap_active()
+            }
+            MenuCommand::ExtensionKeymap(i) => {
+                self.extensions_enabled() && self.extensions.active_keymap_index() == Some(i)
+            }
             MenuCommand::Whitespace(i) => {
                 plinth_config::RenderWhitespace::ALL.get(i)
                     == Some(&self.config.render_whitespace.unwrap_or_default())
@@ -811,13 +817,14 @@ impl App {
                     == Some(&self.config.drop_folder.unwrap_or_default())
             }
             MenuCommand::SettingsLanguage(choice) => {
-                self.config.language.unwrap_or_default() == choice
+                (!self.extensions_enabled()
+                    || self.extensions.active_localization_index().is_none())
+                    && self.config.language.unwrap_or_default() == choice
+            }
+            MenuCommand::SettingsExternalLocale(i) => {
+                self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
-            MenuCommand::AutoSave(i) => {
-                plinth_config::AutoSave::ALL.get(i)
-                    == Some(&self.config.auto_save.unwrap_or_default())
-            }
             MenuCommand::SyncConflictPolicy(i) => {
                 plinth_config::SyncConflictPolicy::ALL.get(i)
                     == Some(&self.config.sync_conflict_policy.unwrap_or_default())
@@ -923,9 +930,7 @@ impl App {
                         .is_some_and(|cur| (cur - v).abs() < 0.005)
                 })
             }
-            MenuCommand::LetterSpacing(None) => {
-                self.config.markdown_letter_spacing.unwrap_or_default() == 0.0
-            }
+            MenuCommand::LetterSpacing(None) => self.config.markdown_letter_spacing.is_none(),
             MenuCommand::LetterSpacing(Some(i)) => crate::layout::LETTER_SPACING_OPTIONS
                 .get(i)
                 .is_some_and(|&value| {

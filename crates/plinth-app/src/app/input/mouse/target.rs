@@ -292,7 +292,6 @@ impl App {
             Target::PaneDivider(index) => Hover::PaneDivider(index),
             Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
             Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
-            Target::PerfHud => Hover::PerfHud,
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
@@ -340,9 +339,6 @@ impl App {
             .is_some_and(|card| card.contains(x, y))
         {
             return Target::Blocked;
-        }
-        if self.hits.perf_hud.is_some_and(|card| card.contains(x, y)) {
-            return Target::PerfHud;
         }
         if let Some((card, buttons)) = &self.hits.conflict_card
             && card.contains(x, y)
@@ -865,7 +861,8 @@ impl App {
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
-                    | SettingsPart::SyncFolderRemove(_),
+                    | SettingsPart::SyncFolderRemove(_)
+                    | SettingsPart::ExtensionToggle(_),
                 ) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };
@@ -973,7 +970,6 @@ impl App {
                 | Hover::ImageAction(_)
                 | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
                 | Hover::Library(_)
-                | Hover::PerfHud
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
@@ -1238,7 +1234,5 @@ pub(super) enum Target {
     TerminalHeader(crate::app::terminal::HeaderHit),
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(crate::app::terminal::BlockHit),
-    /// 右下角性能悬浮监控卡片。
-    PerfHud,
     None,
 }

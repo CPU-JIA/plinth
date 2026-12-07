@@ -339,7 +339,7 @@ impl Cx<'_, '_> {
         self.end_paragraph();
         Some(Laid {
             height: h,
-            first_baseline: None,
+            ..Laid::default()
         })
     }
 
@@ -436,10 +436,7 @@ impl Cx<'_, '_> {
             ..Inline::default()
         };
         if text.is_empty() {
-            let piece = self.isolated(|_, _| Laid {
-                height: 0.0,
-                first_baseline: None,
-            });
+            let piece = self.isolated(|_, _| Laid::default());
             return Label {
                 piece,
                 w: 0.0,

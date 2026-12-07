@@ -275,6 +275,11 @@ impl Cx<'_, '_> {
         Flow {
             height,
             first_baseline: flow.first_baseline.or(title_baseline),
+            first_marker_baseline: if flow.first_baseline.is_some() {
+                flow.first_marker_baseline
+            } else {
+                None
+            },
         }
     }
 
@@ -314,6 +319,7 @@ impl Cx<'_, '_> {
         Flow {
             height,
             first_baseline: Some(baseline),
+            first_marker_baseline: None,
         }
     }
 
@@ -354,7 +360,7 @@ impl Cx<'_, '_> {
         let flow = self.flow(summary, x + indent, y, width - indent, para, &mut out.items);
         let arrow = if open { "▾" } else { "▸" };
         out.items
-            .push(self.marker(arrow, x + indent, y, flow.first_baseline, para.color));
+            .push(self.marker(arrow, x + indent, y, flow.marker_baseline(), para.color));
         // 整行都能点；排在标题的链接后面，标题里的链接先认。
         out.items.push(Item::Link {
             rect: Rect::new(x, y, width, flow.height),
@@ -369,6 +375,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top + inner.height - y,
             first_baseline: flow.first_baseline,
+            first_marker_baseline: flow.first_marker_baseline,
         }
     }
 
@@ -700,12 +707,14 @@ fn hash_inline_content(inline: &Inline, h: &mut u64) {
 
 /// 计算单条列表项与原文偏移无关的内容哈希（仅针对常见段落/标题项，嵌套复杂块返回 `None`）。
 pub(crate) fn list_item_content_hash(item: &ListItem) -> Option<u64> {
+    let mut h = 14_695_981_039_346_656_037u64;
+    h ^= u64::from(item.blank_lines_before);
+    h = h.wrapping_mul(1_099_511_628_211);
     if let Some(meta) = &item.meta
         && meta.is_plain_line()
     {
-        return Some(meta.hash);
+        return Some(h ^ meta.hash);
     }
-    let mut h = 14_695_981_039_346_656_037u64;
     h ^= u64::from(item.bare);
     h = h.wrapping_mul(1_099_511_628_211);
     h ^= match item.task {
@@ -816,6 +825,8 @@ pub struct LaidBlock {
     pub(crate) preedit: bool,
     /// 比正文宽、可以横向滚动的表格，按项的先后排列。
     pub(crate) scrolls: Vec<Scroller>,
+    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
+    list_blanks: Vec<(f32, f32)>,
     /// 显示原文的块中渲染结果的第一项和上边缘（见 [`Out::preview`]）。
     preview: Option<(u32, f32)>,
     /// 要画的项已经释放时留下的内容（见 [`LaidBlock::shed`]）；项都在时为 `None`。
@@ -883,6 +894,7 @@ impl LaidBlock {
             memo,
             preedit: false,
             scrolls: Vec::new(),
+            list_blanks: Vec::new(),
             preview: None,
             shed: None,
             patch: None,
@@ -902,6 +914,7 @@ impl LaidBlock {
         laid.preedit = preedit;
         laid.editing_blank_height = out.editing_blank_height;
         laid.scrolls = out.scrolls;
+        laid.list_blanks = out.list_blanks;
         laid.preview = out.preview;
         laid.patch = out.patch;
         laid
@@ -923,6 +936,7 @@ impl LaidBlock {
         LaidBlock {
             height: self.height,
             editing_blank_height: self.editing_blank_height,
+            list_blanks: self.list_blanks.clone(),
             anchors: self.anchors.clone(),
             text: self.text.clone(),
             chars: self.chars,
@@ -986,6 +1000,11 @@ impl LaidBlock {
     /// 块内所有可横向滚动的表格。
     pub fn scrollers(&self) -> &[Scroller] {
         &self.scrolls
+    }
+
+    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
+    pub fn list_blank_slots(&self) -> &[(f32, f32)] {
+        &self.list_blanks
     }
 
     /// 返回第 `index` 个可横向滚动的表格。

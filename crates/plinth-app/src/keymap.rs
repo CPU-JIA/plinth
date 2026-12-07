@@ -524,6 +524,7 @@ impl Group {
 /// 当前的键位表及按分组列出的「快捷键」页的行。
 struct Active {
     preset: Preset,
+    label: Option<String>,
     table: std::sync::Arc<[Binding]>,
     rows: std::sync::Arc<[(Group, Vec<Row>)]>,
 }
@@ -541,10 +542,25 @@ thread_local! {
 
 /// 改用方案 `preset` 和用户改过的键 `custom` 合成的键位表；同一进程中的各窗口共用。
 pub fn install(preset: Preset, custom: &Custom) {
-    let table: std::sync::Arc<[Binding]> = custom.apply(preset, Os::CURRENT).into();
+    install_with_layer(preset, None, None, custom);
+}
+
+/// 在方案 `preset` 上先叠加可选的扩展键位层 `layer`，再应用用户改过的键 `custom`。
+pub fn install_with_layer(
+    preset: Preset,
+    layer: Option<&Custom>,
+    label: Option<String>,
+    custom: &Custom,
+) {
+    let base = match layer {
+        Some(layer) => layer.apply(preset, Os::CURRENT),
+        None => preset.bindings(Os::CURRENT),
+    };
+    let table: std::sync::Arc<[Binding]> = custom.apply_to(&base, Os::CURRENT).into();
     let rows = rows(&table, Os::CURRENT).into();
     let active = std::sync::Arc::new(Active {
         preset,
+        label,
         table,
         rows,
     });
@@ -582,6 +598,20 @@ pub fn current() -> std::sync::Arc<[Binding]> {
 /// 返回正在使用的方案。
 pub fn current_preset() -> Preset {
     active().preset
+}
+
+/// 当前是否正在使用扩展贡献的自定义键位方案。
+pub fn is_extension_keymap_active() -> bool {
+    active().label.is_some()
+}
+
+/// 返回当前键位方案在设置页展示的名称（优先显示已激活的扩展键位方案名）。
+pub fn current_keymap_title() -> String {
+    let active = active();
+    active
+        .label
+        .clone()
+        .unwrap_or_else(|| active.preset.title().to_owned())
 }
 
 /// 返回当前的绑定表按分组列出的全部命令的快捷键（见 [`rows`]）。

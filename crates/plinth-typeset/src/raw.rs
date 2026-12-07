@@ -461,6 +461,7 @@ impl Cx<'_, '_> {
         Flow {
             height: below + preview.height - y,
             first_baseline: flow.first_baseline,
+            first_marker_baseline: flow.first_marker_baseline,
         }
     }
 
@@ -486,10 +487,7 @@ impl Cx<'_, '_> {
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
     pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
         let Some(raw) = &self.raw else {
-            return Flow {
-                height: 0.0,
-                first_baseline: None,
-            };
+            return Flow::default();
         };
         match &raw.kind {
             RawKind::Fenced(lang) => {
@@ -526,6 +524,7 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+            first_marker_baseline: None,
         }
     }
 
@@ -537,7 +536,7 @@ impl Cx<'_, '_> {
         let h = self.style.hr_height;
         let flow = Flow {
             height: h,
-            first_baseline: None,
+            ..Flow::default()
         };
         let Some(raw) = &self.raw else {
             return flow;
@@ -617,10 +616,7 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let Some(raw) = &self.raw else {
-            return Flow {
-                height: 0.0,
-                first_baseline: None,
-            };
+            return Flow::default();
         };
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let fenced = matches!(raw.kind, RawKind::Fenced(_));
@@ -765,6 +761,7 @@ impl Cx<'_, '_> {
         Flow {
             height: height + extra,
             first_baseline,
+            first_marker_baseline: None,
         }
     }
 }

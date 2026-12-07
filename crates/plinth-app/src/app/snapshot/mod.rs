@@ -283,6 +283,13 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                     .find(|(_, p)| *p == part)
                     .unwrap()
                     .0
+            } else if layout.page == SettingsPage::Extensions && !layout.searching {
+                app.extensions_layout(layout.body)
+                    .parts
+                    .iter()
+                    .find(|(_, p)| *p == part)
+                    .unwrap()
+                    .0
             } else {
                 layout.row(s).unwrap().control
             }
@@ -290,6 +297,13 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
             if layout.page == SettingsPage::Agent && !layout.searching {
                 app.agent_layout(layout.body)
+                    .parts
+                    .iter()
+                    .find(|(_, p)| *p == part)
+                    .unwrap()
+                    .0
+            } else if layout.page == SettingsPage::Extensions && !layout.searching {
+                app.extensions_layout(layout.body)
                     .parts
                     .iter()
                     .find(|(_, p)| *p == part)
@@ -318,6 +332,14 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::SyncFolderOpen(i) => layout.sync_folders.rows[i].row,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
+        SettingsPart::ExtensionToggle(_) => {
+            app.extensions_layout(layout.body)
+                .parts
+                .iter()
+                .find(|(_, p)| *p == part)
+                .unwrap()
+                .0
+        }
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,

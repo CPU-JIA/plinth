@@ -21,7 +21,7 @@ mod query;
 mod types;
 mod widgets;
 
-use blanks::BlankGaps;
+use blanks::{BlankGaps, GapOwner};
 pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{CALLOUT, DETAILS, Memo};
 use query::Hit;
@@ -166,7 +166,11 @@ impl Laid {
         // old source offsets to the newly edited note.
         let checked = editable && input_checked;
         let blank = &parsed.blank_rows;
-        let mut blanks = BlankGaps::new(Arc::clone(blank.offsets()), space_width);
+        let mut blanks = BlankGaps::new(
+            Arc::clone(blank.offsets()),
+            Arc::clone(blank.in_offsets()),
+            space_width,
+        );
         let blank_before = |i: usize, offsets: std::ops::Range<usize>| {
             (checked && !offsets.is_empty() && parsed.collapsed_separator_before(i).is_none())
                 .then_some(offsets)
@@ -176,13 +180,26 @@ impl Laid {
         let blank_after = checked && after.len() > 2;
         let mapped = live.is_some_and(|live| {
             [
-                blank_before(live.block, blank.before(live.block)),
-                blank_before(live.block + 1, blank.before(live.block + 1)),
-                blank_after.then(|| after.clone()),
+                blank_before(live.block, blank.before(live.block)).map(|r| (false, r)),
+                blank_before(live.block + 1, blank.before(live.block + 1)).map(|r| (false, r)),
+                blank_after.then(|| (false, after.clone())),
             ]
             .into_iter()
             .flatten()
-            .any(|r| (blank.offsets()[r.start]..blank.offsets()[r.end - 1]).contains(&live.at))
+            .chain(
+                checked
+                    .then(|| blank.in_block(live.block).map(|r| (true, r)))
+                    .into_iter()
+                    .flatten(),
+            )
+            .any(|(in_blk, r)| {
+                let slice = if in_blk {
+                    blank.in_offsets()
+                } else {
+                    blank.offsets()
+                };
+                (slice[r.start]..slice[r.end - 1]).contains(&live.at)
+            })
         });
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
@@ -256,7 +273,7 @@ impl Laid {
             if already == 0.0
                 && let Some(offsets) = mapped_gap
             {
-                blanks.push(offsets, rope, y, space, Some(i), false);
+                blanks.push(offsets, rope, y, space, GapOwner::BeforeBlock(i));
             }
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
@@ -292,6 +309,15 @@ impl Laid {
             starts.push(chars);
             chars += laid.chars;
             tops.push(top);
+            if checked {
+                let slots = laid.list_blank_slots();
+                let in_gaps: Vec<_> = blank.in_block(i).collect();
+                if slots.len() == in_gaps.len() {
+                    for (offsets, &(slot_top, slot_h)) in in_gaps.into_iter().zip(slots) {
+                        blanks.push(offsets, rope, top + slot_top, slot_h, GapOwner::InBlock(i));
+                    }
+                }
+            }
             y = widget_buckets.place(
                 WidgetPosition::After(i),
                 key.width,
@@ -305,7 +331,7 @@ impl Laid {
             let already = blocks.last().map_or(0.0, |(_, b)| b.editing_blank_height());
             let extra = after.len().saturating_sub(2) as f32 * blank_row;
             if already == 0.0 && blank_after {
-                blanks.push(after, rope, y, extra, None, true);
+                blanks.push(after, rope, y, extra, GapOwner::Trailing);
                 y += extra;
             } else {
                 y += (extra - already).max(0.0);
@@ -577,13 +603,26 @@ impl Laid {
         let blank_after = checked && after.len() > 2;
         if live.is_some_and(|live| {
             [
-                blank_before(live.block, blank.before(live.block)),
-                blank_before(live.block + 1, blank.before(live.block + 1)),
-                blank_after.then(|| after.clone()),
+                blank_before(live.block, blank.before(live.block)).map(|r| (false, r)),
+                blank_before(live.block + 1, blank.before(live.block + 1)).map(|r| (false, r)),
+                blank_after.then(|| (false, after.clone())),
             ]
             .into_iter()
             .flatten()
-            .any(|r| (blank.offsets()[r.start]..blank.offsets()[r.end - 1]).contains(&live.at))
+            .chain(
+                checked
+                    .then(|| blank.in_block(live.block).map(|r| (true, r)))
+                    .into_iter()
+                    .flatten(),
+            )
+            .any(|(in_blk, r)| {
+                let slice = if in_blk {
+                    blank.in_offsets()
+                } else {
+                    blank.offsets()
+                };
+                (slice[r.start]..slice[r.end - 1]).contains(&live.at)
+            })
         }) {
             return None;
         }
@@ -613,7 +652,10 @@ impl Laid {
         }
         dirty.sort_unstable();
         for &i in &dirty {
-            if block_has_toggle(&parsed.blocks[i]) || self.blocks[i].1.editing_blank_height() > 0.0
+            if block_has_toggle(&parsed.blocks[i])
+                || self.blocks[i].1.editing_blank_height() > 0.0
+                || !self.blocks[i].1.list_blank_slots().is_empty()
+                || parsed.blank_rows.in_block(i).next().is_some()
             {
                 return None;
             }
@@ -780,8 +822,11 @@ impl Laid {
             self.ranges[live.block] = live.range.clone();
         }
         self.lines.clone_from(&parsed.lines);
-        self.blanks
-            .commit_edit(&blank_shifts, Arc::clone(blank.offsets()));
+        self.blanks.commit_edit(
+            &blank_shifts,
+            Arc::clone(blank.offsets()),
+            Arc::clone(blank.in_offsets()),
+        );
         self.source = source;
         self.live = live_key;
         self.caret.set(None);
@@ -1308,190 +1353,5 @@ impl Laid {
             y,
             &|block, item| self.shift(block, item),
         )
-    }
-
-    /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
-    pub fn block_at_source(&self, source: usize) -> Option<usize> {
-        self.ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
-            .or_else(|| self.ranges.iter().rposition(|range| range.end == source))
-    }
-
-    /// Position and hit height of an explicit blank row.
-    pub fn blank_point(&self, source: usize) -> Option<Point> {
-        self.blanks.point(source, self.key.base, self.pad)
-    }
-
-    /// 若第 `block` 块与下一块之间存在可编辑空行槽，返回该空行槽的上边缘（相对内容顶部）。
-    pub fn gap_top_after(&self, block: usize) -> Option<f32> {
-        self.blanks.top_after(block)
-    }
-
-    /// 返回与原文选区 `from..to` 相交的空行高亮矩形（相对内容左上角，逻辑像素）。
-    pub fn blank_selection_rects(&self, from: usize, to: usize) -> Vec<Rect> {
-        self.blanks
-            .selection_rects(from, to, self.key.base, self.key.width)
-    }
-
-    /// 将任意原文区间 `range` 投影为内容坐标系下的高亮矩形列表（覆盖单行、多行折行、
-    /// 跨内联样式与空行空格，供统一装饰层绘制批注、搜索匹配与 AI 修订高亮）。
-    pub fn mark_rects(&self, range: std::ops::Range<usize>) -> Vec<Rect> {
-        if range.is_empty() {
-            return Vec::new();
-        }
-        let mut rects = self.blank_selection_rects(range.start, range.end);
-        query::append_mark_rects(
-            &self.blocks,
-            &self.tops,
-            &self.ranges,
-            range,
-            &|block, item| self.shift(block, item),
-            &mut rects,
-        );
-        rects
-    }
-
-    /// 返回行内虚拟挂件（如 AI 幽灵补全）在原文偏移 `at` 处的锚点 `(x, y, h)`（相对预览顶部）。
-    pub fn inline_widget_point(&self, at: usize) -> Option<Point> {
-        self.caret_point(at)
-    }
-
-    /// Whether a byte begins an actual glyph in the visible source mapping.
-    pub(crate) fn shows_source(&self, source: usize) -> bool {
-        let Some(block) = self
-            .ranges
-            .iter()
-            .rposition(|range| range.contains(&source))
-        else {
-            return false;
-        };
-        let source = source - self.ranges[block].start;
-        self.spans(block..block + 1).any(|(.., span, _, text)| {
-            span.char_at_source(text, source).is_some_and(|at| {
-                at < span.advances.len() && span.source_of(text, at) == Some(source)
-            })
-        })
-    }
-
-    /// An arrow's normal line-height step may cross a shorter blank row. Stop on its
-    /// centre first instead of moving directly to the next text row.
-    pub(crate) fn limit_blank_step(&self, from: f32, target: f32) -> f32 {
-        self.blanks.limit_step(from, target, self.pad)
-    }
-
-    /// 原文第 `source` 个字节按这一帧的光标归属显示的位置。
-    pub fn caret_point(&self, source: usize) -> Option<Point> {
-        self.caret_point_with_affinity(source, self.drawn_upstream == Some(source))
-    }
-
-    /// 按指定的折行归属定位。`upstream` 为真时，优先取上一显示行末尾。
-    pub fn caret_point_with_affinity(&self, source: usize, upstream: bool) -> Option<Point> {
-        if let Some(cached) = self.caret.get()
-            && cached.source == source
-            && cached.upstream == upstream
-        {
-            return cached.point;
-        }
-        let point = self.point_of_with_affinity(source, upstream);
-        self.caret.set(Some(CachedCaret {
-            source,
-            upstream,
-            point,
-        }));
-        point
-    }
-
-    fn point_of_with_affinity(&self, source: usize, upstream: bool) -> Option<Point> {
-        if let Some(point) = self.blank_point(source) {
-            return Some(point);
-        }
-        let block = self.block_at_source(source)?;
-        let source = source - self.ranges[block].start;
-        // 超大块通过原位修补索引先查局部项窗口（O(log N)），未命中时再回退全块扫描。
-        if let Some(win) = self.blocks[block].1.source_item_window(source)
-            && let Some(point) = self.point_in_items(block, win, source, upstream)
-        {
-            return Some(point);
-        }
-        let len = self.blocks[block].1.items().len();
-        self.point_in_items(block, 0..len, source, upstream)
-    }
-
-    fn point_in_items(
-        &self,
-        block: usize,
-        items_range: std::ops::Range<usize>,
-        source: usize,
-        upstream: bool,
-    ) -> Option<Point> {
-        query::point_in_items(
-            &self.blocks[block].1,
-            self.tops[block],
-            self.pad,
-            block,
-            items_range,
-            source,
-            upstream,
-            &|b, item| self.shift(b, item),
-        )
-    }
-
-    /// 可编辑的预览左侧写行号的各显示行：原文行号（从 0 起）和显示行的基线（相对内容顶部）。
-    pub fn source_lines(
-        &self,
-        rope: &ropey::Rope,
-        view: std::ops::Range<f32>,
-    ) -> Vec<(usize, f32)> {
-        query::source_lines_in_view(
-            &self.blocks,
-            &self.tops,
-            &self.ranges,
-            rope,
-            view,
-            &|block, item| self.shift(block, item),
-        )
-    }
-
-    /// 原文第 `source` 个字节在预览上的位置。
-    pub fn point_of(&self, source: usize) -> Option<Point> {
-        self.point_of_with_affinity(source, self.drawn_upstream == Some(source))
-    }
-
-    /// 原文第 `byte` 个字节所在行或块的上边缘（含留白），用于定位跳转。
-    pub fn source_top(&self, byte: usize) -> Option<f32> {
-        self.caret_point(byte).map(|(_, top, _)| top).or_else(|| {
-            let i = self
-                .ranges
-                .partition_point(|range| range.start <= byte)
-                .checked_sub(1)?;
-            Some(self.tops[i] + self.pad)
-        })
-    }
-
-    /// 返回原文位置 `source` 处文字的字体、模拟粗斜体和字号。
-    pub fn font_at(
-        &self,
-        source: usize,
-    ) -> Option<(plinth_render::FontKind, plinth_render::Faux, f32)> {
-        let block = self.block_at_source(source)?;
-        let source = source - self.ranges[block].start;
-        self.blocks[block].1.font_at_source(source)
-    }
-
-    /// 整份文字里第 `offset` 个字符所在那一行的上边缘（和滚动位置同一个量法）。
-    pub fn offset_top(&self, offset: usize) -> Option<f32> {
-        let i = self
-            .starts
-            .partition_point(|&s| s <= offset)
-            .saturating_sub(1);
-        let (_, block) = self.blocks.get(i)?;
-        if block.is_shed() {
-            let part = (offset - self.starts[i]) as f32 / block.chars.max(1) as f32;
-            return Some(self.pad + self.tops[i] + block.height * part.min(1.0));
-        }
-        self.spans(i..i + 1)
-            .find(|(_, start, _, _, _, span, _, _)| offset < start + span.advances.len())
-            .map(|(top, _, _, baseline, size, ..)| self.pad + line_box(top + baseline, size).0)
     }
 }

@@ -120,7 +120,7 @@ fn render(
             base: style.font_size.unwrap_or(16.0),
             line_height: style.line_height,
             paragraph_gap: style.paragraph_gap,
-            letter_spacing: 0.0,
+            letter_spacing: style.letter_spacing,
             token: &|kind| token(p, kind),
             surface: p.editor_bg,
             accent: p.accent,

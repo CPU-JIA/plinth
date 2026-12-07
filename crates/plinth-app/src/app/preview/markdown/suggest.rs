@@ -29,6 +29,13 @@ pub(crate) enum Hit {
     Heading(u8, String, String),
     /// 写作命令。
     Command(super::slash::Slash),
+    /// 扩展提供的 `/` 片段。
+    Snippet {
+        title: String,
+        body: String,
+        inline: bool,
+        extension: String,
+    },
     /// 代码块语言：信息字符串中写入的标识、显示名称、用于图标的示例文件名。
     Language {
         id: String,
@@ -240,10 +247,33 @@ impl App {
         // 输入变了时回到第一项：重新排过的列表里原来那一行是另一个文件。
         let refiltered = old.is_some_and(|(query, _)| *query != basis.0);
         let hits = match kind {
-            Kind::Command => super::slash::command_hits(&basis.0)
-                .into_iter()
-                .map(Hit::Command)
-                .collect(),
+            Kind::Command => {
+                let mut hits: Vec<Hit> = super::slash::command_hits(&basis.0)
+                    .into_iter()
+                    .map(Hit::Command)
+                    .collect();
+                if self.extensions_enabled() && !self.extensions.snippets.is_empty() {
+                    let q = basis.0.to_lowercase();
+                    for snip in &self.extensions.snippets {
+                        let matched = q.is_empty()
+                            || snip.title.to_lowercase().contains(&q)
+                            || snip.id.to_lowercase().contains(&q)
+                            || snip
+                                .keywords
+                                .iter()
+                                .any(|kw| kw.to_lowercase().contains(&q));
+                        if matched {
+                            hits.push(Hit::Snippet {
+                                title: snip.title.clone(),
+                                body: snip.body.clone(),
+                                inline: snip.inline,
+                                extension: snip.extension_id.clone(),
+                            });
+                        }
+                    }
+                }
+                hits
+            }
             Kind::CodeLanguage => self.language_hits(&basis.0),
             Kind::Callout => self.callout_hits(&basis.0, false),
             Kind::WikiLink(WikiTarget::Note) => self.wiki_note_hits(&basis.0),
@@ -802,6 +832,14 @@ impl App {
             self.request_redraw();
             return;
         }
+        if let Hit::Snippet { body, inline, .. } = hit {
+            self.apply_snippet(&body, inline, start.saturating_sub(1));
+            if self.markdown_live() {
+                self.finish_live_edit();
+            }
+            self.request_redraw();
+            return;
+        }
         if let Hit::Language { id: lang_id, .. } = hit {
             self.accept_code_language(id, start, lang_id, from_badge);
             return;
@@ -855,7 +893,11 @@ impl App {
         let target = match &hit {
             Hit::File(_, file) => plinth_editor::paste::link_target(dir, root.as_deref(), file),
             Hit::Heading(_, _, slug) => format!("#{slug}"),
-            Hit::Command(_) | Hit::Language { .. } | Hit::WikiNote { .. } | Hit::Callout(_) => {
+            Hit::Command(_)
+            | Hit::Snippet { .. }
+            | Hit::Language { .. }
+            | Hit::WikiNote { .. }
+            | Hit::Callout(_) => {
                 return;
             }
         };

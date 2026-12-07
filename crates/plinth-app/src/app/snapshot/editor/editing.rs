@@ -234,6 +234,7 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     let original = read(&a);
 
     // 未开启自动保存：切换标签不保存。
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&a);
     app.run(Command::Insert("x".into()));
     app.open_path(&b);

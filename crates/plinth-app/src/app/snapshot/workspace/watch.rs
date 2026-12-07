@@ -246,6 +246,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     let dir = sample_folder("watch-conflict");
     let dir = plinth_config::files::canonicalize(&dir).unwrap();
     let mut app = app_with(&dir.join("a.txt"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&dir.join("short.rs"));
     let disk = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
 
@@ -336,6 +337,7 @@ fn no_save_path_overwrites_a_conflict() {
     let dir = sample_folder("watch-no-overwrite");
     let dir = plinth_config::files::canonicalize(&dir).unwrap();
     let mut app = app_with(&dir.join("a.txt"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&dir.join("short.rs"));
     let id = app.editor.documents[0].id;
 

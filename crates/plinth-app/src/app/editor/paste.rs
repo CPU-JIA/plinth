@@ -43,9 +43,26 @@ impl App {
     ///
     /// 没有选区且 `content` 等于最近一次整行复制的内容时，插入到当前行上方；否则在光标处插入。
     /// Markdown 中网址、图片网址和表格单元格按 [`App::markdown_paste`] 改写。
+    fn apply_paste_plan(&mut self, plan: plinth_richtext::clipboard::PastePlan) {
+        if plan.replace_before > 0 {
+            if let Some(doc) = self.editor.active_mut()
+                && let Some(rope) = doc.text().rope()
+            {
+                let from_byte = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
+                let start_char = rope.byte_to_char(from_byte.saturating_sub(plan.replace_before));
+                let end_char = doc.selection.to();
+                doc.collapse_selections();
+                doc.selection = plinth_core::Selection::new(start_char, end_char);
+            }
+            self.run_source_edit(Command::Paste(plan.text));
+        } else {
+            self.run(Command::Paste(plan.text));
+        }
+    }
+
     fn paste_text(&mut self, content: String) {
-        if let Some(text) = self.markdown_paste(&content) {
-            self.run(Command::Insert(text));
+        if let Some(plan) = self.markdown_paste_plan(&content) {
+            self.apply_paste_plan(plan);
             return;
         }
         let empty_selection = self
@@ -151,42 +168,72 @@ impl App {
         {
             return;
         }
-        let markdown = url_paste.or_else(|| {
-            if raw_markdown {
-                return None;
-            }
-            self.markdown_html_paste(text.as_deref().is_some_and(|text| !text.is_empty()))
-        });
+        let markdown = url_paste
+            .map(|text| plinth_richtext::clipboard::PastePlan {
+                replace_before: 0,
+                text,
+            })
+            .or_else(|| {
+                if raw_markdown {
+                    return None;
+                }
+                self.markdown_html_paste_plan(text.as_deref().is_some_and(|text| !text.is_empty()))
+            });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
         let hint_meta = self
             .attribution_enabled()
             .then(|| (self.clipboard.source_bundle(), self.clipboard.html()));
-        if let Some(markdown) = markdown {
-            self.run(Command::Insert(markdown.clone()));
-            if let Some((doc_id, before_start)) = doc_before {
+        let adjusted_start = |app: &App, replace_before: usize| {
+            let (doc_id, before_start) = doc_before?;
+            if replace_before == 0 {
+                return Some((doc_id, before_start));
+            }
+            let start = app
+                .editor
+                .document(doc_id)
+                .and_then(|d| d.text().rope())
+                .map_or(before_start, |rope| {
+                    let b = rope.char_to_byte(before_start.min(rope.len_chars()));
+                    rope.byte_to_char(b.saturating_sub(replace_before))
+                });
+            Some((doc_id, start))
+        };
+        if let Some(plan) = markdown {
+            let inserted = plan.text.clone();
+            let before = adjusted_start(self, plan.replace_before);
+            self.apply_paste_plan(plan);
+            if let Some((doc_id, before_start)) = before {
                 let (source_bundle, html) = hint_meta.unwrap_or((None, None));
                 self.note_normal_paste(
                     doc_id,
                     before_start,
                     source_bundle.as_deref(),
                     html.as_deref(),
-                    &markdown,
+                    &inserted,
                 );
             }
         } else if let Some(text) = text.filter(|text| !text.is_empty()) {
+            let mut inserted = text.clone();
+            let mut before = doc_before;
             if raw_markdown {
-                self.run(Command::Paste(text.clone()));
+                if let Some(plan) = self.markdown_raw_list_paste_plan(&text) {
+                    inserted = plan.text.clone();
+                    before = adjusted_start(self, plan.replace_before);
+                    self.apply_paste_plan(plan);
+                } else {
+                    self.run(Command::Paste(text.clone()));
+                }
             } else {
                 self.paste_text(text.clone());
             }
-            if let Some((doc_id, before_start)) = doc_before {
+            if let Some((doc_id, before_start)) = before {
                 let (source_bundle, html) = hint_meta.unwrap_or((None, None));
                 self.note_normal_paste(
                     doc_id,
                     before_start,
                     source_bundle.as_deref(),
                     html.as_deref(),
-                    &text,
+                    &inserted,
                 );
             }
         } else if let Some(png) = self.clipboard_png() {
@@ -231,7 +278,7 @@ impl App {
     ///
     /// Markdown 文档中写成链接（图片写成 `![…](…)`），项目之外的图片先复制到图片目录；其他文档
     /// 中写成文件的绝对路径，每行一个。
-    fn paste_files(&mut self, files: &[PathBuf]) {
+    pub(in crate::app) fn paste_files(&mut self, files: &[PathBuf]) {
         if !self.can_paste_into_document() {
             return;
         }
@@ -300,7 +347,9 @@ impl App {
         let Some(doc) = self.editor.active().and_then(|d| d.path.clone()) else {
             return;
         };
-        let folder = paste::image_folder(&doc, self.config.markdown_image_folder.as_deref());
+        let Some(folder) = self.markdown_image_folder() else {
+            return;
+        };
         let setting = self.config.markdown_image_name.as_deref();
         let name = paste::image_name(&doc, setting, local_stamp);
         match paste::save_image(&folder, &name, png) {
@@ -320,9 +369,25 @@ impl App {
         }
     }
 
-    /// 返回当前文档的图片目录（`markdown.imageFolder`）；文档尚未保存时为 `None`。
+    /// 返回当前生效的图片目录原始配置：工作区设置优先于全局设置。
+    pub(crate) fn effective_image_folder_setting(&self) -> Option<&str> {
+        self.panels
+            .project_image_folder
+            .as_deref()
+            .or(self.config.markdown_image_folder.as_deref())
+    }
+
+    /// 返回当前文档的图片目录（优先工作区 `.plinth/config.json`，其次全局 `markdown.imageFolder`）；
+    /// 文档尚未保存时为 `None`。
     pub(in crate::app) fn markdown_image_folder(&self) -> Option<PathBuf> {
         let doc = self.editor.active()?.path.as_deref()?;
+        if let Some(folder) = self.panels.project_image_folder.as_deref() {
+            return Some(paste::workspace_image_folder(
+                self.editor.root(),
+                doc,
+                folder,
+            ));
+        }
         let setting = self.config.markdown_image_folder.as_deref();
         Some(paste::image_folder(doc, setting))
     }

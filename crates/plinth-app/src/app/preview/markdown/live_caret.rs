@@ -94,22 +94,79 @@ impl App {
         }
     }
 
-    /// 单击正文下方时在文末放置一个可编辑的空段。
+    /// 当前是否处于文末虚拟新增空行态（尚未写入原文与撤销栈）。
+    pub(crate) fn virtual_tail_active(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            self.preview
+                .markdown
+                .session
+                .live
+                .is_virtual_tail(doc.id, doc.revision)
+        })
+    }
+
+    /// 退出文末虚拟新增空行态（不修改原文，不影响脏标记）。
+    pub(in crate::app) fn clear_virtual_tail(&mut self) {
+        if self.virtual_tail_active() {
+            self.preview.markdown.session.live.clear_virtual_tail();
+            self.reset_blink();
+            self.request_redraw();
+        }
+    }
+
+    /// 返回可编辑预览光标当前是否停留在空行上（含段间空行与显式空行），用于专注模式弱化正文。
+    pub(crate) fn live_caret_on_blank_line(&self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if !doc.selection.is_empty() {
+            return false;
+        }
+        let caret = doc.selection.head.min(rope.len_chars());
+        let line = rope.char_to_line(caret);
+        let is_blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
+        if !is_blank(line) {
+            return false;
+        }
+        line + 1 < rope.len_lines() || (line > 0 && is_blank(line - 1)) || rope.len_chars() == 0
+    }
+
+    /// 计算文末虚拟空行的光标绘制与滚动位置 `(x, y, h)`（相对预览内容顶部，含上留白）。
+    pub(crate) fn virtual_tail_caret_point(laid: &super::laid::Laid) -> (f32, f32, f32) {
+        let (_, body_height) = plinth_richtext::line_box(0.0, laid.key.base);
+        let y = if laid.height > 0.0 {
+            laid.body_bottom() + laid.key.base * laid.key.paragraph_gap
+        } else {
+            laid.origin_y(0.0, 0.0)
+        };
+        (0.0, y, body_height)
+    }
+
+    /// 单击正文下方时在文末进入虚拟空行态；未写入前不修改原文，也不污染脏状态。
     pub(super) fn open_paragraph_below_body(&mut self) {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        if !doc.edits_text() || doc.readonly_reason().is_some() {
+            return;
+        }
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let revision = doc.revision;
-        let Some((at, ending)) =
-            plinth_richtext::commands::plan_open_paragraph_below_body(rope, doc.selection)
-        else {
-            return;
-        };
-        self.run(plinth_editor::Command::Insert(ending));
-        self.remember_empty_paragraph(revision, at, 0);
+        if plinth_richtext::commands::plan_open_paragraph_below_body(rope, doc.selection).is_some()
+        {
+            self.preview
+                .markdown
+                .session
+                .live
+                .enter_virtual_tail(doc.id, doc.revision);
+            self.follow_live_caret();
+            self.reset_blink();
+            self.request_redraw();
+        }
     }
 
     /// 将 `plinth-richtext` 产出的 [`plinth_richtext::EditPlan`] 应用到当前活动文档。
@@ -452,10 +509,15 @@ impl App {
         if doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
             return;
         }
+        let virtual_tail = self.virtual_tail_active();
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
-        let Some((_, y, h)) = laid.caret_point(source) else {
+        let Some((_, y, h)) = (if virtual_tail {
+            Some(Self::virtual_tail_caret_point(laid))
+        } else {
+            laid.caret_point(source)
+        }) else {
             return;
         };
         let keyed = self.scroll.keyed;

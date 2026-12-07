@@ -5,6 +5,7 @@
 
 mod adopt;
 mod card;
+pub(crate) mod extensions;
 mod formatters;
 pub(super) mod shortcuts;
 mod store;
@@ -79,6 +80,8 @@ pub struct SettingsState {
     pub copied: Option<(Setting, Instant)>,
     /// 「连接 Agent」页最近一次绘制时的内容总高度（逻辑像素），用于滚动条和最大滚动范围。
     pub agent_content_h: f32,
+    /// 「扩展 (Beta)」页最近一次绘制时的内容总高度（逻辑像素）。
+    pub extensions_content_h: f32,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
     /// 放大到原大；消失时整张淡出、略微缩小。
     ///
@@ -258,6 +261,12 @@ impl App {
         if layout.page == SettingsPage::Agent && !layout.searching && layout.body.contains(x, y) {
             return self.agent_layout(layout.body).part_at(x, y);
         }
+        if layout.page == SettingsPage::Extensions
+            && !layout.searching
+            && layout.body.contains(x, y)
+        {
+            return self.extensions_layout(layout.body).part_at(x, y);
+        }
         match layout.part_at(x, y)? {
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
             part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
@@ -266,6 +275,11 @@ impl App {
             }
             SettingsPart::Action(Setting::WorkspaceConfig)
                 if self.settings_workspace_config().is_none() =>
+            {
+                None
+            }
+            SettingsPart::Field(Setting::WorkspaceImageFolder)
+                if self.workspace_config_root().is_none() =>
             {
                 None
             }
@@ -351,6 +365,11 @@ impl App {
                 .terminal
                 .share(self.terminal_enabled()),
             agent: self.motion.module_fx.agent.share(self.agent_enabled()),
+            extensions: self
+                .motion
+                .module_fx
+                .extensions
+                .share(self.extensions_enabled()),
             modules: self.settings_modules(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
@@ -489,6 +508,7 @@ impl App {
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
             agent: self.agent_enabled(),
+            extensions: self.extensions_enabled(),
         }
     }
 
@@ -716,6 +736,16 @@ impl App {
                 matches!(*part, SettingsPart::Copy(s) | SettingsPart::Action(s) | SettingsPart::Link(s) | SettingsPart::Switch(s) if s == setting)
             }) else { return };
             (rect, agent.max_scroll())
+        } else if layout.page == SettingsPage::Extensions && !layout.searching {
+            let ext = self.extensions_layout(layout.body);
+            let Some(&(rect, _)) = ext
+                .parts
+                .iter()
+                .find(|(_, part)| matches!(*part, SettingsPart::Action(s) if s == setting))
+            else {
+                return;
+            };
+            (rect, ext.max_scroll())
         } else {
             let Some(row) = layout.row(setting) else {
                 return;
@@ -758,6 +788,12 @@ impl App {
             let layout = self.settings_layout();
             if layout.page == SettingsPage::Agent && !layout.searching {
                 return (layout.body, self.agent_layout(layout.body).max_scroll());
+            }
+            if layout.page == SettingsPage::Extensions && !layout.searching {
+                return (
+                    layout.body,
+                    self.extensions_layout(layout.body).max_scroll(),
+                );
             }
             (layout.body, layout.max_scroll())
         }
@@ -865,7 +901,9 @@ impl App {
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::CustomFontSize => self.custom_markdown_size(),
+            Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
+            Setting::PersistentTabs => self.persistent_tabs(),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
@@ -875,8 +913,8 @@ impl App {
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
-            Setting::PerformanceHud => self.config.ui_perf_hud == Some(true),
             Setting::ExperimentalAgent => self.agent_enabled(),
+            Setting::ExperimentalExtensions => self.extensions_enabled(),
             Setting::AttributionEnabled => self.config.attribution_enabled == Some(true),
             Setting::AttributionShowHighlights => {
                 self.config.attribution_show_highlights != Some(false)
@@ -938,7 +976,15 @@ impl App {
                     self.settings_cancel_field();
                 }
             }
+            Setting::AutoSave => {
+                self.config.auto_save = Some(if on {
+                    plinth_config::AutoSave::AfterDelay
+                } else {
+                    plinth_config::AutoSave::Off
+                });
+            }
             Setting::HotExit => self.config.hot_exit = Some(on),
+            Setting::PersistentTabs => self.config.ui_persistent_tabs = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
@@ -948,12 +994,6 @@ impl App {
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
-            Setting::PerformanceHud => {
-                self.config.ui_perf_hud = Some(on);
-                if !on {
-                    self.hits.perf_hud = None;
-                }
-            }
             Setting::ExperimentalAgent => {
                 self.config.experimental_agent = Some(on);
                 if on {
@@ -973,6 +1013,7 @@ impl App {
                     }
                 }
             }
+            Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
             Setting::AttributionEnabled => {
                 self.config.attribution_enabled = Some(on);
                 if on {
@@ -1093,6 +1134,12 @@ impl App {
                     .unwrap_or(Config::MARKDOWN_FONT_SIZE)
             )),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
+            Setting::WorkspaceImageFolder => {
+                if self.workspace_config_root().is_none() {
+                    return;
+                }
+                self.panels.project_image_folder.clone()
+            }
             Setting::ImageFolder => self.config.markdown_image_folder.clone(),
             Setting::ImageName => self.config.markdown_image_name.clone(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1220,6 +1267,21 @@ impl App {
                     self.config.markdown_font_size = Some(clamped);
                     self.save_config();
                 }
+                self.settings.editing = None;
+                self.settings.editing_original = None;
+                self.settings.error = None;
+                self.focus = Focus::Settings;
+                self.request_redraw();
+            }
+            Setting::WorkspaceImageFolder => {
+                if let Some(root) = self.workspace_config_root().map(Path::to_path_buf)
+                    && let Err(e) = Config::save_project_image_folder(&root, value.as_deref())
+                {
+                    self.settings.error = Some((setting, e.to_string()));
+                    self.request_redraw();
+                    return;
+                }
+                self.panels.project_image_folder = value;
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
