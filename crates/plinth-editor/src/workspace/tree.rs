@@ -987,9 +987,13 @@ pub fn create_at(
 ) -> io::Result<PathBuf> {
     let name = name.trim().trim_matches('/');
     let invalid = name.is_empty()
+        || name.contains(['\\', '\0'])
         || name
             .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..");
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        || Path::new(name)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)));
 
     if invalid || !dir.starts_with(root) {
         return Err(io::Error::new(
@@ -1030,7 +1034,14 @@ pub fn create_at(
 /// 同 [`Workspace::rename`]。
 pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
     let name = name.trim();
-    let invalid = name.is_empty() || name == "." || name == ".." || name.contains('/');
+    let mut comps = Path::new(name).components();
+    let single_normal =
+        matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none();
+    let invalid = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || !single_normal;
 
     if invalid {
         return Err(io::Error::new(

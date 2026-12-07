@@ -589,7 +589,8 @@ impl State {
         state.panel_width = root
             .get("panelWidth")
             .and_then(Json::as_number)
-            .map(|width| width as f32);
+            .map(|width| width as f32)
+            .filter(|width| width.is_finite() && *width > 0.0);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -1296,7 +1297,11 @@ fn preview_modes(json: Option<&Json>) -> BTreeMap<String, String> {
 }
 
 fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<WindowFrame> {
-    let number = |key: &str| json.get(key).and_then(Json::as_number);
+    let number = |key: &str| {
+        json.get(key)
+            .and_then(Json::as_number)
+            .filter(|n| n.is_finite())
+    };
     let (width, height, scale) = (number("width")?, number("height")?, number("scale")?);
     (width > 0.0 && height > 0.0 && scale > 0.0).then_some(WindowFrame {
         position: number("x").zip(number("y")),

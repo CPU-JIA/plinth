@@ -262,6 +262,15 @@ enum Job {
     Patch(Vec<PathBuf>),
 }
 
+/// 随 [`FileIndex`] 丢弃自动置位取消标志，避免后台目录遍历在索引销毁后继续空转。
+struct CancelGuard(Arc<AtomicBool>);
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// 快速打开的文件索引。
 #[derive(Default)]
 pub struct FileIndex {
@@ -271,8 +280,8 @@ pub struct FileIndex {
     /// 后台更新时先取得可变引用再修改，改好后整张表替换。
     files: Arc<Files>,
     narrowing: Narrowing,
-    /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历时置位）。
-    cancel: Option<Arc<AtomicBool>>,
+    /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历或销毁索引时置位）。
+    cancel: Option<CancelGuard>,
     /// 后台送回已建好、已更新的文件表的通道；表没有变化时送回 `None`。
     receiver: Option<Receiver<Option<Files>>>,
     /// 后台忙碌时收到的变化，后台完成后再处理。
@@ -367,7 +376,7 @@ impl FileIndex {
             }
         });
 
-        self.cancel = Some(cancel);
+        self.cancel = Some(CancelGuard(cancel));
         self.receiver = Some(receiver);
     }
 
@@ -416,7 +425,9 @@ impl FileIndex {
         if std::mem::take(&mut self.rewalk) {
             self.start(Job::Walk);
         } else if !self.queued.is_empty() {
-            let paths = std::mem::take(&mut self.queued);
+            let mut paths = std::mem::take(&mut self.queued);
+            paths.sort();
+            paths.dedup();
             self.start(Job::Patch(paths));
         }
         changed
@@ -477,7 +488,7 @@ impl FileIndex {
     /// 停止后台任务（换了工作区或关闭窗口时调用）。
     pub fn cancel(&self) {
         if let Some(cancel) = &self.cancel {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.0.store(true, Ordering::Relaxed);
         }
     }
 

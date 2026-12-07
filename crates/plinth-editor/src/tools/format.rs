@@ -273,7 +273,8 @@ impl Plan {
         let Some(name) = args.first() else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
-        let program = if name.contains('/') {
+        let has_sep = name.contains('/') || (cfg!(windows) && name.contains('\\'));
+        let program = if has_sep || Path::new(name).is_absolute() {
             let path = PathBuf::from(name);
             if path.is_absolute() {
                 Program::Path(path)
