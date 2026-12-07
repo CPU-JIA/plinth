@@ -521,7 +521,7 @@ pub(super) fn decode_entities(text: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let end = rest.find(';').filter(|&e| e <= 10);
+        let end = rest.as_bytes().iter().take(11).position(|&b| b == b';');
         let decoded = end.and_then(|e| {
             let name = &rest[1..e];
             let c = match name.strip_prefix('#') {

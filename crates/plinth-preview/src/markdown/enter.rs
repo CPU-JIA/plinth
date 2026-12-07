@@ -763,6 +763,15 @@ pub enum Fence {
 /// `below` 是下方的各行：代码块下方第一个围栏行只含反引号或波浪号时为闭围栏，带语言标识时是
 /// 下一个代码块的开头，当前代码块未闭合。公式在下一个空行之前出现 `$$` 即为已闭合。
 pub fn fence<'a>(before: &str, after: &str, below: impl Iterator<Item = &'a str>) -> Option<Fence> {
+    fence_lazy(before, after, below)
+}
+
+/// 同 [`fence`]，接受惰性生成的 `AsRef<str>` 行迭代器，避免非围栏行提前收集文档剩余内容。
+pub fn fence_lazy<S: AsRef<str>>(
+    before: &str,
+    after: &str,
+    mut below: impl Iterator<Item = S>,
+) -> Option<Fence> {
     if !after.trim().is_empty() {
         return None;
     }
@@ -772,11 +781,10 @@ pub fn fence<'a>(before: &str, after: &str, below: impl Iterator<Item = &'a str>
         return None;
     }
     let body = body.trim_end();
-    let strip = |line: &'a str| line.trim_start_matches([' ', '\t', '>']);
     let fence = if body == "$$" {
         let closed = below
-            .take_while(|l| !l.trim().is_empty())
-            .any(|l| l.trim_end().ends_with("$$"));
+            .take_while(|l| !l.as_ref().trim().is_empty())
+            .any(|l| l.as_ref().trim_end().ends_with("$$"));
         if closed {
             return Some(Fence::Closed);
         }
@@ -787,13 +795,16 @@ pub fn fence<'a>(before: &str, after: &str, below: impl Iterator<Item = &'a str>
         if n < 3 || (c == '`' && body[n..].contains('`')) {
             return None;
         }
-        let next = below
-            .map(strip)
-            .find(|l| l.starts_with(&c.to_string().repeat(3)));
-        let closed = next.is_some_and(|l| {
-            let l = l.trim_end();
-            l.chars().all(|x| x == c) && l.len() >= n
-        });
+        let marker = c.to_string().repeat(3);
+        let closed = below
+            .find_map(|l| {
+                let trimmed = l.as_ref().trim_start_matches([' ', '\t', '>']);
+                trimmed.starts_with(&marker).then(|| {
+                    let t = trimmed.trim_end();
+                    t.chars().all(|x| x == c) && t.len() >= n
+                })
+            })
+            .unwrap_or(false);
         if closed {
             return Some(Fence::Closed);
         }

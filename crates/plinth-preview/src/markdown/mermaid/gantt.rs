@@ -144,7 +144,7 @@ fn task<'s>(
             .filter_map(|id| ids.get(id).map(|&i| tasks[i].start))
             .min()?,
         None => match duration(end) {
-            Some(d) => t.start + d,
+            Some(d) => t.start.saturating_add(d),
             None => date(end, format)?,
         },
     };
@@ -211,6 +211,9 @@ fn duration(text: &str) -> Option<i64> {
     let split = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
     let (n, unit) = text.split_at(split);
     let n: f64 = n.parse().ok()?;
+    if !n.is_finite() || n < 0.0 {
+        return None;
+    }
     let seconds = match unit {
         "ms" => 0.001,
         "s" => 1.0,
@@ -222,7 +225,10 @@ fn duration(text: &str) -> Option<i64> {
         "y" => 365.0 * DAY as f64,
         _ => return None,
     };
-    Some((n * seconds).round() as i64)
+    let total = (n * seconds).round();
+    // 上限 1000 年，避免极大时长导致时间轴运算溢出。
+    const MAX_DURATION_SECS: f64 = 1000.0 * 365.0 * DAY as f64;
+    (total.is_finite() && total <= MAX_DURATION_SECS).then_some(total as i64)
 }
 
 /// 公历日期到 1970-01-01 的天数。

@@ -42,7 +42,7 @@ impl Cx<'_, '_> {
             .map(|t| t.end)
             .max()
             .unwrap_or(0)
-            .max(t0 + HOUR);
+            .max(t0.saturating_add(HOUR));
         let sections: Vec<_> = g
             .sections
             .iter()
@@ -117,7 +117,10 @@ impl Cx<'_, '_> {
             let name = self.label(&task.name, s * 0.85, look.text, s * 20.0);
             let (fill, border) = colors(task, look);
             if task.milestone {
-                let x = x_of((task.start + task.end) / 2);
+                let mid = task
+                    .start
+                    .saturating_add((task.end.saturating_sub(task.start)) / 2);
+                let x = x_of(mid);
                 let d = bar * 0.45;
                 out.push(Item::polygon(
                     vec![(x, cy - d), (x + d, cy), (x, cy + d), (x - d, cy)],
