@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
 use plinth_config::{AttributionDocument, Json, WORKSPACE_DIR, WorkspaceLayout, WorkspaceLock};
@@ -129,6 +129,13 @@ pub fn run(args: &[String]) -> Result<String> {
             "-h" | "--help" => return Ok(help_text()),
             "-v" | "--version" => {
                 return Ok(format!("plinth-cli {}\n", env!("CARGO_PKG_VERSION")));
+            }
+            flag if takes_subcommand_value(flag) => {
+                rest.push(arg.clone());
+                if let Some(val) = args.get(i + 1) {
+                    i += 1;
+                    rest.push(val.clone());
+                }
             }
             _ => rest.push(arg.clone()),
         }
@@ -897,7 +904,10 @@ fn cmd_attr_hook(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         return Ok(String::new());
     }
 
-    let _lock = acquire_workspace_lock(&layout)?;
+    let _lock = match acquire_workspace_lock_with_timeout(&layout, hook_lock_timeout()) {
+        Ok(lock) => lock,
+        Err(_) => return Ok(String::new()),
+    };
     match phase {
         HookPhase::Pre => {
             let Ok(text) = read_optional_regular_utf8(&disk_path, &norm) else {
@@ -960,8 +970,66 @@ enum HookPhase {
     Post,
 }
 
+fn takes_subcommand_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--lines"
+            | "--chars"
+            | "--text"
+            | "--from"
+            | "--expect-rev"
+            | "--source"
+            | "--agent"
+            | "--model"
+            | "--vendor"
+            | "--conversation"
+            | "--before"
+            | "--harness"
+            | "--event"
+    )
+}
+
+const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+const HOOK_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn configured_lock_timeout(default: Duration) -> Duration {
+    std::env::var("PLINTH_LOCK_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(default)
+}
+
+fn hook_lock_timeout() -> Duration {
+    configured_lock_timeout(HOOK_LOCK_TIMEOUT)
+}
+
 fn acquire_workspace_lock(layout: &WorkspaceLayout) -> Result<WorkspaceLock> {
-    layout.acquire_lock().map_err(CliError::io)
+    acquire_workspace_lock_with_timeout(layout, configured_lock_timeout(DEFAULT_LOCK_TIMEOUT))
+}
+
+fn acquire_workspace_lock_with_timeout(
+    layout: &WorkspaceLayout,
+    timeout: Duration,
+) -> Result<WorkspaceLock> {
+    let deadline = Instant::now() + timeout;
+    let mut delay = Duration::from_millis(5);
+    loop {
+        match layout.try_acquire_lock().map_err(CliError::io)? {
+            Some(lock) => return Ok(lock),
+            None => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(CliError::io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "timed out waiting for workspace lock",
+                    )));
+                }
+                std::thread::sleep(delay.min(deadline - now));
+                delay = (delay * 2).min(Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 fn read_existing_utf8(path: &Path, norm: &str) -> Result<String> {
