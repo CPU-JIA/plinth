@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
-use plinth_config::files::{canonicalize, write_atomic_bytes};
+use plinth_config::files::canonicalize;
 use plinth_config::{AttributionDocument, Json, WORKSPACE_DIR, WorkspaceLayout, WorkspaceLock};
 use plinth_core::attribution::{AttributionMap, AttributionSpan, ContributorKind};
 use plinth_core::diff::line_hunks;
 
+use crate::disk::{preserve_document_format, write_document_atomic};
 use crate::identity::{ExplicitIdentity, HookPayload, resolve_identity};
 use crate::outline::extract_headings;
 
@@ -460,8 +461,9 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     }
 
     let old_str = old_text.as_deref().unwrap_or("");
-    let hunks = line_hunks(old_str, &new_text);
-    let new_rev = AttributionMap::fingerprint(&new_text);
+    let final_text = preserve_document_format(old_text.as_deref(), &new_text);
+    let hunks = line_hunks(old_str, &final_text);
+    let new_rev = AttributionMap::fingerprint(&final_text);
 
     if dry_run {
         if opts.json {
@@ -490,7 +492,7 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         ));
     }
 
-    write_atomic_bytes(&disk_path, new_text.as_bytes()).map_err(CliError::io)?;
+    write_document_atomic(&disk_path, &norm, final_text.as_bytes()).map_err(CliError::io)?;
 
     let identity = explicit_source
         .unwrap_or(Some(ContributorKind::Ai))
@@ -513,7 +515,7 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         let mut map = existing.unwrap_or_default();
         map.record_external_diff(
             old_str,
-            &new_text,
+            &final_text,
             identity.contributor,
             identity.conversation_id,
             Some(now_utc_iso8601()),
@@ -521,12 +523,12 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         Some(map)
     } else {
         existing.map(|mut map| {
-            map.remap_from_baseline(old_str, &new_text);
+            map.remap_from_baseline(old_str, &final_text);
             map
         })
     };
     let tracked_spans = if let Some(map) = updated {
-        AttributionDocument::save_for_file(&layout, &norm, &new_text, &map).map_err(|error| {
+        AttributionDocument::save_for_file(&layout, &norm, &final_text, &map).map_err(|error| {
             let mut failure = CliError::io(error);
             failure.message = format!(
                 "文件 {norm} 已写入（rev:{new_rev}），但归属记录保存失败：{}",

@@ -450,3 +450,182 @@ fn theme_init_and_check_report_json_and_errors() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn write_preserves_crlf_and_utf8_bom() {
+    let ws = temp_dir("write-eol-bom");
+    let locks = ws.join("_locks");
+
+    // 1. CRLF file updated with LF input keeps CRLF on untouched and newly added lines.
+    let crlf_path = ws.join("crlf.md");
+    std::fs::write(&crlf_path, b"line1\r\nline2\r\n").unwrap();
+
+    let dry = run_cli(
+        &ws,
+        &locks,
+        &[
+            "write",
+            "crlf.md",
+            "--text",
+            "line1\nline2\nline3",
+            "--dry-run",
+            "--json",
+        ],
+        None,
+        &[],
+    );
+    assert!(dry.status.success());
+    let dry_json = Json::parse(std::str::from_utf8(&dry.stdout).unwrap()).unwrap();
+    let dry_rev = dry_json
+        .as_object()
+        .unwrap()
+        .get("rev")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let wrote = run_cli(
+        &ws,
+        &locks,
+        &[
+            "write",
+            "crlf.md",
+            "--text",
+            "line1\nline2\nline3",
+            "--json",
+        ],
+        None,
+        &[],
+    );
+    assert!(wrote.status.success());
+    assert_eq!(
+        std::fs::read(&crlf_path).unwrap(),
+        b"line1\r\nline2\r\nline3"
+    );
+
+    let wrote_json = Json::parse(std::str::from_utf8(&wrote.stdout).unwrap()).unwrap();
+    let wrote_rev = wrote_json
+        .as_object()
+        .unwrap()
+        .get("rev")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(dry_rev, wrote_rev);
+
+    let read_back = run_cli(&ws, &locks, &["read", "crlf.md", "--json"], None, &[]);
+    assert!(read_back.status.success());
+    let read_json = Json::parse(std::str::from_utf8(&read_back.stdout).unwrap()).unwrap();
+    assert_eq!(
+        read_json.as_object().unwrap().get("rev").unwrap().as_str(),
+        Some(wrote_rev.as_str())
+    );
+
+    // 2. UTF-8 BOM + CRLF file preserves both BOM and CRLF without duplicating either.
+    let bom_path = ws.join("bom.md");
+    let mut initial = vec![0xEF, 0xBB, 0xBF];
+    initial.extend_from_slice(b"line1\r\nline2\r\n");
+    std::fs::write(&bom_path, &initial).unwrap();
+
+    let bom_write = run_cli(
+        &ws,
+        &locks,
+        &[
+            "write",
+            "bom.md",
+            "--text",
+            "line1\nline2\nline3",
+            "--source",
+            "ai",
+            "--json",
+        ],
+        None,
+        &[],
+    );
+    assert!(bom_write.status.success());
+    let mut expected = vec![0xEF, 0xBB, 0xBF];
+    expected.extend_from_slice(b"line1\r\nline2\r\nline3");
+    assert_eq!(std::fs::read(&bom_path).unwrap(), expected);
+
+    let bom_json = Json::parse(std::str::from_utf8(&bom_write.stdout).unwrap()).unwrap();
+    assert_eq!(
+        bom_json.as_object().unwrap().get("hunks"),
+        Some(&Json::Number(1.0))
+    );
+
+    // 3. Rewriting with an input that already starts with a BOM does not double the BOM.
+    let bom_twice = run_cli(
+        &ws,
+        &locks,
+        &[
+            "write",
+            "bom.md",
+            "--text",
+            "\u{feff}line1\r\nline2\r\nline3\r\nline4",
+        ],
+        None,
+        &[],
+    );
+    assert!(bom_twice.status.success());
+    let mut expected_twice = vec![0xEF, 0xBB, 0xBF];
+    expected_twice.extend_from_slice(b"line1\r\nline2\r\nline3\r\nline4");
+    assert_eq!(std::fs::read(&bom_path).unwrap(), expected_twice);
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn write_refuses_read_only_file() {
+    let ws = temp_dir("write-readonly");
+    let locks = ws.join("_locks");
+    let path = ws.join("locked.md");
+    std::fs::write(&path, "old\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+    }
+
+    let output = run_cli(
+        &ws,
+        &locks,
+        &["write", "locked.md", "--text", "new\n"],
+        None,
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("file is read-only"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old\n");
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o444);
+    }
+
+    // Restore write permission before cleanup.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    {
+        let mut writable = std::fs::metadata(&path).unwrap().permissions();
+        writable.set_readonly(false);
+        std::fs::set_permissions(&path, writable).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
