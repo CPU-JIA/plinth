@@ -760,6 +760,7 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
         images: 0,
         numbers: false,
         tall: 400.0,
+        horizontal_scroll: true,
     };
     let mut laid = None;
     renderer.draw(|frame| {

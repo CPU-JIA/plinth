@@ -210,6 +210,35 @@ pub struct Grid {
     pub display: bool,
 }
 
+/// Shape of a relation arrow which grows with its labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Arrow {
+    /// Single right-pointing arrow.
+    Right,
+    /// Single left-pointing arrow.
+    Left,
+    /// Single line with heads at both ends.
+    Both,
+    /// Double right-pointing arrow.
+    DoubleRight,
+    /// Double left-pointing arrow.
+    DoubleLeft,
+    /// Double line with heads at both ends.
+    DoubleBoth,
+    /// Right arrow with a vertical tail.
+    Mapsto,
+    /// Right arrow above a left arrow.
+    RightLeft,
+    /// Left arrow above a right arrow.
+    LeftRight,
+    /// Parallel right and left harpoons.
+    RightLeftHarpoons,
+    /// Parallel left and right harpoons.
+    LeftRightHarpoons,
+    /// Double line without arrowheads.
+    Equal,
+}
+
 /// 公式树的一个节点。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Node {
@@ -238,6 +267,8 @@ pub enum Node {
     Accent(Accent, Box<Node>),
     /// `\overset{上}{下}`、`\underset{下}{上}`：底、上面的、下面的。
     Stack(Box<Node>, Option<Box<Node>>, Option<Box<Node>>),
+    /// A relation arrow with an upper and an optional lower label.
+    ExtensibleArrow(Arrow, Box<Node>, Option<Box<Node>>),
     /// 空白，单位为字号的倍数。
     Space(u16),
     /// 矩阵、`cases`、`aligned` 这类。
@@ -628,6 +659,25 @@ impl Parser {
 
     /// 读完名字的命令 `name`，生成一个节点。
     fn command_node(&mut self, name: &str) -> Node {
+        let arrow = match name {
+            "xrightarrow" => Some(Arrow::Right),
+            "xleftarrow" => Some(Arrow::Left),
+            "xleftrightarrow" => Some(Arrow::Both),
+            "xRightarrow" => Some(Arrow::DoubleRight),
+            "xLeftarrow" => Some(Arrow::DoubleLeft),
+            "xLeftrightarrow" => Some(Arrow::DoubleBoth),
+            "xmapsto" => Some(Arrow::Mapsto),
+            "xrightleftarrows" => Some(Arrow::RightLeft),
+            "xleftrightarrows" => Some(Arrow::LeftRight),
+            "xrightleftharpoons" => Some(Arrow::RightLeftHarpoons),
+            "xleftrightharpoons" => Some(Arrow::LeftRightHarpoons),
+            "xlongequal" => Some(Arrow::Equal),
+            _ => None,
+        };
+        if let Some(arrow) = arrow {
+            let under = self.optional().map(Box::new);
+            return Node::ExtensibleArrow(arrow, Box::new(self.argument()), under);
+        }
         let boxed = |n: Node| Box::new(n);
         match name {
             "frac" | "dfrac" | "tfrac" | "cfrac" | "binom" | "dbinom" | "tbinom" => {

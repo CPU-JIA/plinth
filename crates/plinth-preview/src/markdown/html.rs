@@ -40,7 +40,7 @@ impl Builder<'_> {
                 continue;
             }
             if rest.starts_with('<')
-                && let Some(end) = rest.find('>')
+                && let Some(end) = tag_end(rest)
             {
                 self.tag(&rest[1..end], block);
                 rest = &rest[end + 1..];
@@ -307,7 +307,7 @@ impl Builder<'_> {
         if !name.eq_ignore_ascii_case("<pre") || !(after == '>' || after.is_whitespace()) {
             return None;
         }
-        let open = rest.find('>')?;
+        let open = tag_end(rest)?;
         let close = rest
             .to_ascii_lowercase()
             .find("</pre>")
@@ -318,7 +318,7 @@ impl Builder<'_> {
         let mut s = body;
         while let Some(i) = s.find('<') {
             code.push_str(&s[..i]);
-            let Some(end) = s[i..].find('>') else {
+            let Some(end) = tag_end(&s[i..]) else {
                 s = "";
                 break;
             };
@@ -398,6 +398,20 @@ impl Builder<'_> {
 
 fn is_heading(name: &str) -> bool {
     matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
+}
+
+// A quoted attribute can contain `>`, including in a multiline tag.
+fn tag_end(tag: &str) -> Option<usize> {
+    let mut quote = None;
+    for (index, byte) in tag.bytes().enumerate() {
+        match quote {
+            Some(open) if open == byte => quote = None,
+            None if matches!(byte, b'\'' | b'"') => quote = Some(byte),
+            None if byte == b'>' => return Some(index),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// 取 HTML 标签 `tag`（尖括号里的内容）中属性 `key` 的值；引号可有可无。

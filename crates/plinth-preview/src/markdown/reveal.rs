@@ -632,7 +632,7 @@ impl Out<'_> {
     fn flush(&mut self) {
         if let Some((_, text)) = self.insert.take() {
             let style = Style {
-                flags: Style::UNDERLINE,
+                flags: Style::UNDERLINE | Style::PREEDIT,
                 link: 0,
             };
             for c in text.chars() {

@@ -23,6 +23,9 @@ pub struct Cell {
 pub fn cells(line: &str) -> Vec<Cell> {
     let bytes = line.as_bytes();
     let mut pipes = Vec::new();
+    let mut formulas = super::math_source::table_formulas(line)
+        .into_iter()
+        .peekable();
     let mut escaped = false;
     let mut i = 0;
     while i < bytes.len() {
@@ -43,7 +46,10 @@ pub fn cells(line: &str) -> Vec<Cell> {
             continue;
         }
         if b == b'|' && !escaped {
-            pipes.push(i);
+            while formulas.next_if(|formula| formula.end <= i).is_some() {}
+            if !formulas.peek().is_some_and(|formula| formula.contains(&i)) {
+                pipes.push(i);
+            }
         }
         escaped = b == b'\\' && !escaped;
         i += 1;

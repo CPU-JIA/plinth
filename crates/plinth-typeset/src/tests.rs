@@ -158,6 +158,7 @@ fn draw_typeset(
             preedit: false,
             line_numbers: false,
             tall: f32::INFINITY,
+            horizontal_scroll: true,
             repeat: 0,
             table_widths: None,
             toggles: HashMap::new(),
@@ -297,6 +298,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
                 preedit: false,
                 line_numbers: false,
                 tall: f32::INFINITY,
+                horizontal_scroll: true,
                 repeat: 0,
                 table_widths: None,
                 toggles: HashMap::new(),
@@ -330,7 +332,9 @@ fn focused_empty_table_never_degrades_to_raw_source() {
 fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
     let cell = "alpha beta gamma delta epsilon zeta";
     let markdown = format!("| A | B | C |\n|---|---|---|\n| {cell} | {cell} | {cell} |\n");
-    let laid = lay(&markdown, 340.0);
+    let narrow = lay(&markdown, 340.0);
+    assert_eq!(narrow[0].0.scrolls.len(), 1);
+    let laid = lay(&markdown, 470.0);
     let out = &laid[0].0;
     assert!(
         out.scrolls.is_empty(),
@@ -345,8 +349,8 @@ fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
         })
         .expect("expected a table item");
     assert!(
-        (rect.w - 340.0).abs() <= 1.0,
-        "expected default table to span full width 340.0, got {}",
+        (rect.w - 470.0).abs() <= 1.0,
+        "expected default table to span full width 470.0, got {}",
         rect.w
     );
     assert_eq!(col_count, 3);

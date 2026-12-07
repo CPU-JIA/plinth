@@ -1112,7 +1112,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// 把 `size`（宽，高）的非预乘 RGBA 位图 `data` 缩放到 `area` 混合到画布上，取最近的像素。
+    /// 缩小 RGBA 位图时按透明度插值；放大时取最近的像素。
     ///
     /// # Panics
     ///
@@ -1132,6 +1132,46 @@ impl Canvas<'_> {
             return;
         }
         let (w, h) = (area.width(), (area.y1 - area.y0) as usize);
+        if w <= width && h <= height && (w < width || h < height) {
+            let axis = |at: i32, start: i32, src: usize, dst: usize| {
+                let point = (((f64::from(at - start) + 0.5) * src as f64 / dst as f64) - 0.5)
+                    .clamp(0.0, (src - 1) as f64);
+                let first = point as usize;
+                (
+                    first,
+                    (first + 1).min(src - 1),
+                    (point - first as f64) as f32,
+                )
+            };
+            let xs: Vec<_> = (v.x0..v.x1).map(|x| axis(x, area.x0, width, w)).collect();
+            let pixel = |x: usize, y: usize| &data[4 * (y * width + x)..][..4];
+            for y in v.y0..v.y1 {
+                let (t, b, dy) = axis(y, area.y0, height, h);
+                for (out, &(l, r, dx)) in self.row(y, v).iter_mut().zip(&xs) {
+                    let samples = [
+                        (pixel(l, t), (1.0 - dx) * (1.0 - dy)),
+                        (pixel(r, t), dx * (1.0 - dy)),
+                        (pixel(l, b), (1.0 - dx) * dy),
+                        (pixel(r, b), dx * dy),
+                    ];
+                    let mut rgb = [0.0; 3];
+                    let mut opacity_sum = 0.0;
+                    for (sample, weight) in samples {
+                        let alpha = weight * f32::from(sample[3]);
+                        opacity_sum += alpha;
+                        for (result, &channel) in rgb.iter_mut().zip(sample) {
+                            *result += alpha * f32::from(channel);
+                        }
+                    }
+                    if opacity_sum > 0.0 {
+                        let [r, g, b] = rgb.map(|c| (c / opacity_sum).round() as u32);
+                        let a = opacity_sum.round() as u32;
+                        *out = blend(*out, (a << 24) | (r << 16) | (g << 8) | b, opacity);
+                    }
+                }
+            }
+            return;
+        }
         // 横向按定点数步进，避免逐像素做除法。小数部分取 32 位：步进的舍入误差逐像素累积，
         // 16 位时放大到数万像素宽的位图在右端偏移可达一个源像素以上。步长向上取整：向下取整
         // 时，位于源像素边界上的目标像素会取到前一个源像素，与竖直方向的整数除法不一致。

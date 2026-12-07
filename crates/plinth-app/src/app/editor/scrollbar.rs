@@ -37,6 +37,8 @@ pub(crate) enum ScrollArea {
     TreeHorizontal,
     /// 全局搜索的结果列表。
     Panel,
+    /// Quick-open results.
+    Picker,
     /// 文件视图底部大纲的符号列表。
     Outline,
     /// 设置页的内容，包括快捷键列表。
@@ -63,7 +65,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 18] = [
+    const ALL: [ScrollArea; 19] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -71,6 +73,7 @@ impl ScrollArea {
         ScrollArea::Tree,
         ScrollArea::TreeHorizontal,
         ScrollArea::Panel,
+        ScrollArea::Picker,
         ScrollArea::Outline,
         ScrollArea::Settings,
         ScrollArea::Terminal,
@@ -94,6 +97,7 @@ impl ScrollArea {
             ScrollArea::Tree => Some(Scrollbar::Tree),
             ScrollArea::TreeHorizontal => Some(Scrollbar::TreeHorizontal),
             ScrollArea::Panel => Some(Scrollbar::Panel),
+            ScrollArea::Picker => Some(Scrollbar::Picker),
             ScrollArea::Outline => Some(Scrollbar::Outline),
             ScrollArea::Settings => Some(Scrollbar::Settings),
             ScrollArea::Terminal => Some(Scrollbar::Terminal),

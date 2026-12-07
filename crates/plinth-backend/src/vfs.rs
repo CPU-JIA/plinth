@@ -381,6 +381,9 @@ pub(crate) fn save(
         buf.extend_from_slice(&UTF8_BOM);
     }
     write_fn(&mut buf)?;
+    if let Some(before_publish) = options.before_publish {
+        before_publish(path)?;
+    }
     let path = normalize_path(path);
     let now = now_stamp();
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());

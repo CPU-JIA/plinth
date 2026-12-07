@@ -756,6 +756,7 @@ impl Cx<'_, '_> {
                     size: para.size,
                     color: para.color,
                     span: Some(Span {
+                        preedit: false,
                         start: self.chars,
                         advances: Arc::from([]),
                         lead_shift: 0.0,
@@ -1218,6 +1219,7 @@ fn flush_text(
         size: st.size,
         color: st.color,
         span: Some(Span {
+            preedit: st.flags & Style::PREEDIT != 0,
             start: pending.start,
             advances: pending.advances.into(),
             lead_shift: pending.lead_shift,

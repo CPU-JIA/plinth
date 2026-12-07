@@ -512,3 +512,31 @@ workspace-notebook-time-days = { $count } days ago
 properties-copy-yaml = Copy as YAML code block
 properties-paste-yaml = Paste YAML code block
 properties-conversion-resets = Requires resetting the value
+
+workspace-reload-all-detail = { $count } open files have unsaved changes. Reloading will discard those changes.
+workspace-reload-all-discard = Discard Changes and Reload
+workspace-save-all-conflicts = { $count } files have conflicts. Resolve them before saving.
+
+workspace-picker-path-not-found = The file does not exist at that path
+
+menu-open-default-app = Open with Default App
+
+menu-copy-image-pixels = Copy Image
+menu-copy-link-text = Copy Link Text
+menu-copy-link-address = Copy Link Address
+menu-image-pixels-copied = Image copied
+menu-copy-image-failed = Could not copy the image
+
+menu-copy-folder-prompt = Copy Folder Contents as Markdown
+workspace-prompt-no-files = This folder has no eligible text files
+workspace-prompt-copied = Copied { $count } text files
+workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
+
+workspace-tree-modified-order = Modified Time (Newest First)
+
+workspace-notice-source-workspace = Workspace
+workspace-notice-source-editor = Editor
+workspace-notice-source-preview = Preview
+workspace-notice-source-terminal = Terminal
+workspace-notice-source-settings = Settings
+workspace-notice-history-empty = No notifications yet

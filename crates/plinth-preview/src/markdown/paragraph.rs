@@ -327,8 +327,10 @@ pub fn callout_header(line: &str) -> Option<CalloutHeader> {
 ///
 /// `/` 位于行首或空白之后，其后到光标之间没有空白；位于链接地址或行内代码中时为 `None`。
 pub fn slash(before: &str) -> Option<usize> {
-    let at = before.rfind('/')?;
-    let query = &before[at + 1..];
+    let (at, trigger) = before
+        .char_indices()
+        .rfind(|&(_, c)| matches!(c, '/' | '／' | '、'))?;
+    let query = &before[at + trigger.len_utf8()..];
     let head = &before[..at];
     if query.contains(char::is_whitespace) || query.chars().count() > SLASH_QUERY {
         return None;

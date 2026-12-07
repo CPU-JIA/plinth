@@ -209,6 +209,12 @@ fn collect_math_errors(node: &math::Node, out: &mut Vec<String>) {
                 collect_math_errors(sub, out);
             }
         }
+        math::Node::ExtensibleArrow(_, above, below) => {
+            collect_math_errors(above, out);
+            if let Some(below) = below {
+                collect_math_errors(below, out);
+            }
+        }
         math::Node::Fenced(_, inner, _)
         | math::Node::Accent(_, inner)
         | math::Node::Style(_, inner)

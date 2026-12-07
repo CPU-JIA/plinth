@@ -249,6 +249,7 @@ fn layout_offscreen(
         images: version,
         numbers,
         tall: 400.0,
+        horizontal_scroll: false,
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.

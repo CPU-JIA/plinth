@@ -692,15 +692,14 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
     rest = &rest[body_len..];
     let mut head = arrow_head(&mut rest);
     let mut text = String::new();
-    // `-- 文字 -->`、`== 文字 ==>`、`-. 文字 .->`：开头没有箭头，后面是空白和文字。
+    // Line labels can touch the opener and closer. An unspaced closing marker must have an arrow.
     if head == Head::None
         && matches!(body.as_str(), "--" | "==" | "-.")
-        && rest.starts_with(char::is_whitespace)
-        && let Some((label_end, close_start, close_len)) = closing(rest)
+        && let Some((start, len)) = label_close(rest, &body)
     {
-        text = label(&rest[..label_end]);
-        body.push_str(&rest[close_start..close_start + close_len]);
-        rest = &rest[close_start + close_len..];
+        text = label(&rest[..start]);
+        body.push_str(&rest[start..start + len]);
+        rest = &rest[start + len..];
         head = arrow_head(&mut rest);
     }
     // `-->|文字|`。
@@ -752,19 +751,38 @@ fn arrow_head(rest: &mut &str) -> Head {
     Head::None
 }
 
-/// `-- 文字 -->` 里文字后面的收尾：返回（文字的长度，收尾的开头、长度）。
-fn closing(s: &str) -> Option<(usize, usize, usize)> {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        let c = bytes[i];
-        if matches!(c, b'-' | b'=' | b'.') && matches!(bytes[i + 1], b'-' | b'=' | b'.' | b'>') {
-            let len = s[i..]
-                .find(|c: char| !matches!(c, '-' | '=' | '.'))
-                .unwrap_or(s.len() - i);
-            return Some((i, i, len));
+/// Locate the closing line outside quoted label text.
+fn label_close(text: &str, opener: &str) -> Option<(usize, usize)> {
+    let spaced = text.starts_with(char::is_whitespace);
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c == '"' && !escaped {
+            quoted = !quoted;
         }
-        i += 1;
+        escaped = c == '\\' && !escaped;
+        if start == 0 || quoted || !matches!(c, '-' | '=' | '.') {
+            continue;
+        }
+        let right = &text[start..];
+        let mut marks = 1;
+        while chars
+            .next_if(|&(_, c)| matches!(c, '-' | '=' | '.'))
+            .is_some()
+        {
+            marks += 1;
+        }
+        let line = &right[..marks];
+        let fits = match opener {
+            "--" => marks >= 2 && line.bytes().all(|b| b == b'-'),
+            "==" => marks >= 2 && line.bytes().all(|b| b == b'='),
+            "-." => line.contains('.') && line.contains('-'),
+            _ => false,
+        };
+        if fits && (spaced || right[marks..].starts_with('>')) && !text[..start].trim().is_empty() {
+            return Some((start, marks));
+        }
     }
     None
 }

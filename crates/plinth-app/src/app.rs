@@ -251,6 +251,10 @@ pub enum UserEvent {
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
     /// 后台已检查或重读被其他程序修改的文件。
     Reread,
+    ReloadFiles(Vec<(DocumentId, u64)>),
+    CopiedImage(Result<plinth_preview::image::Pixels, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    CopiedFolderPrompt(plinth_editor::FolderPrompt),
     /// 后台已重读文件树中被其他程序修改的目录。
     TreeScanned,
     /// 本地笔记库的卡片读取完成。
@@ -480,6 +484,7 @@ impl Hover {
         matches!(
             self,
             Hover::TreeTool(_)
+                | Hover::TreeRow(_)
                 | Hover::TerminalHeader(
                     terminal::HeaderHit::Position
                         | terminal::HeaderHit::Maximize
@@ -1058,7 +1063,8 @@ impl App {
     fn advance_search(&mut self) {
         // 查找条关闭时也可能有等待中的跳转：⌘G、F3 在大文件中一个时间片内没有搜到下一处。
         let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
-        if searching && let Some((id, _)) = self.update_diff_find() {
+        if searching && let Some((id, _)) = self.update_diff_find(plinth_editor::SearchPass::Frame)
+        {
             // 记录的跳转只对当时的文档有效，切换标签后作废。
             match self.bars.find.pending_jump {
                 Some((pending, pos, backwards)) if pending == id => {
@@ -1079,7 +1085,9 @@ impl App {
         };
         match doc {
             Some(doc) if searching => {
-                self.bars.search.update(doc);
+                self.bars
+                    .search
+                    .update_for(doc, plinth_editor::SearchPass::Frame);
 
                 // 记录的跳转只对当时的文档有效，切换标签后作废。
                 match self.bars.find.pending_jump {

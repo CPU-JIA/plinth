@@ -54,7 +54,8 @@ impl Cx<'_, '_> {
             self.column_bounds_cached(rows, cols, &live, pad_x, has_images, |r, c| {
                 para(head && r == 0, c)
             });
-        let widths = column_widths(&min, &max, width, has_images, custom);
+        let readable_size = if self.horizontal_scroll { base } else { 0.0 };
+        let widths = column_widths(&min, &max, width, readable_size, has_images, custom);
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
         let record = record_patch
             && custom.is_none()
@@ -493,6 +494,7 @@ pub(crate) fn column_widths(
     min: &[f32],
     max: &[f32],
     width: f32,
+    font_size: f32,
     has_images: bool,
     overrides: Option<&[f32]>,
 ) -> Vec<f32> {
@@ -514,7 +516,8 @@ pub(crate) fn column_widths(
     if has_images && let Some(widths) = fit_image_table(min, max, width) {
         return widths;
     }
-    let min_ceil: Vec<f32> = min.iter().map(|lo| lo.ceil()).collect();
+    let readable = 10.0 * font_size;
+    let min_ceil: Vec<f32> = min.iter().map(|lo| lo.max(readable).ceil()).collect();
     let max_ceil: Vec<f32> = min_ceil
         .iter()
         .zip(max)
@@ -524,6 +527,9 @@ pub(crate) fn column_widths(
     let sum_max: f32 = max_ceil.iter().sum();
     let target = (width - 1.0).max(0.0).floor();
     if sum_min >= target {
+        if font_size > 0.0 {
+            return min_ceil;
+        }
         return min_ceil
             .iter()
             .zip(&max_ceil)

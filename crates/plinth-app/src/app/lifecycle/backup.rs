@@ -106,6 +106,7 @@ impl Written {
 pub(crate) struct Restored {
     /// 已恢复的文档及其备份文件。
     backups: Vec<(DocumentId, PathBuf)>,
+    text_scrolls: Vec<(DocumentId, (f64, f32))>,
     /// 磁盘上的文件在此期间被其他程序修改过的文档名。
     conflicts: Vec<String>,
     /// 占用的备份目录及其锁（见 `BackupState::lock`）。
@@ -209,6 +210,31 @@ pub(crate) fn restore_tabs(
     for backup in saved {
         put_back(editor, backup);
     }
+    if let Some(session) = session {
+        let encodings: std::collections::HashMap<_, _> = session
+            .encodings
+            .iter()
+            .filter_map(|(path, key)| {
+                Some((path.as_path(), plinth_editor::Encoding::from_key(key)?))
+            })
+            .collect();
+        let text_scrolls: std::collections::HashMap<_, _> = session
+            .text_scrolls
+            .iter()
+            .map(|(path, position)| (path.as_path(), *position))
+            .collect();
+        for doc in &mut editor.documents {
+            if let Some(position) = doc.path.as_deref().and_then(|path| text_scrolls.get(path)) {
+                restored.text_scrolls.push((doc.id, *position));
+            }
+            let encoding = doc
+                .path
+                .as_deref()
+                .and_then(|path| encodings.get(path))
+                .copied();
+            doc.keep_chosen(encoding);
+        }
+    }
     editor.set_all_locked(session.is_some_and(|session| session.readonly_all));
     for path in session.iter().flat_map(|session| &session.readonly) {
         let at = |doc: &&mut Document| doc.path.as_deref() == Some(path.as_path());
@@ -311,6 +337,12 @@ impl App {
                 self.discard_tab(id);
             }
         }
+        self.disk.loads.text_scrolls.extend(
+            restored
+                .text_scrolls
+                .into_iter()
+                .filter(|(id, _)| self.editor.index_of(*id).is_some()),
+        );
         if let Some(lock) = restored.lock {
             self.adopt_lock(lock);
         }

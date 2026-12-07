@@ -21,6 +21,11 @@ impl App {
 
         match menu.target {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
+            MenuTarget::Picture(path) => {
+                if command == MenuCommand::CopyImagePixels {
+                    self.copy_image_pixels(path);
+                }
+            }
             MenuTarget::NotebookWorkspaces { roots, typora } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::SwitchNotebookWorkspace(i) => {
@@ -110,6 +115,26 @@ impl App {
                 MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
+                }
+                MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
+                    if let Some((target, label)) = self.preview.markdown.menu_link.take() {
+                        let text = if command == MenuCommand::CopyLinkText {
+                            label
+                        } else {
+                            target
+                                .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
+                                .unwrap_or(&target)
+                                .to_owned()
+                        };
+                        if !text.is_empty() {
+                            self.set_clipboard(text, false);
+                        }
+                    }
+                }
+                MenuCommand::CopyImagePixels => {
+                    if let Some(path) = self.preview.markdown.menu_picture.take() {
+                        self.copy_image_pixels(path);
+                    }
                 }
                 MenuCommand::OpenImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
@@ -388,10 +413,18 @@ impl App {
             }
             MenuTarget::TreeTools => match command {
                 MenuCommand::NotebookOutline => self.show_outline(),
-                MenuCommand::NotebookNameOrder(_) | MenuCommand::NotebookShowHidden => {
+                MenuCommand::NotebookNameOrder(_)
+                | MenuCommand::NotebookShowHidden
+                | MenuCommand::TreeModifiedOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
-                            self.panels.sidebar.reverse_name_order = reverse
+                            self.panels.sidebar.reverse_name_order = reverse;
+                            self.panels.sidebar.sort_by_modified = false;
+                        }
+                        MenuCommand::TreeModifiedOrder => {
+                            self.panels.sidebar.sort_by_modified = true;
+                            self.panels.sidebar.file_mode =
+                                crate::app::workspace::SidebarFileMode::Tree;
                         }
                         _ => self.panels.sidebar.show_hidden_files ^= true,
                     }
