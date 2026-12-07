@@ -596,7 +596,7 @@ impl App {
             Some(path) => self.folder_of(path),
             None => match self.editor.root() {
                 Some(root) => root.to_path_buf(),
-                None => std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from),
+                None => system::home_dir().unwrap_or_else(|| PathBuf::from("/")),
             },
         };
         if self.open_in_builtin_terminal(&dir) {
@@ -930,6 +930,9 @@ impl App {
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
     /// 修改的文档在最后一次修改 [`AUTO_SAVE_DELAY`] 之后保存。返回下一次需要调用的时刻。
     pub(in crate::app) fn auto_save_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.frame.bench.silent() {
+            return None;
+        }
         // 查找条和跳转条在编辑区之内，不算离开。
         let left = self.auto_save_watch.focus == Some(Focus::Editor)
             && !matches!(

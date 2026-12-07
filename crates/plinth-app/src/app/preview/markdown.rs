@@ -1364,8 +1364,12 @@ fn text_row(doc: &plinth_editor::Document, line: f32) -> f64 {
 /// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
 /// 时会运行这些文件。
 pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
-    let url = match url.strip_prefix("file://") {
-        Some(rest) => &rest[rest.find('/')?..],
+    let (is_file_url, url) = match url
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
+        .map(|_| &url[7..])
+    {
+        Some(rest) => (true, &rest[rest.find('/')?..]),
         None if url.is_empty()
             || url.contains("://")
             || plinth_preview::note_links::is_web(url)
@@ -1374,13 +1378,27 @@ pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
         {
             return None;
         }
-        None => url,
+        None => (false, url),
     };
     let path = url.split(['#', '?']).next().unwrap_or_default();
     if path.is_empty() {
         return None;
     }
-    let path = percent_decode(path);
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut path = percent_decode(path);
+    #[cfg(windows)]
+    if is_file_url {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            path.remove(0);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = is_file_url;
     let path = Path::new(&path);
     Some(if path.is_absolute() {
         path.to_path_buf()

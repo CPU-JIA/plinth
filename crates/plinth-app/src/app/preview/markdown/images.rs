@@ -499,11 +499,12 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         });
-        // 扩展名统一按位图写，读取时按内容判断真实格式。
+        // 扩展名统一按位图写，读取时按内容判断真实格式。优先放在用户私有状态目录下，避免共享 `/tmp` 路径被抢占。
         return remote.then(|| {
-            std::env::temp_dir()
-                .join(REMOTE_CACHE)
-                .join(format!("{hash:016x}.png"))
+            let base = plinth_config::state_path()
+                .and_then(|p| p.parent().map(|d| d.join("cache").join(REMOTE_CACHE)))
+                .unwrap_or_else(|| std::env::temp_dir().join(REMOTE_CACHE));
+            base.join(format!("{hash:016x}.png"))
         });
     }
     local_target(doc?, url)
@@ -542,7 +543,14 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
             return Ok(());
         }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let part = path.with_extension(format!("part{}", std::process::id()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
         let mut command = crate::web::curl();
         #[cfg(test)]
         if url.starts_with("http://127.0.0.1:") {

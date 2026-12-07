@@ -260,6 +260,10 @@ impl App {
         x: f32,
         y: f32,
     ) -> Option<(crate::app::hits::TableHit, usize, usize)> {
+        let doc = self.editor.active()?;
+        if !self.preview.markdown.is_checked(doc.revision) {
+            return None;
+        }
         let hit = self
             .hits
             .markdown_tables
@@ -275,6 +279,10 @@ impl App {
         x: f32,
         y: f32,
     ) -> Option<(crate::app::hits::TableHit, usize, usize)> {
+        let doc = self.editor.active()?;
+        if !self.preview.markdown.is_checked(doc.revision) {
+            return None;
+        }
         let hit = self
             .hits
             .markdown_tables

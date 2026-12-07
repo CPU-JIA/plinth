@@ -133,7 +133,8 @@ impl App {
                 && let Some(caret) = self.live_caret_source()
                 && hit.range.contains(&caret)
                 && let end = hit.range.end.min(rope.len_bytes())
-                && let text = rope.byte_slice(hit.range.start..end).to_string()
+                && let Some(slice) = rope.get_byte_slice(hit.range.start..end)
+                && let text = slice.to_string()
                 && let Some((r0, c0)) =
                     plinth_preview::markdown::cells::cell_at(&text, caret - hit.range.start)
                 && (r0, c0) != (*r1, *c1)
@@ -180,8 +181,9 @@ impl App {
             && let Some(rope) = doc.text().rope()
             && let end = hit.range.end.min(rope.len_bytes())
             && hit.range.start < end
+            && let Some(slice) = rope.get_byte_slice(hit.range.start..end)
         {
-            let text = rope.byte_slice(hit.range.start..end).to_string();
+            let text = slice.to_string();
             if let Some(bounds) = plinth_preview::markdown::cells::cell_bounds(&text, *r, *c) {
                 let abs = (hit.range.start + bounds.start)..=(hit.range.start + bounds.end);
                 if source.is_none_or(|s| !abs.contains(&s))
@@ -224,8 +226,9 @@ impl App {
             && let Some(rope) = doc.text().rope()
             && let end = hit.range.end.min(rope.len_bytes())
             && hit.range.start < end
+            && let Some(slice) = rope.get_byte_slice(hit.range.start..end)
         {
-            let text = rope.byte_slice(hit.range.start..end).to_string();
+            let text = slice.to_string();
             if let Some(content) =
                 plinth_preview::markdown::cells::cell_content_bounds(&text, *r, *c)
             {
@@ -326,7 +329,10 @@ impl App {
                 return;
             };
             let end = hit.range.end.min(rope.len_bytes());
-            let text = rope.byte_slice(hit.range.start..end).to_string();
+            let Some(slice) = rope.get_byte_slice(hit.range.start..end) else {
+                return;
+            };
+            let text = slice.to_string();
             let Some(bounds) = plinth_preview::markdown::cells::cell_bounds(&text, r0, c0) else {
                 return;
             };
