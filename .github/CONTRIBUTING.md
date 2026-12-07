@@ -31,7 +31,7 @@ request needs before it can be merged.
 | `release/` | Version preparation or temporary maintenance line | `release/v0.2.0` |
 | `hotfix/` | Urgent production fixes | `hotfix/update-check` |
 
-Keep each development pull request focused. Squash-merge it into `dev` after the required
+Keep each development pull request focused. Merge it into `dev` with a merge commit after the required
 checks pass, then remove the task branch once it is no longer needed. Use task branches for
 experiments that need to stay out of the next release. Review the full release diff before
 promoting `dev` to `main`.
@@ -115,8 +115,8 @@ Examples:
 - `perf: reuse glyph caches across frames, halving redraw time`
 - `docs: explain the release workflow`
 
-Development pull requests are squash-merged into `dev`, so the pull request title becomes the
-commit message.
+Development pull requests are merged into `dev` with a merge commit, so every commit in the branch
+stays in the history.
 CI checks the title and the subject of every commit in the pull request, and the check fails until
 they match. Some subjects that Git and GitHub write themselves are exempt:
 

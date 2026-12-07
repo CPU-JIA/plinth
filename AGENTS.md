@@ -9,7 +9,7 @@ This file defines the mandatory Git, commit, verification, and release rules for
   - Never commit directly to `dev` or `main` on shared remotes.
   - Never push directly to `dev` or `main`, never force-push shared branches, and never delete `v*` release tags.
 - **Task branches**: always branch from the latest `origin/dev` using `<type>/<topic>` in lowercase English with hyphens (for example `feat/workspace-search`, `fix/windows-ci`, `chore/git-workflow`). Allowed prefixes: `feat/`, `fix/`, `perf/`, `refactor/`, `chore/`, `release/`, `hotfix/`.
-- **Development PRs**: target `dev`. Keep each PR focused on a single concern. Development PRs are **squash-merged** into `dev` after required checks pass, and head branches are automatically deleted on merge.
+- **Development PRs**: target `dev`. Keep each PR focused on a single concern. Development PRs are merged into `dev` with a **merge commit** after required checks pass, and head branches are automatically deleted on merge. Keep every commit in the PR clean and self-contained.
 - **Release / promotion PRs**: only `DEEIX-AI/plinth:dev` may be merged into `main`, using a **merge commit** (never squash/rebase `dev` into `main`). Every promotion into `main` must advance `VERSION` to an unreleased SemVer string and add matching entries to `CHANGELOG.md` and `CHANGELOG.zh-CN.md`.
 
 ## Commit Messages and PR Titles
