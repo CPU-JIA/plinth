@@ -113,14 +113,19 @@ fn blend(dst: u32, src: u32, cov: u32) -> u32 {
 /// 之间不会进位，结果与逐通道计算 [`div255`] 完全相同（见测试 `mix_matches_per_channel`），
 /// 循环中也没有分支。
 #[inline(always)]
-fn mix(dst: u32, src: u32, sa: u32) -> u32 {
+fn mix_pre(dst: u32, src_rb: u32, src_g: u32, sa: u32) -> u32 {
     let da = 255 - sa;
-    let rb = ((src & 0x00ff_00ff) * sa)
+    let rb = (src_rb * sa)
         .wrapping_add((dst & 0x00ff_00ff) * da)
         .wrapping_add(0x0080_0080);
     let rb = (rb.wrapping_add((rb >> 8) & 0x00ff_00ff) >> 8) & 0x00ff_00ff;
-    let g = div255(((src >> 8) & 0xff) * sa + ((dst >> 8) & 0xff) * da);
+    let g = div255(src_g * sa + ((dst >> 8) & 0xff) * da);
     0xff00_0000 | rb | (g << 8)
+}
+
+#[inline(always)]
+fn mix(dst: u32, src: u32, sa: u32) -> u32 {
+    mix_pre(dst, src & 0x00ff_00ff, (src >> 8) & 0xff, sa)
 }
 
 /// 把同一位置分别绘制在黑底和白底上得到的两个像素，还原为透明底上的像素（已预乘透明度）。
@@ -1068,20 +1073,16 @@ impl Canvas<'_> {
             return;
         };
         let (w, cols) = (area.width(), v.width());
+        let rows = (v.y1 - v.y0) as usize;
+        let dst_start = v.y0 as usize * self.stride + v.x0 as usize;
+        let src_start = (v.y0 - area.y0) as usize * w + (v.x0 - area.x0) as usize;
+        let dst = &mut self.px[dst_start..];
+        let src = &data[src_start..];
 
-        for y in v.y0..v.y1 {
-            let src = (y - area.y0) as usize * w + (v.x0 - area.x0) as usize;
-            let pixels = self.row(y, v).iter_mut().zip(&data[src..src + cols]);
-
-            if alpha == 255 {
-                for (p, &m) in pixels {
-                    *p = mix(*p, color, u32::from(m));
-                }
-            } else {
-                for (p, &m) in pixels {
-                    *p = mix(*p, color, div255(alpha * u32::from(m)));
-                }
-            }
+        if alpha == 255 {
+            wide::coverage_opaque(dst, src, (self.stride, w), (cols, rows), color);
+        } else {
+            wide::coverage_alpha(dst, src, (self.stride, w), (cols, rows), color, alpha);
         }
     }
 
