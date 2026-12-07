@@ -447,3 +447,21 @@ fn packet_parses_ranges_and_plus_widths() {
     assert_eq!((pkt.fields[1].start, pkt.fields[1].end), (16, 31));
     assert_eq!((pkt.fields[2].start, pkt.fields[2].end), (32, 32));
 }
+
+#[test]
+fn extreme_packet_gantt_and_flowchart_inputs_are_bounded() {
+    // packet-beta 超出上限的位范围不应触发溢出或 OOM。
+    assert!(parse("packet-beta\n  4294967295: \"x\"\n").is_none());
+    assert!(parse("packet-beta\n  0-100000000: \"x\"\n").is_none());
+
+    // gantt 极大时长不应触发 i64 溢出。
+    assert!(parse("gantt\n  a : 2024-01-01, 1e30y\n").is_none());
+
+    // flowchart 极长连线被钳制到有界跨度。
+    let dashes = "-".repeat(5_000);
+    let Some(Diagram::Flow(flow)) = parse(&format!("graph TD\n  A {dashes}> B\n")) else {
+        panic!("expected valid flowchart");
+    };
+    assert_eq!(flow.edges.len(), 1);
+    assert!(flow.edges[0].span <= 16);
+}

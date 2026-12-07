@@ -61,16 +61,21 @@ pub(super) fn parse(lines: &[&str]) -> Option<Packet> {
     (!fields.is_empty()).then_some(Packet { title, fields })
 }
 
+/// 数据包图支持的最大位编号（128 行 × 32 位 = 4096 位），防止恶意超大位范围导致布局溢出或 OOM。
+const MAX_PACKET_BIT: u32 = 4095;
+
 fn parse_bit_range(range: &str, cursor: u32) -> Option<(u32, u32)> {
     if let Some(width_str) = range.strip_prefix('+') {
         let width: u32 = width_str.trim().parse().ok()?;
-        return (width > 0).then(|| (cursor, cursor.saturating_add(width - 1)));
+        let end = cursor.checked_add(width.checked_sub(1)?)?;
+        return (end <= MAX_PACKET_BIT).then_some((cursor, end));
     }
     if let Some((a, b)) = range.split_once('-') {
         let start: u32 = a.trim().parse().ok()?;
         let end: u32 = b.trim().parse().ok()?;
-        return Some((start.min(end), start.max(end)));
+        let (start, end) = (start.min(end), start.max(end));
+        return (end <= MAX_PACKET_BIT).then_some((start, end));
     }
     let bit: u32 = range.parse().ok()?;
-    Some((bit, bit))
+    (bit <= MAX_PACKET_BIT).then_some((bit, bit))
 }
