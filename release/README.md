@@ -17,8 +17,9 @@ commit. It creates the tag and starts Release on that tag.
    diverged, reconcile their changes before choosing the release source. Preserve both histories
    until the candidate contains every change intended for this release.
 2. Set `VERSION` to an unused version and add matching entries at the top of `CHANGELOG.md` and
-   `CHANGELOG.zh-CN.md`. If the WASM source digest changed, run `bash scripts/build-web.sh` with
-   the `wasm-bindgen` version in `Cargo.lock` and include the whole generated bundle and manifest.
+   `CHANGELOG.zh-CN.md`. When updating the browser playground in `Loosand/plinth-site`, run
+   `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` with the `wasm-bindgen` version in
+   `Cargo.lock` and publish the bundle in `plinth-site`.
 3. Run the fast checks on the candidate before pushing it. Use the actual PR title and run the
    subject check against the branch that the PR targets.
 
@@ -29,7 +30,6 @@ commit. It creates the tag and starts Release on that tag.
    cargo fmt --all --check
    cargo metadata --locked --no-deps --format-version 1 >/dev/null
    node release/common/check-release.mjs
-   python3 scripts/wasm-assets.py check
    git ls-remote --tags origin "refs/tags/v$(node release/common/version.mjs)"
    ```
 

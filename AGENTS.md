@@ -38,14 +38,10 @@ cargo xtask test --all                                   # Windows: cargo test -
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 node release/common/check-release.mjs
 node --test release/common/release.test.mjs
-python3 scripts/wasm-assets.py check
+cargo check -p plinth-web --target wasm32-unknown-unknown --locked   # optional locally if wasm32 target is installed
 ```
 
-If any file listed in `INPUT_PATHS` of `scripts/wasm-assets.py` changes (including `Cargo.toml`, `CHANGELOG*.md`, or `crates/`), rebuild and stage the checked-in website bundle before committing:
-
-```bash
-bash scripts/build-web.sh
-```
+The official website lives separately in `Loosand/plinth-site`. For releases that update the browser playground, run `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` and commit the updated bundle in `plinth-site`.
 
 ## Repository Conventions
 
