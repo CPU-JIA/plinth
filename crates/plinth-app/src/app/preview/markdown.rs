@@ -46,6 +46,7 @@ mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;
 pub(crate) mod table;
+pub(crate) use table::{TableBar, TableHover, TableSelection};
 pub(crate) mod toolbar;
 mod viewer;
 mod writing;
@@ -104,59 +105,6 @@ const RECENT_DOC_STATES: usize = 64;
 const RECENT_MEMOS: usize = 3;
 
 /// 当前标签的 Markdown 预览。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TableHover {
-    InsertCol { block: usize, at: usize },
-    InsertRow { block: usize, at: usize },
-    ColHandle { block: usize, col: usize },
-    RowHandle { block: usize, row: usize },
-    TableCorner { block: usize, over_button: bool },
-}
-
-/// 实时表格的矩形多单元格选区（从锚点格到焦点格，行号均按视觉行计）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TableSelection {
-    pub(crate) doc: DocumentId,
-    pub(crate) revision: u64,
-    pub(crate) block: usize,
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) anchor: (usize, usize),
-    pub(crate) focus: (usize, usize),
-}
-
-impl TableSelection {
-    pub(crate) fn rows(&self) -> std::ops::RangeInclusive<usize> {
-        let (r0, r1) = (
-            self.anchor.0.min(self.focus.0),
-            self.anchor.0.max(self.focus.0),
-        );
-        r0..=r1
-    }
-
-    pub(crate) fn cols(&self) -> std::ops::RangeInclusive<usize> {
-        let (c0, c1) = (
-            self.anchor.1.min(self.focus.1),
-            self.anchor.1.max(self.focus.1),
-        );
-        c0..=c1
-    }
-
-    pub(crate) fn matches(&self, doc: DocumentId, revision: u64) -> bool {
-        self.doc == doc && self.revision == revision
-    }
-}
-
-/// 可横向滚动的表格的滚动条，见 [`MarkdownPreview::table_bar`]。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TableBar {
-    /// 表格：（顶层块序号，块中表格的序号）。
-    pub key: (usize, usize),
-    /// 滚动条的轨道（窗口坐标）：表格的显示区域，滑块位于其底部。
-    pub track: plinth_render::Rect,
-    /// 表格的总宽度（逻辑像素）。
-    pub content: f32,
-}
-
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
     pub area: plinth_render::Rect,
@@ -276,6 +224,12 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
+    /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
+    pub(crate) table_col_widths: HashMap<DocumentId, HashMap<usize, Vec<f32>>>,
+    /// `table_col_widths` 的单调版本号，用于在重排与缓存复用时识别列宽变化。
+    pub(crate) table_widths_rev: u64,
+    /// 正在进行的表格列宽拖拽状态。
+    pub(crate) table_col_resize: Option<table::TableColResize>,
     /// 非侵入式视图装饰层（搜索高亮、断链诊断、批注、AI 原位预览等），随编辑自动同步锚点。
     /// `decorations` 最近一次同步对应的文档版本号。
     decorations_revision: Option<u64>,
@@ -399,6 +353,9 @@ impl Default for MarkdownPreview {
             menu_picture: None,
             menu_image: None,
             resizing: None,
+            table_col_widths: HashMap::new(),
+            table_widths_rev: 0,
+            table_col_resize: None,
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
@@ -414,6 +371,9 @@ impl MarkdownPreview {
         self.scrolls.remove(&id);
         self.property_collapsed.remove(&id);
         self.property_source.remove(&id);
+        if self.table_col_widths.remove(&id).is_some() {
+            self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
+        }
     }
 
     /// 和 `other` 交换各本书的阅读位置。
@@ -534,6 +494,7 @@ impl MarkdownPreview {
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.table_col_resize = None;
         self.blocks.clear();
         self.last_live_click = None;
         self.find_doc = None;
