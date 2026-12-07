@@ -1,6 +1,7 @@
 //! `plinth-cli`：Plinth 工作区无 GUI 命令行入口。
 
 mod commands;
+mod disk;
 mod identity;
 mod import;
 mod outline;
