@@ -129,10 +129,17 @@ your branch.
 
 ## Pull Request Review
 
-A maintainer reviews every pull request. The checks "CI" and "Commit messages" must pass
-before a pull request is merged; a pull request into `main` must also pass "Source branch" and
-"Release version". Maintainers may ask for changes, or close a pull request that does not fit the
-project's direction.
+A maintainer reviews every pull request. Development pull requests targeting `dev` from external
+contributors must link the issue they resolve (write `Fixes #123` in the description or link it
+under Development); pull requests without a linked issue are automatically converted to Draft until
+linked, and drafts inactive for 7 days are closed automatically.
+
+Keep pull requests small and focused on one concern (roughly under 400-500 lines of core changes).
+Maintainers may ask you to split large multi-topic pull requests, ask for changes, or close a pull
+request that does not fit the project's direction.
+
+The checks "CI" and "Commit messages" must pass before a pull request is merged; a pull request into
+`main` must also pass "Source branch" and "Release version".
 
 ## License
 
