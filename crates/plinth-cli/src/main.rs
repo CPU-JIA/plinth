@@ -6,6 +6,7 @@ mod identity;
 mod import;
 mod outline;
 mod theme;
+mod workspace_fs;
 
 use std::io::Write;
 use std::process::ExitCode;
