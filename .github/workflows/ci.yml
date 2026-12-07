@@ -184,6 +184,12 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+      - name: Check WASM target
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check -p plinth-web --target wasm32-unknown-unknown --locked
+
   test:
     name: test (${{ matrix.name }})
     needs: changes
@@ -308,14 +314,13 @@ jobs:
           Remove-Item target/debug/conpty.dll, target/debug/OpenConsole.exe
 
   wasm-assets:
-    name: Release metadata and website WASM assets
+    name: Release metadata
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: node release/common/check-release.mjs
-      - run: python3 scripts/wasm-assets.py check
 
   result:
     name: >-
