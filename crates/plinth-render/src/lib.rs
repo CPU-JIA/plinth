@@ -427,21 +427,39 @@ impl Renderer {
         mono: Option<&FontSpec>,
         ui: Option<&FontSpec>,
     ) -> Result<Renderer, String> {
+        let fonts = Fonts::load(
+            mono.cloned().as_slice(),
+            ui.cloned().as_slice(),
+            &[],
+            &[],
+            FONT_WEIGHT_NORMAL,
+        )?;
+        Ok(Self::offscreen_with_glyphs(
+            width,
+            height,
+            scale,
+            background,
+            SharedGlyphs(new_glyphs(fonts)),
+        ))
+    }
+
+    /// 创建离屏渲染器，共用 `glyphs` 中的字体和字形缓存，不再重复加载字体。
+    pub fn offscreen_with_glyphs(
+        width: f32,
+        height: f32,
+        scale: f32,
+        background: Color,
+        glyphs: SharedGlyphs,
+    ) -> Renderer {
         let (w, h) = ((width * scale) as u32, (height * scale) as u32);
 
-        Ok(Renderer {
+        Renderer {
             target: Target::Image(Image {
                 pixels: vec![0; (w * h) as usize],
                 width: w,
                 height: h,
             }),
-            glyphs: new_glyphs(Fonts::load(
-                mono.cloned().as_slice(),
-                ui.cloned().as_slice(),
-                &[],
-                &[],
-                FONT_WEIGHT_NORMAL,
-            )?),
+            glyphs: glyphs.0,
             strokes: StrokeCache::new(),
             gamma: gamma_for(background),
             dark: is_dark(background),
@@ -453,7 +471,7 @@ impl Renderer {
             row: Vec::new(),
             has_hardware_carets: false,
             caret_visible: true,
-        })
+        }
     }
 
     /// 返回本渲染器的字体和字形缓存，供之后新建的窗口共用（[`Renderer::with_glyphs`]）。

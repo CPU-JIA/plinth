@@ -235,12 +235,17 @@ fn big_index() -> FileIndex {
 #[test]
 fn typing_on_narrows_to_the_same_results_as_a_fresh_search() {
     let mut typing = big_index();
+    let shared_files = Arc::clone(&typing.files);
     // 逐个字符追加查询，中间删去一个字符，再更换开头。
     for query in [
         "v", "v2", "v29", "v29_", "v29__b", "v29_", "v29_x", "s", "sm", "smai", "设", "设计",
     ] {
         let narrowed = typing.search(query);
-        let mut fresh = big_index();
+        let mut fresh = FileIndex {
+            root: typing.root.clone(),
+            files: Arc::clone(&shared_files),
+            ..FileIndex::default()
+        };
         assert_eq!(narrowed, fresh.search(query), "{query}");
     }
 }
