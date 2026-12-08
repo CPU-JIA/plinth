@@ -74,3 +74,74 @@ fn downloaded_svg_badges_draw_their_text() {
     assert!(light > 20, "{light}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn image_pool_coalesces_loading_batch_and_defers_during_typing() {
+    use images::{ImagePool, LoadedImage};
+    use plinth_preview::image::Dimensions;
+
+    let mut pool = ImagePool::default();
+    let p1 = PathBuf::from("/tmp/a.png");
+    let p2 = PathBuf::from("/tmp/b.png");
+    pool.insert_for_test(p1.clone(), ImageSlot::Loading);
+    pool.insert_for_test(p2.clone(), ImageSlot::Loading);
+    assert!(pool.has_loading());
+
+    let t0 = web_time::Instant::now();
+    let dims = Dimensions {
+        width: 100,
+        height: 80,
+        density: 1,
+    };
+    assert!(pool.finish_load(p1.clone(), Ok(LoadedImage::Probed(dims)), t0));
+    assert!(pool.has_loading());
+    assert!(!pool.ready_to_relayout(t0));
+    assert!(pool.relayout_due().is_some());
+    assert!(pool.begin_layout(t0, false).1.is_empty());
+
+    // 超过合并窗口后即使仍有加载中图片也会触发重排。
+    let later = t0 + std::time::Duration::from_millis(60);
+    assert!(pool.ready_to_relayout(later));
+
+    // 最后一张加载完成后立即可重排，但在打字帧（defer_loaded=true）期间延后到下一 tick。
+    let t1 = t0 + std::time::Duration::from_millis(5);
+    assert!(pool.finish_load(p2.clone(), Ok(LoadedImage::Probed(dims)), t1));
+    assert!(!pool.has_loading());
+    assert!(pool.ready_to_relayout(t1));
+    assert!(pool.begin_layout(t1, true).1.is_empty());
+    assert!(pool.relayout_due().is_some());
+
+    let (_, flushed) = pool.begin_layout(t1, false);
+    assert_eq!(flushed, vec![p1, p2]);
+    assert!(pool.relayout_due().is_none());
+}
+
+#[test]
+fn probed_image_with_corrupt_body_transitions_to_failed_on_draw() {
+    use images::{ImagePool, LoadedImage};
+    use plinth_preview::image::Dimensions;
+
+    let mut pool = ImagePool::default();
+    let p = PathBuf::from("/tmp/corrupt-body.png");
+    pool.insert_for_test(p.clone(), ImageSlot::Loading);
+    let t0 = web_time::Instant::now();
+    assert!(pool.finish_load(
+        p.clone(),
+        Ok(LoadedImage::Probed(Dimensions {
+            width: 32,
+            height: 32,
+            density: 1,
+        })),
+        t0,
+    ));
+    assert!(matches!(
+        pool.get(&p),
+        Some(ImageSlot::Ready { picture: None, .. })
+    ));
+    assert_eq!(pool.begin_layout(t0, false).1, vec![p.clone()]);
+
+    pool.cancel_draw(&p, (32, 32), true);
+    assert!(matches!(pool.get(&p), Some(ImageSlot::Failed)));
+    let (_, loaded) = pool.begin_layout(t0, false);
+    assert_eq!(loaded, vec![p]);
+}

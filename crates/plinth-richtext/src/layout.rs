@@ -1155,6 +1155,11 @@ impl Laid {
         blocks.map(|i| self.blocks[i].clone()).collect()
     }
 
+    /// 排版结果里是否有任意顶层块用到了 `paths` 中的图片。
+    pub fn uses_any_image(&self, paths: &[PathBuf]) -> bool {
+        !paths.is_empty() && self.blocks.iter().any(|(_, b)| b.uses_any(paths))
+    }
+
     /// `blocks` 范围里的各顶层块中能选中的文字，逐段返回：所在块的上边缘（相对内容顶部）、在
     /// 整份文字里的起点、横坐标、基线、字号、各字宽度和原文位置，以及所在的块和文字本身。
     pub fn spans(

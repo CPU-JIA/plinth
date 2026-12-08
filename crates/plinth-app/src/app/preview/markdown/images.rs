@@ -98,6 +98,17 @@ impl CachedImage {
     }
 }
 
+/// 后台首次加载图片的结果：位图仅通过文件头探测尺寸，SVG 按矢量解析。
+pub(super) enum LoadedImage {
+    /// 仅探测到的位图逻辑尺寸与像素密度，像素延迟到进入视口时再解码。
+    Probed(image::Dimensions),
+    /// 已解析或解码的完整图片（SVG 等）。
+    Full(Arc<Picture>),
+}
+
+/// 批量读取多张图片时合并触发重排的等待窗口。
+const IMAGE_LOAD_COALESCE: web_time::Duration = web_time::Duration::from_millis(50);
+
 /// Markdown 预览的图片缓存池：统一管理图片槽位、原始地址、内嵌媒体和失效版本。
 #[derive(Default)]
 pub(crate) struct ImagePool {
@@ -109,6 +120,10 @@ pub(crate) struct ImagePool {
     embedded: HashMap<PathBuf, Arc<[u8]>>,
     /// 刚读取完成（或读取失败）的图片：只重排用到这些图片的块，无需整份重排。
     loaded: Vec<PathBuf>,
+    /// 当前批次最早一张已加载图片入队的时间，用于合并突发 `ImageReady` 触发的重排。
+    loaded_since: Option<web_time::Instant>,
+    /// 处于 [`ImageSlot::Loading`] 状态的槽位数量，用于判断后台批量读图是否仍在进行。
+    loading_count: usize,
     /// 最近访问文档中已按显示尺寸渲染好的本地图片，用于文档来回切换时首帧直接复用。
     recent: VecDeque<CachedImage>,
     /// `recent` 中已渲染像素的总字节数。
@@ -118,10 +133,21 @@ pub(crate) struct ImagePool {
 }
 
 impl ImagePool {
+    fn recount_loading(&mut self) {
+        self.loading_count = self
+            .slots
+            .values()
+            .filter(|slot| matches!(slot, ImageSlot::Loading))
+            .count();
+    }
+
     /// 丢弃已读取的图片并递增版本号（联网设置改变或完全清理缓存时调用）。
     pub(crate) fn forget(&mut self) {
         self.slots.clear();
         self.urls.clear();
+        self.loaded.clear();
+        self.loaded_since = None;
+        self.loading_count = 0;
         self.recent.clear();
         self.recent_bytes = 0;
         self.version += 1;
@@ -185,6 +211,8 @@ impl ImagePool {
         self.urls.clear();
         self.embedded.clear();
         self.loaded.clear();
+        self.loaded_since = None;
+        self.loading_count = 0;
         self.version += 1;
         if seed_recent {
             for cached in &self.recent {
@@ -225,6 +253,11 @@ impl ImagePool {
             }
         }
         if removed {
+            if rescan {
+                self.loaded.clear();
+                self.loaded_since = None;
+            }
+            self.recount_loading();
             self.version += 1;
         }
     }
@@ -239,17 +272,27 @@ impl ImagePool {
         self.embedded.clear();
     }
 
-    /// 接收后台读取完成的结果；若加载期间缓存已被作废则忽略，返回是否已应用。
+    /// 接收后台读取或探尺寸完成的结果；若加载期间缓存已被作废则忽略，返回是否已应用。
     pub(super) fn finish_load(
         &mut self,
         path: PathBuf,
-        result: Result<Arc<Picture>, String>,
+        result: Result<LoadedImage, String>,
+        now: web_time::Instant,
     ) -> bool {
         if !matches!(self.slots.get(&path), Some(ImageSlot::Loading)) {
             return false;
         }
+        self.loading_count = self.loading_count.saturating_sub(1);
         let slot = match result {
-            Ok(picture) => ImageSlot::Ready {
+            Ok(LoadedImage::Probed(dims)) => ImageSlot::Ready {
+                width: dims.width,
+                height: dims.height,
+                density: dims.density,
+                picture: None,
+                pixels: Vec::new(),
+                drawing: Vec::new(),
+            },
+            Ok(LoadedImage::Full(picture)) => ImageSlot::Ready {
                 width: picture.width,
                 height: picture.height,
                 density: picture.density,
@@ -261,7 +304,33 @@ impl ImagePool {
         };
         self.slots.insert(path.clone(), slot);
         self.loaded.push(path);
+        self.loaded_since.get_or_insert(now);
         true
+    }
+
+    /// 是否仍有图片处于后台读取中。
+    pub(crate) fn has_loading(&self) -> bool {
+        self.loading_count > 0
+    }
+
+    /// 本批已加载图片是否可以触发重排：全部读取完成，或距离本批首张入队已满合并窗口。
+    pub(crate) fn ready_to_relayout(&self, now: web_time::Instant) -> bool {
+        !self.loaded.is_empty()
+            && (!self.has_loading()
+                || self
+                    .loaded_since
+                    .is_none_or(|t| now.saturating_duration_since(t) >= IMAGE_LOAD_COALESCE))
+    }
+
+    /// 若有待合并应用的图片重排，返回应唤醒重绘的时刻。
+    pub(crate) fn relayout_due(&self) -> Option<web_time::Instant> {
+        if self.loaded.is_empty() {
+            return None;
+        }
+        if !self.has_loading() {
+            return Some(self.loaded_since.unwrap_or_else(web_time::Instant::now));
+        }
+        self.loaded_since.map(|t| t + IMAGE_LOAD_COALESCE)
     }
 
     /// 接收后台按目标尺寸绘制完成的像素缓存。
@@ -278,15 +347,38 @@ impl ImagePool {
         }
     }
 
-    /// 后台重新读取并绘制失败时清除正在绘制的尺寸记录。
-    pub(super) fn cancel_draw(&mut self, path: &Path, size: (u32, u32)) {
-        if let Some(ImageSlot::Ready { drawing, .. }) = self.slots.get_mut(path) {
+    /// 后台重新读取并绘制失败时清除正在绘制的尺寸记录；若因文件体损坏而读取失败且尚未缓存任何像素，
+    /// 转为 [`ImageSlot::Failed`] 避免重复重试。
+    pub(super) fn cancel_draw(&mut self, path: &Path, size: (u32, u32), read_failed: bool) {
+        if let Some(slot) = self.slots.get_mut(path)
+            && let ImageSlot::Ready {
+                pixels, drawing, ..
+            } = slot
+        {
             drawing.retain(|&d| d != size);
+            if read_failed && pixels.is_empty() {
+                *slot = ImageSlot::Failed;
+                if !self.loaded.iter().any(|p| p == path) {
+                    self.loaded.push(path.to_path_buf());
+                }
+                self.loaded_since.get_or_insert_with(web_time::Instant::now);
+            }
         }
     }
 
-    /// 排版开始前取出当前图片版本号并清空本帧新读好的图片队列。
-    pub(crate) fn begin_layout(&mut self) -> (u64, Vec<PathBuf>) {
+    /// 排版开始前取出当前图片版本号并按合并/延后策略取出本帧新读好的图片队列。
+    pub(crate) fn begin_layout(
+        &mut self,
+        now: web_time::Instant,
+        defer_loaded: bool,
+    ) -> (u64, Vec<PathBuf>) {
+        if defer_loaded || !self.ready_to_relayout(now) {
+            if !self.loaded.is_empty() {
+                self.loaded_since.get_or_insert(now);
+            }
+            return (self.version, Vec::new());
+        }
+        self.loaded_since = None;
         (self.version, std::mem::take(&mut self.loaded))
     }
 
@@ -403,11 +495,13 @@ impl ImagePool {
     #[cfg(test)]
     pub(crate) fn insert_for_test(&mut self, path: PathBuf, slot: ImageSlot) {
         self.slots.insert(path, slot);
+        self.recount_loading();
     }
 
     #[cfg(test)]
     pub(crate) fn mark_loaded_for_test(&mut self, path: PathBuf) {
         self.loaded.push(path);
+        self.loaded_since.get_or_insert_with(web_time::Instant::now);
     }
 
     #[cfg(test)]
@@ -416,12 +510,13 @@ impl ImagePool {
             *height = new_height;
         }
         self.loaded.push(path.to_path_buf());
+        self.loaded_since.get_or_insert_with(web_time::Instant::now);
         self.version += 1;
     }
 }
 
 impl App {
-    /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台读取，网址的图片先下载。
+    /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台仅探测尺寸，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
         if self.preview.markdown.images.slots.contains_key(path) {
             return;
@@ -430,17 +525,16 @@ impl App {
         md.images
             .slots
             .insert(path.to_path_buf(), ImageSlot::Loading);
+        md.images.loading_count += 1;
         md.images.urls.insert(path.to_path_buf(), url.to_owned());
         let (sender, proxy, path) = (
             md.sender.clone(),
             self.link.proxy.clone(),
             path.to_path_buf(),
         );
-        let read = self.markdown_image_reader(&path, url);
+        let probe = self.markdown_image_prober(&path, url);
         let load = move || {
-            if sender
-                .send(Done::Loaded(path, read().map(Arc::new)))
-                .is_ok()
+            if sender.send(Done::Loaded(path, probe())).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -452,6 +546,30 @@ impl App {
             plinth_editor::background::spawn_blocking(load);
         } else {
             plinth_editor::background::spawn(load);
+        }
+    }
+
+    /// 返回在后台线程上仅探测图片 `path` 尺寸与密度的函数：位图只读文件头，SVG 仍按矢量解析。
+    fn markdown_image_prober(
+        &self,
+        path: &Path,
+        url: &str,
+    ) -> impl FnOnce() -> Result<LoadedImage, String> + Send + 'static {
+        let path = path.to_path_buf();
+        let remote = is_remote(url).then(|| url.to_owned());
+        let embedded = self.preview.markdown.images.embedded.get(&path).cloned();
+        move || match (&remote, embedded) {
+            (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|text| image::load_svg(text, None, Some(system_glyphs())))
+                .map(|pic| LoadedImage::Full(Arc::new(pic))),
+            (_, Some(bytes)) => image::probe_bytes(&bytes).map(LoadedImage::Probed),
+            (Some(url), None) => download(url, &path).and_then(|()| probe_downloaded(&path)),
+            (None, None) if image::is_svg(&path) => plinth_backend::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| image::load_svg(&text, path.parent(), Some(system_glyphs())))
+                .map(|pic| LoadedImage::Full(Arc::new(pic))),
+            (None, None) => image::probe(&path).map(LoadedImage::Probed),
         }
     }
 
@@ -517,7 +635,7 @@ impl App {
             };
             let done = match picture {
                 Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
-                Err(_) => Done::Undrawn(path, size),
+                Err(_) => Done::Undrawn(path, size, true),
             };
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
@@ -541,6 +659,32 @@ impl App {
     /// 屏幕上的图片，与文档中图片的数量无关；图片再次进入绘制范围时重新读取。
     pub(crate) fn release_markdown_images(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
         self.preview.markdown.images.release_unused(shown, wanted);
+    }
+
+    /// 排版前取出图片缓存版本号与待应用的新加载图片列表：输入期间延后应用，未引用的图片直接跳过重排。
+    pub(crate) fn begin_markdown_layout(
+        &mut self,
+        width: f32,
+        current_rev: Option<u64>,
+        live_key: Option<&plinth_richtext::LayoutLiveKey>,
+    ) -> (u64, Vec<PathBuf>) {
+        let md = &mut self.preview.markdown;
+        let defer_loaded = md.session.layout.as_ref().is_some_and(|l| {
+            l.key.width == width && !l.pending() && l.is_typing_update(current_rev, live_key)
+        });
+        let (version, mut loaded) = md
+            .images
+            .begin_layout(web_time::Instant::now(), defer_loaded);
+        if !loaded.is_empty()
+            && md
+                .session
+                .layout
+                .as_ref()
+                .is_some_and(|l| !l.uses_any_image(&loaded))
+        {
+            loaded.clear();
+        }
+        (version, loaded)
     }
 }
 
@@ -700,6 +844,17 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: web_time::SystemTime) {
             }
         }
     }
+}
+
+/// 探测下载的图片：前 1 KiB 含 `<svg` 时按 SVG 解析，否则仅通过文件头探测位图尺寸。
+fn probe_downloaded(path: &Path) -> Result<LoadedImage, String> {
+    let opened = plinth_backend::fs::open(path, 1024).map_err(|e| e.to_string())?;
+    if opened.head.windows(4).any(|w| w == b"<svg") {
+        let text = plinth_backend::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        return image::load_svg(&text, None, Some(system_glyphs()))
+            .map(|pic| LoadedImage::Full(Arc::new(pic)));
+    }
+    image::probe(path).map(LoadedImage::Probed)
 }
 
 /// 读取下载的图片：内容为 SVG（徽章多为 SVG）时按 SVG 读取，否则按位图读取。

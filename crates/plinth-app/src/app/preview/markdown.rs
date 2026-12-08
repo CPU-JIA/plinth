@@ -71,12 +71,12 @@ enum Done {
     Parsed(DocumentId, u64, bool, Markdown, std::time::Duration),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
-    /// 图片（解析后的本地路径）、读取结果。
-    Loaded(PathBuf, Result<Arc<Picture>, String>),
+    /// 图片（解析后的本地路径）、探测或读取结果。
+    Loaded(PathBuf, Result<images::LoadedImage, String>),
     /// 图片、按显示大小（物理像素）绘制的像素。
     Drawn(PathBuf, Arc<Pixels>),
-    /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
-    Undrawn(PathBuf, (u32, u32)),
+    /// 图片、未能绘制的大小（物理像素）以及是否因读取或解码文件体失败而中止。
+    Undrawn(PathBuf, (u32, u32), bool),
     /// 全屏查看器读取原图完成。
     ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
 }
@@ -841,6 +841,7 @@ impl App {
         let mut changed = false;
         let mut converted = false;
         let mut book = None;
+        let now = web_time::Instant::now();
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
@@ -897,12 +898,17 @@ impl App {
                 }
                 Done::Loaded(path, result) => {
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
-                    if !md.images.finish_load(path, result) {
+                    if !md.images.finish_load(path, result, now) {
+                        continue;
+                    }
+                    if !md.images.ready_to_relayout(now) {
                         continue;
                     }
                 }
                 Done::Drawn(path, drawn) => md.images.finish_draw(&path, drawn),
-                Done::Undrawn(path, size) => md.images.cancel_draw(&path, size),
+                Done::Undrawn(path, size, read_failed) => {
+                    md.images.cancel_draw(&path, size, read_failed);
+                }
                 Done::ViewerLoaded(path, result) => self.finish_viewer_image_load(&path, result),
             }
             changed = true;
@@ -916,6 +922,20 @@ impl App {
         }
         if changed {
             self.request_redraw();
+        }
+    }
+
+    /// 检查被合批或打字延后的图片加载队列是否到达触发重排的时刻。
+    pub(in crate::app) fn markdown_image_tick(
+        &mut self,
+        now: web_time::Instant,
+    ) -> Option<web_time::Instant> {
+        let due = self.preview.markdown.images.relayout_due()?;
+        if now >= due {
+            self.request_redraw();
+            None
+        } else {
+            Some(due)
         }
     }
 

@@ -783,6 +783,8 @@ impl App {
 
         earliest(&mut wake, self.definition_tick(now));
 
+        earliest(&mut wake, self.markdown_image_tick(now));
+
         if let Some(at) = self.frame.next_frame {
             if now >= at {
                 self.frame.next_frame = None;
