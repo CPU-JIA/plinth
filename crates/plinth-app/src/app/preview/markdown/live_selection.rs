@@ -11,7 +11,7 @@ pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
 impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
     pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
-        if !self.live_editing() {
+        if !self.live_editing() || self.virtual_tail_active() {
             self.preview.markdown.session.live.clear_layout_caret();
             return None;
         }
@@ -122,6 +122,7 @@ impl App {
         self.preview.markdown.table_selection = None;
         self.preview.markdown.session.live.clear_virtual_tail();
         let tail = count == 1
+            && clicked_cell.is_none()
             && self.pointer.modifiers.is_empty()
             && self
                 .preview
@@ -228,6 +229,9 @@ impl App {
             table_anchor: clicked_cell.map(|(hit, r, c)| (hit.block, hit.range, r, c)),
         });
         self.pointer.drag = Drag::MarkdownText;
+        if tail {
+            self.open_paragraph_below_body();
+        }
         self.reset_blink();
     }
 
@@ -237,6 +241,27 @@ impl App {
             return;
         };
         let (doc_id, doc_rev) = (doc.id, doc.revision);
+        let below_body = self
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .is_some_and(|layout| {
+                let preview = &self.preview.markdown;
+                y >= preview.area.y + layout.body_bottom() - preview.scroll()
+            });
+        if self
+            .preview
+            .markdown
+            .live_drag
+            .as_ref()
+            .is_some_and(|drag| drag.matches_doc(doc_id, doc_rev))
+            && self.virtual_tail_active()
+            && below_body
+        {
+            return;
+        }
         let Some(drag) = self
             .preview
             .markdown
@@ -299,6 +324,10 @@ impl App {
         };
         let upstream = drag.unit == SelectionUnit::Character && self.live_row_affinity(source, y);
 
+        let next = drag.extend_to(target);
+        if !next.is_empty() {
+            self.preview.markdown.session.live.clear_virtual_tail();
+        }
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -307,7 +336,7 @@ impl App {
             .session
             .live
             .set_line_end(upstream, target.position, doc.revision);
-        doc.selection = drag.extend_to(target);
+        doc.selection = next;
         self.reset_blink();
     }
 
@@ -322,7 +351,9 @@ impl App {
             let old = doc.selection;
             let (id, revision) = (doc.id, doc.revision);
             if drag.tail_click.is_some() && old.is_empty() {
-                self.open_paragraph_below_body();
+                if !self.virtual_tail_active() {
+                    self.open_paragraph_below_body();
+                }
             } else if drag.table_anchor.is_none()
                 && let Some(range) = self.markdown_operation_range()
             {
