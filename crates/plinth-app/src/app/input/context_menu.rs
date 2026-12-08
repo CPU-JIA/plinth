@@ -71,6 +71,8 @@ const MENU_GAP: f32 = 4.0;
 /// 菜单打开期间，按钮绘制为按下的样子。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
+    /// 非 macOS 桌面端顶栏左上角的主菜单按钮（`☰`）。
+    AppMenu,
     /// 侧栏顶部的项目名。
     Project,
     /// 文件树工具栏收起按钮以后的「⋯」。
@@ -349,6 +351,12 @@ pub enum MenuCommand {
     ClearSelectionAttribution,
     /// 切换当前文档的 AI 归属标记显示。
     ToggleAttribution,
+    /// 桌面主菜单里的编辑器/应用命令。
+    DesktopAction(Action),
+    /// 桌面主菜单里的帮助链接（标题与网址）。
+    OpenLink(&'static str, &'static str),
+    /// 桌面主菜单里的全屏切换。
+    ToggleFullscreen,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -529,6 +537,11 @@ impl MenuCommand {
             MenuCommand::MarkSelectionAsAi => t!("menu-mark-as-ai"),
             MenuCommand::ClearSelectionAttribution => t!("menu-mark-as-human"),
             MenuCommand::ToggleAttribution => t!("menu-toggle-attribution"),
+            MenuCommand::DesktopAction(action) => {
+                crate::app::input::desktop_menu::spec::action_title(action)
+            }
+            MenuCommand::OpenLink(title, _) => title,
+            MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::BlockConvert(kind) => {
                 use plinth_richtext::commands::BlockConversion::*;
@@ -661,6 +674,7 @@ impl MenuCommand {
             MenuCommand::ConvertToSpaces => Action::ConvertIndentationToSpaces,
             MenuCommand::ConvertToTabs => Action::ConvertIndentationToTabs,
             MenuCommand::DetectIndentation => Action::DetectIndentation,
+            MenuCommand::DesktopAction(action) => action,
             _ => return None,
         })
     }
@@ -675,10 +689,11 @@ impl MenuCommand {
         if self == MenuCommand::NewFile {
             return None;
         }
-        // 终端里的复制、粘贴另有终端的命令和键。
+        // 终端里的复制、粘贴与查找另有终端的命令和键。
         let action = match (self.action()?, context) {
             (Action::Copy, Context::Terminal) => Action::TerminalCopy,
             (Action::Paste, Context::Terminal) => Action::TerminalPaste,
+            (Action::Find, Context::Terminal) => Action::FindInTerminal,
             (action, _) => action,
         };
         let stroke = keymap::single_stroke(action, context)?;
@@ -707,6 +722,8 @@ pub enum TableMenuKind {
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    /// 非 macOS 桌面端顶栏左上角的主菜单。
+    AppMenu,
     /// 文件树中的一项；`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// Workspace roots captured when the folder menu opens, with the current root first.

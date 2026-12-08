@@ -59,8 +59,8 @@ use overlays::{
 };
 use status::draw_status;
 use workspace::sidebar::{
-    draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
-    tree_overflow,
+    draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
+    draw_tree_overflow_closing, tree_overflow,
 };
 use workspace::top_bar::{
     draw_settings_button, draw_terminal_button, draw_top_bar, draw_window_controls,
@@ -228,10 +228,15 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         round_editor_corners(app, frame);
     }
     terminal::draw_terminal(app, frame);
-    // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    if !app.sidebar_open() && app.focus_chrome_dimmed() {
-        frame.with_opacity(0.18, |frame| draw_sidebar_button(app, frame));
+    // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
+    let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
+    if !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open {
+        frame.with_opacity(0.18, |frame| {
+            draw_app_menu_button(app, frame);
+            draw_sidebar_button(app, frame);
+        });
     } else {
+        draw_app_menu_button(app, frame);
         draw_sidebar_button(app, frame);
     }
     draw_window_controls(app, frame);

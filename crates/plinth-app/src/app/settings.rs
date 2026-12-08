@@ -918,6 +918,7 @@ impl App {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::StatusBar => self.status_bar_shown(),
+            Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::CustomFontSize => self.custom_markdown_size(),
@@ -982,6 +983,7 @@ impl App {
                 self.preview.markdown.forget_images();
             }
             Setting::StatusBar => self.config.status_bar = Some(on),
+            Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::CustomFontSize => {
@@ -1084,6 +1086,7 @@ impl App {
                 | Setting::LineNumbers
                 | Setting::Outline
                 | Setting::StatusBar
+                | Setting::AppMenuButton
                 | Setting::TerminalModule
         ) {
             self.relayout();

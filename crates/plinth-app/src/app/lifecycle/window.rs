@@ -182,6 +182,11 @@ impl App {
         self.config.status_bar == Some(true)
     }
 
+    /// 配置是否允许显示左上角主菜单按钮（`ui.menuButton`，默认显示）。
+    pub(crate) fn app_menu_button_shown(&self) -> bool {
+        self.config.ui_menu_button != Some(false)
+    }
+
     /// 返回从本窗口打开的新窗口的位置（外框左上角，物理像素）和本窗口的缩放比例：比本窗口往
     /// 右下错开，形成层叠。
     ///
@@ -225,6 +230,17 @@ impl App {
         if let Some(window) = &self.window.handle {
             window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
+    }
+
+    /// 切换无边框全屏状态（非 macOS 桌面端菜单与全屏命令共用）。
+    pub(in crate::app) fn toggle_fullscreen(&mut self) {
+        let next = (!self.is_fullscreen()).then_some(winit::window::Fullscreen::Borderless(None));
+        if let Some(window) = &self.window.handle {
+            window.set_fullscreen(next);
+        }
+        self.sync_window_corners();
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 重新显示隐藏的窗口，并让它成为前台窗口；窗口没有隐藏时不做任何事。
@@ -362,6 +378,7 @@ impl App {
             l.tabs.x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
+        self.place_app_menu_button();
         // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
         if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
@@ -411,6 +428,28 @@ impl App {
         self.place_browser_button();
         self.place_split();
         self.place_minimap();
+    }
+
+    /// 非 macOS 桌面端在顶栏左上角放置主菜单按钮（`☰`），并将侧栏开关和标签栏让到其右侧。
+    fn place_app_menu_button(&mut self) {
+        let show = self.window.app_menu && self.app_menu_button_shown();
+        let show_sidebar = self.sidebar_button_shown();
+        let l = &mut self.layout;
+        l.app_menu_button = Rect::default();
+        if !show {
+            return;
+        }
+        let y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+        l.app_menu_button = Rect::new(ISLAND_MARGIN + 8.0, y, BUTTON, BUTTON);
+        let left_clear = if show_sidebar {
+            l.sidebar_button.x = l.app_menu_button.right() + BUTTON_GAP;
+            l.sidebar_button.right() + TAB_GAP
+        } else {
+            l.app_menu_button.right() + TAB_GAP
+        };
+        let right = l.tabs.right();
+        l.tabs.x = (l.top_bar.x + TAB_INSET).max(left_clear);
+        l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 
     /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
@@ -1045,6 +1084,8 @@ pub struct WindowState {
     pub(in crate::app) always_on_top: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
+    /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
+    pub(crate) app_menu: bool,
     pub(crate) focused: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
@@ -1068,6 +1109,7 @@ impl Default for WindowState {
             handle: None,
             always_on_top: false,
             controls: false,
+            app_menu: false,
             focused: true,
             hidden: false,
             frame: None,

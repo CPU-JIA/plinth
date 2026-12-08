@@ -14,6 +14,7 @@ impl App {
         button: MouseButton,
         native_click_count: Option<u8>,
     ) {
+        self.taps.clear();
         self.scroll.keyed = false;
         let (x, y) = self.pointer.mouse;
         // 折叠动画期间绘制的是展开状态，而点击按的是折叠后的布局：先取消动画，使显示直接到位。
@@ -276,6 +277,7 @@ impl App {
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
+            Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
             Target::Library(target) => self.press_library(target),
             Target::Json(target) => self.click_json(target, x, y),

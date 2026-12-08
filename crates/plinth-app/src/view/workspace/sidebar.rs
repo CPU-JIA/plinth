@@ -1266,6 +1266,19 @@ fn chain_folded(
     ))
 }
 
+/// 绘制左上角主菜单按钮（`☰`）；菜单打开时按钮保持按下状态。
+pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
+    let button = app.layout.app_menu_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let hovered = app.pointer.hover == Hover::AppMenuButton;
+    let open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
+    draw_button(frame, p, button, app.layout.window, hovered, open);
+    icons::menu(frame, center(button), p.text_muted, button);
+}
+
 /// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。
 pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     if !app.sidebar_button_shown() {

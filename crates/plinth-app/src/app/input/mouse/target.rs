@@ -77,6 +77,9 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
+        if l.app_menu_button.w > 0.0 && l.app_menu_button.h > 0.0 {
+            client.push(l.app_menu_button);
+        }
         if self.sidebar_button_shown() {
             client.push(l.sidebar_button);
         }
@@ -247,6 +250,7 @@ impl App {
             Target::Splitter => Hover::Splitter,
             Target::TreeTool(tool) => Hover::TreeTool(tool),
             Target::ProjectName => Hover::ProjectName,
+            Target::AppMenuButton => Hover::AppMenuButton,
             Target::SidebarButton => Hover::SidebarButton,
             Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
             Target::FocusMode => Hover::FocusMode,
@@ -410,6 +414,9 @@ impl App {
         }
         if self.hits.project.contains(x, y) {
             return Target::ProjectName;
+        }
+        if l.app_menu_button.contains(x, y) {
+            return Target::AppMenuButton;
         }
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
@@ -1183,6 +1190,7 @@ pub(super) enum Target {
     Splitter,
     TreeTool(crate::layout::TreeTool),
     ProjectName,
+    AppMenuButton,
     SidebarButton,
     WorkspaceHistory(bool),
     FocusMode,
