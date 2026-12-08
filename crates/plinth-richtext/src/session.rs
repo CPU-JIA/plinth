@@ -268,6 +268,15 @@ impl<D: Copy + Eq> LiveState<D> {
         };
     }
 
+    /// 判断 `(id, revision)` 是否正处于刚由表格结构操作提交后的版本上。
+    pub fn is_table_edit(&self, id: D, revision: u64) -> bool {
+        matches!(
+            self.transient,
+            EditTransient::TableEdit { document, revision: rev }
+                if document == id && rev == revision
+        )
+    }
+
     /// 重排前检查是否需要保持该光标在屏幕上的位置不动，同时消费掉单次点击标记。
     pub fn allow_caret_anchor(
         &mut self,
@@ -286,12 +295,7 @@ impl<D: Copy + Eq> LiveState<D> {
         let Some((id, revision)) = doc else {
             return false;
         };
-        let is_table_edit = matches!(
-            self.transient,
-            EditTransient::TableEdit { document, revision: rev }
-                if document == id && rev == revision
-        );
-        !is_table_edit
+        !self.is_table_edit(id, revision)
             && self.followed
                 == Some(DocCursor {
                     document: id,
@@ -840,6 +844,12 @@ pub struct DocumentSession<D> {
     pub overlays: crate::overlay::OverlayState<D>,
     /// 最近完成的解析快照。首次异步解析完成前为空。
     pub parsed: Option<std::sync::Arc<Markdown>>,
+    /// [`Self::parsed`] 对应的文档版本号。
+    pub checked_revision: Option<u64>,
+    /// 解析结果提交或失效的单调代数，供排版缓存判旧。
+    pub parse_serial: usize,
+    /// 是否按硬换行模式解析正文中的软换行。
+    pub preserve_line_breaks: bool,
     /// 已挂载的排版视图。
     pub layout: Option<Laid>,
 }
@@ -893,6 +903,9 @@ impl<D> Default for DocumentSession<D> {
             decorations: crate::DecorationSet::new(),
             overlays: crate::overlay::OverlayState::default(),
             parsed: None,
+            checked_revision: None,
+            parse_serial: 0,
+            preserve_line_breaks: false,
             layout: None,
         }
     }
@@ -906,7 +919,33 @@ impl<D: Copy + Eq> DocumentSession<D> {
         self.decorations.clear();
         self.overlays.activate(crate::overlay::ActiveOverlay::None);
         self.parsed = None;
+        self.checked_revision = None;
+        self.parse_serial = self.parse_serial.wrapping_add(1);
         self.unmount_view();
+    }
+
+    /// 设置软换行是否按硬换行解析。
+    pub fn set_preserve_line_breaks(&mut self, preserve: bool) {
+        self.preserve_line_breaks = preserve;
+    }
+
+    /// 提交一次完整的解析结果，并同步推进版本号与单调代数。
+    pub fn commit_parsed(&mut self, revision: u64, parsed: Option<Markdown>) {
+        self.parsed = parsed.map(std::sync::Arc::new);
+        self.checked_revision = Some(revision);
+        self.parse_serial = self.parse_serial.wrapping_add(1);
+    }
+
+    /// 在 [`Self::reparse`] 成功原位推进解析结果后记录已校验版本与单调代数。
+    pub fn commit_reparse(&mut self, revision: u64) {
+        self.checked_revision = Some(revision);
+        self.parse_serial = self.parse_serial.wrapping_add(1);
+    }
+
+    /// 使当前解析版本号失效并推进代数（如扩展宏表变化时）。
+    pub fn invalidate_parsed(&mut self) {
+        self.checked_revision = None;
+        self.parse_serial = self.parse_serial.wrapping_add(1);
     }
 
     /// 挂载宿主已排版的视图。
@@ -946,10 +985,14 @@ impl<D: Copy + Eq> DocumentSession<D> {
                     ));
                 }
                 if !parsed {
-                    self.parsed = Some(std::sync::Arc::new(plinth_markdown::parse(
-                        &rope.to_string(),
-                    )));
+                    self.parsed = Some(std::sync::Arc::new(
+                        plinth_markdown::parse_with_line_breaks(
+                            &rope.to_string(),
+                            self.preserve_line_breaks,
+                        ),
+                    ));
                 }
+                self.parse_serial = self.parse_serial.wrapping_add(1);
                 None
             }
         }
@@ -1027,5 +1070,39 @@ mod document_session_tests {
         );
         assert!(session.unmount_view().is_none());
         assert_eq!(session.doc_id, Some(7));
+    }
+
+    #[test]
+    fn session_parse_lifecycle_and_line_breaks_stay_consistent() {
+        let mut session = DocumentSession::default();
+        session.reset(Some(1));
+        let serial_after_reset = session.parse_serial;
+        assert_eq!(session.checked_revision, None);
+
+        session.commit_parsed(3, Some(plinth_markdown::parse("a\nb\n")));
+        assert_eq!(session.checked_revision, Some(3));
+        assert_eq!(session.parse_serial, serial_after_reset + 1);
+
+        session.commit_reparse(4);
+        assert_eq!(session.checked_revision, Some(4));
+        assert_eq!(session.parse_serial, serial_after_reset + 2);
+
+        session.invalidate_parsed();
+        assert_eq!(session.checked_revision, None);
+        assert_eq!(session.parse_serial, serial_after_reset + 3);
+
+        session.set_preserve_line_breaks(true);
+        session.dispatch(SessionInput::Settle {
+            rope: &Rope::from_str("first\nsecond\n"),
+            edit: None,
+        });
+        assert_eq!(
+            session.parsed.as_deref(),
+            Some(&plinth_markdown::parse_with_line_breaks(
+                "first\nsecond\n",
+                true
+            ))
+        );
+        assert_eq!(session.parse_serial, serial_after_reset + 4);
     }
 }

@@ -52,4 +52,8 @@ pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
     row_affinity, vertical_move_target, visible_position,
 };
-pub use table::{TableBar, TableColResize, TableHandleDrag, TableHit, TableHover, TableSelection};
+pub use table::{
+    BlockSelectionKeyAction, TableBar, TableColResize, TableHandleDrag, TableHit, TableHover,
+    TableSelection, TableSelectionKeyAction, TableStep, copy_table_column, copy_table_row,
+    route_block_selection_key, route_table_selection_key, table_cell_at, table_cell_caret_byte,
+};

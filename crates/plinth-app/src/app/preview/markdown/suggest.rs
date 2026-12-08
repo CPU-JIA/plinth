@@ -98,6 +98,22 @@ pub(crate) struct Suggest {
     wheel: f32,
 }
 
+impl Suggest {
+    /// 切换文档或重置预览会话时清空宿主的候选与触发镜像状态，保留最近语言历史。
+    pub(super) fn reset_for_doc_change(&mut self) {
+        self.at = None;
+        self.token = None;
+        self.anchor = None;
+        self.hits.clear();
+        self.selected = 0;
+        self.basis = None;
+        self.dismissed = None;
+        self.seen = None;
+        self.first = 0;
+        self.wheel = 0.0;
+    }
+}
+
 impl App {
     pub(in crate::app) fn clear_markdown_trigger(&mut self) {
         let md = &mut self.preview.markdown;

@@ -248,3 +248,122 @@ fn search_without_workspace_does_not_offer_or_execute_disk_replacements() {
     let doc = app.editor.document(draft).unwrap();
     assert_eq!(doc.text().rope().unwrap().to_string(), "needle in a draft");
 }
+
+#[test]
+fn markdown_preview_reset_clears_toolbar_selection_and_suggest() {
+    let (mut app, dir) = live_doc("md-reset-cleanup", "正文内容\n\n");
+    put_caret(&mut app, "正文内容\n\n", true);
+    app.start_live_editing();
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("/".into()));
+    app.track_suggest();
+    paint(&mut app);
+
+    let doc_id = app.editor.active().unwrap().id;
+    app.preview.markdown.toolbar = Some((doc_id, plinth_core::Selection::new(0, 2)));
+    app.preview.markdown.toolbar_left = Some(24.0);
+    app.preview.markdown.selection = Some((0, 4));
+    assert!(app.preview.markdown.suggest.at.is_some());
+    assert!(app.hits.suggest_card.is_some());
+
+    // 切换到新文档触发 `MarkdownPreview::reset`。
+    app.new_file();
+    app.advance_markdown();
+
+    let md = &app.preview.markdown;
+    assert!(md.toolbar.is_none());
+    assert!(md.toolbar_left.is_none());
+    assert!(md.selection.is_none());
+    assert!(md.suggest.at.is_none());
+    assert!(md.suggest.token.is_none());
+    assert!(md.suggest.hits.is_empty());
+    assert!(app.hits.suggest_card.is_none());
+    assert!(app.hits.suggest_token.is_none());
+    assert!(matches!(
+        md.session.overlays.active,
+        plinth_richtext::overlay::ActiveOverlay::None
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clearing_table_or_block_selection_dismisses_overlay_immediately() {
+    use plinth_richtext::overlay::ActiveOverlay;
+    use winit::keyboard::{Key, NamedKey};
+
+    let md = "# Heading\n\nFirst paragraph\n\n| a | b |\n|---|---|\n| c | d |\n";
+    let (mut app, dir) = live_doc("md-selection-overlay-exit", md);
+    paint(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    let (doc_id, rev) = (doc.id, doc.revision);
+    let table = app.hits.markdown_tables[0].clone();
+    app.preview.markdown.table_selection = Some(crate::app::preview::markdown::TableSelection {
+        doc: doc_id,
+        revision: rev,
+        block: table.block,
+        range: table.range,
+        anchor: (0, 0),
+        focus: (1, 1),
+    });
+    app.preview
+        .markdown
+        .session
+        .overlays
+        .activate(ActiveOverlay::TableSelection(doc_id));
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::None
+    ));
+
+    let block_hit = app.preview.markdown.blocks.hits[1].clone();
+    app.preview.markdown.blocks.selection =
+        Some(crate::app::preview::markdown::block_ops::BlockSelection {
+            doc: doc_id,
+            revision: rev,
+            anchor: block_hit.unit.range.clone(),
+            ranges: vec![block_hit.unit.range],
+        });
+    app.preview
+        .markdown
+        .session
+        .overlays
+        .activate(ActiveOverlay::BlockSelection(doc_id));
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.preview.markdown.blocks.selection.is_none());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::None
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_table_step_adding_row_records_table_edit() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-table-tab-row", "| A | B |\n| --- | --- |\n| 1 | 2 |\n");
+    put_caret(&mut app, "2", true);
+    app.start_live_editing();
+    settle(&mut app);
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+    let text = doc_text(&app);
+    assert!(text.contains("|  |  |"), "{text}");
+    let doc = app.editor.active().unwrap();
+    assert!(
+        app.preview
+            .markdown
+            .session
+            .live
+            .is_table_edit(doc.id, doc.revision)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

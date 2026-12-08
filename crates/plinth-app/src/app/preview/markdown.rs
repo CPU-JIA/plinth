@@ -443,9 +443,36 @@ impl MarkdownPreview {
     pub(crate) fn invalidate_math_caches(&mut self) {
         self.memo = Default::default();
         self.recent_memos.clear();
-        self.checked = None;
+        self.session.invalidate_parsed();
+        self.checked = self.session.checked_revision;
         self.pending = None;
-        self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.parse_serial = self.session.parse_serial;
+    }
+
+    /// 统一提交解析结果并同步版本、代数与耗时。
+    fn commit_parsed(
+        &mut self,
+        revision: u64,
+        parsed: Option<markdown::Markdown>,
+        cost: Option<std::time::Duration>,
+    ) {
+        if let Some(cost) = cost {
+            self.cost = Some(cost);
+        }
+        self.pending = None;
+        self.first_parse_since = None;
+        self.session.commit_parsed(revision, parsed);
+        self.checked = self.session.checked_revision;
+        self.parse_serial = self.session.parse_serial;
+    }
+
+    /// 统一提交原位增量重解析结果并同步版本与代数。
+    fn commit_reparse(&mut self, revision: u64) {
+        self.pending = None;
+        self.first_parse_since = None;
+        self.session.commit_reparse(revision);
+        self.checked = self.session.checked_revision;
+        self.parse_serial = self.session.parse_serial;
     }
 
     /// 解析结果是否与文档版本 `revision` 一致。
@@ -499,8 +526,8 @@ impl MarkdownPreview {
             }
         }
         self.session.reset(doc);
-        self.parse_serial = self.parse_serial.wrapping_add(1);
-        self.checked = None;
+        self.parse_serial = self.session.parse_serial;
+        self.checked = self.session.checked_revision;
         self.pending = None;
         self.first_parse_since = None;
         self.cost = None;
@@ -510,6 +537,11 @@ impl MarkdownPreview {
         self.table_selection = None;
         self.table_col_resize = None;
         self.blocks.clear();
+        self.live_drag = None;
+        self.suggest.reset_for_doc_change();
+        self.toolbar = None;
+        self.toolbar_left = None;
+        self.selection = None;
         self.last_live_click = None;
         self.find_doc = None;
         self.motion = None;
@@ -680,6 +712,8 @@ impl App {
         let Some(doc) = self.editor.active().filter(|_| shown) else {
             if self.preview.markdown.doc.is_some() {
                 self.preview.markdown.reset(None, None);
+                self.hits.suggest_card = None;
+                self.hits.suggest_token = None;
             }
             return;
         };
@@ -689,9 +723,13 @@ impl App {
         if md.doc != Some(id) || md.parse_line_breaks != breaks {
             md.reset(Some(id), path);
             md.parse_line_breaks = breaks;
+            md.session.set_preserve_line_breaks(breaks);
+            self.hits.suggest_card = None;
+            self.hits.suggest_token = None;
         } else if md.doc_path != path {
             md.doc_path = path;
         }
+        let md = &mut self.preview.markdown;
         if md.checked == Some(revision) {
             return;
         }
@@ -750,12 +788,7 @@ impl App {
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
             let parsed =
                 crate::frame_log::time_parse(|| markdown::parse_with_line_breaks(&text, breaks));
-            md.cost = Some(started.elapsed());
-            md.pending = None;
-            md.first_parse_since = None;
-            md.checked = Some(revision);
-            md.session.parsed = Some(Arc::new(parsed));
-            md.parse_serial = md.parse_serial.wrapping_add(1);
+            md.commit_parsed(revision, Some(parsed), Some(started.elapsed()));
             return;
         }
         md.pending = Some(revision);
@@ -815,10 +848,7 @@ impl App {
             }
         });
         if incremental_ok {
-            md.parse_serial = md.parse_serial.wrapping_add(1);
-            md.pending = None;
-            md.first_parse_since = None;
-            md.checked = Some(revision);
+            md.commit_reparse(revision);
             return true;
         }
         let first_small =
@@ -831,12 +861,7 @@ impl App {
         let parsed = crate::frame_log::time_parse(|| {
             markdown::parse_with_line_breaks(&rope.to_string(), md.parse_line_breaks)
         });
-        md.cost = Some(started.elapsed());
-        md.pending = None;
-        md.first_parse_since = None;
-        md.checked = Some(revision);
-        md.session.parsed = Some(Arc::new(parsed));
-        md.parse_serial = md.parse_serial.wrapping_add(1);
+        md.commit_parsed(revision, Some(parsed), Some(started.elapsed()));
         true
     }
 
@@ -854,21 +879,13 @@ impl App {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
-                    md.cost = Some(cost);
-                    md.pending = None;
-                    md.first_parse_since = None;
-                    md.checked = Some(revision);
-                    md.session.parsed = Some(Arc::new(parsed));
-                    md.parse_serial = md.parse_serial.wrapping_add(1);
+                    md.commit_parsed(revision, Some(parsed), Some(cost));
                 }
                 Done::Parsed(..) => {}
                 Done::Converted(id, revision, result) => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
-                    md.pending = None;
-                    md.first_parse_since = None;
-                    md.checked = Some(revision);
                     converted = true;
                     md.forget_images();
                     md.images.clear_embedded();
@@ -889,13 +906,11 @@ impl App {
                                 .collect();
                             md.images.replace_embedded(embedded);
                             md.failed = None;
-                            md.session.parsed = Some(Arc::new(parsed));
-                            md.parse_serial = md.parse_serial.wrapping_add(1);
+                            md.commit_parsed(revision, Some(parsed), None);
                         }
                         Err(reason) => {
                             md.failed = Some(reason);
-                            md.session.parsed = None;
-                            md.parse_serial = md.parse_serial.wrapping_add(1);
+                            md.commit_parsed(revision, None, None);
                         }
                     }
                 }
