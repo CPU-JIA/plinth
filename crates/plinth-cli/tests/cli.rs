@@ -886,3 +886,80 @@ fn named_pipes_are_rejected_without_blocking() {
 
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn outline_ignores_inline_triple_backtick_spans_as_fences() {
+    let ws = temp_dir("outline-inline-fence");
+    let locks = ws.join("_locks");
+    std::fs::write(
+        ws.join("doc.md"),
+        "# First\n\n```inline code``` on one line\n\n## Second\n",
+    )
+    .unwrap();
+
+    let out = run_cli(&ws, &locks, &["outline", "doc.md", "--json"], None, &[]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("First") && text.contains("Second"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn global_flags_do_not_hijack_subcommand_option_values() {
+    let ws = temp_dir("arg-value-flags");
+    let locks = ws.join("_locks");
+
+    for payload in ["-h", "--version", "--json"] {
+        let out = run_cli(
+            &ws,
+            &locks,
+            &["write", "note.md", "--text", payload],
+            None,
+            &[],
+        );
+        assert!(
+            out.status.success(),
+            "payload={payload:?}, stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(ws.join("note.md")).unwrap(),
+            payload
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn workspace_lock_times_out_instead_of_hanging_forever() {
+    use plinth_config::WorkspaceLayout;
+
+    let ws = temp_dir("lock-timeout");
+    let locks = ws.join("_locks");
+    let layout = WorkspaceLayout::new(&ws);
+    let lock_name = layout
+        .lock_path()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_os_string();
+    let held = WorkspaceLayout::try_acquire_lock_at(&locks.join(lock_name))
+        .unwrap()
+        .expect("should acquire workspace lock");
+
+    let out = run_cli(
+        &ws,
+        &locks,
+        &["write", "a.md", "--text", "hi"],
+        None,
+        &[("PLINTH_LOCK_TIMEOUT_MS", "50")],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("timed out"), "{stderr}");
+
+    drop(held);
+    let _ = std::fs::remove_dir_all(&ws);
+}

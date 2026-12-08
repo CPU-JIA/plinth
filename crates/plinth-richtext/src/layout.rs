@@ -729,6 +729,7 @@ impl Laid {
                 preedit: false,
                 line_numbers: key.numbers,
                 tall: key.tall,
+                horizontal_scroll: key.horizontal_scroll,
                 repeat: 0,
                 table_widths: None,
                 toggles: HashMap::new(),

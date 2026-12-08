@@ -178,3 +178,17 @@ fn tex_macros_expand_safely_and_respect_word_boundaries() {
     set_macros(BTreeMap::new());
     assert_eq!(parse("\\RR"), Node::Error("\\RR".into()));
 }
+
+#[test]
+fn latex_arrow_labels_and_directional_bars_are_recognized() {
+    assert!(matches!(
+        parse(r"\xrightarrow[lower]{upper}"),
+        Node::ExtensibleArrow(Arrow::Right, _, Some(_))
+    ));
+    assert!(matches!(parse(r"\rightleftarrows"), Node::Sym(text, Class::Rel, _) if text == "⇄"));
+    assert!(matches!(
+        parse(r"\left\lvert \frac{a}{b} \right\rvert"),
+        Node::Fenced(left, _, right) if left == "|" && right == "|"
+    ));
+    assert!(matches!(parse(r"\rVert"), Node::Sym(text, Class::Close, _) if text == "‖"));
+}

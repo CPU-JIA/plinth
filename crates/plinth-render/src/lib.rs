@@ -22,7 +22,7 @@ use swash::zeno::{Angle, Format, Transform, Vector};
 use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
-pub use draw::frame::Frame;
+pub use draw::frame::{CellPainter, Frame};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};

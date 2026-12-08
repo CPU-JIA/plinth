@@ -299,6 +299,18 @@ impl App {
                 self.request_redraw();
             }
             Drag::Scrollbar {
+                bar: Scrollbar::Picker,
+                grab,
+            } => {
+                if let Some((list, content)) = self.picker_scrollbar()
+                    && let Some(thumb) = scrollbar_thumb(list, 0.0, content)
+                {
+                    self.overlays.picker.scroll =
+                        scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
+                }
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
                 bar: Scrollbar::Panel,
                 grab,
             } => {

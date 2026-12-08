@@ -37,7 +37,7 @@ use table::{
 const TOC_FLASH_RADIUS: f32 = 3.0;
 
 use plinth_typeset::Item;
-pub(in crate::view) use viewer::draw_diagram_view;
+pub(in crate::view) use viewer::{draw_diagram_view, draw_standalone_mermaid};
 
 use crate::app::preview::markdown::laid::*;
 use crate::layout::drawn_scroll;
@@ -92,6 +92,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
         numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
+        horizontal_scroll: true,
     };
     let source = app.preview.markdown.parse_serial;
     let block_selected = app.active_block_selection().is_some();
@@ -532,6 +533,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let label_size = app.fonts.ui_small;
     let virtual_tail = live && app.virtual_tail_active();
     let focus_blank_line = app.live_caret_on_blank_line();
+    let preedit = app.preedit_at(Focus::Editor);
+    let preedit_cursor = app.ime.prefix(preedit).chars().count();
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -720,7 +723,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 Some(Rect::new(left + x + x0, y0, x1 - x0, h))
                             };
                             let mut mark = |a: usize, b: usize, color: Color| {
-                                if let Some(r) = span_rect(a, b) {
+                                if a == b {
+                                    let (x0, _) = span.visual_range(a - from, a - from);
+                                    let (y0, h) = line_box(top + baseline, *size);
+                                    let rect = Rect::new(left + x + x0, y0, 2.0, h);
+                                    frame.rect_clipped(rect, color, 1.0, area);
+                                } else if let Some(r) = span_rect(a, b) {
                                     frame.rect_clipped(r, color, 2.0, area);
                                 }
                             };
@@ -1130,6 +1138,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             bars.push((i, s, fixed(&scroller.rect), laid.hscroll_of(i, s)));
         }
     }
+    if live
+        && app.layout.search.h > 0.0
+        && let Some(doc) = app.editor.active()
+        && search.document() == Some(doc.id)
+        && let Some(rope) = doc.text().rope()
+    {
+        decorations::draw_empty_search_matches(
+            frame,
+            &laid,
+            (search, rope),
+            (left, origin_y),
+            area,
+            (p.search_match, p.search_current),
+        );
+    }
     if (!md.session.decorations.is_empty() || laid.has_widgets())
         && motion.as_ref().is_none_or(|m| !m.moving())
     {
@@ -1204,7 +1227,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         Some(((x, y, h), Some(Some(body))))
     } else {
         live_caret.and_then(|source| {
-            let point = laid.caret_point(source);
+            let point = laid
+                .preedit_point(source, preedit_cursor)
+                .or_else(|| laid.caret_point(source));
             if point.is_none()
                 && parsed
                     .properties

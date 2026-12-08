@@ -680,3 +680,36 @@ fn the_title_bar_config_applies_at_once() {
     assert!(app.window.controls && app.layout.controls.w > 0.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn moving_a_tab_between_windows_preserves_its_unsaved_text_and_undo_history() {
+    let (mut plinth, from, to, dir) = two_windows("windows-transfer");
+    let source = plinth.app(from);
+    source.new_file();
+    source.run(Command::Insert("unsaved draft".into()));
+    let id = source.editor.active().unwrap().id;
+    assert!(source.run_action(crate::keymap::Action::MoveTabToWindow));
+    assert_eq!(
+        plinth.settle_for_test().0,
+        [Request::MoveTabToWindow(from, id)]
+    );
+    let doc = plinth.app(from).take_tab_for_window(id).unwrap();
+    assert!(plinth.app(from).editor.index_of(id).is_none());
+    let destination = plinth.app(to);
+    destination.receive_tab_from_window(doc);
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(text(destination), "unsaved draft");
+    destination.run(Command::Undo);
+    assert!(text(destination).is_empty());
+    destination.run(Command::Redo);
+    assert_eq!(text(destination), "unsaved draft");
+    std::fs::remove_dir_all(dir).unwrap();
+}

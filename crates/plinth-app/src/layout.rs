@@ -502,6 +502,8 @@ pub enum Scrollbar {
     TreeHorizontal,
     /// 全局搜索结果列表的竖直滚动条。
     Panel,
+    /// Quick-open results.
+    Picker,
     /// 文件视图底部大纲符号列表的竖直滚动条。
     Outline,
     /// 终端面板的竖直滚动条（回滚缓冲）。

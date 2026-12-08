@@ -288,6 +288,7 @@ impl Item {
                     advances: Arc::clone(&s.advances),
                     lead_shift: s.lead_shift,
                     rtl: s.rtl,
+                    preedit: s.preedit,
                     source: s.source,
                     jumps: s.jumps.clone(),
                 }),
@@ -412,6 +413,8 @@ pub struct Span {
     pub lead_shift: f32,
     /// 双向段落里的 RTL 段，其文本仍按源码顺序存储。
     pub rtl: bool,
+    /// Whether this span belongs to the current IME composition.
+    pub preedit: bool,
     /// 第一个字在原文中的位置（字节偏移，相对所在顶层块的起点）；由原文生成的文字（提示块的
     /// 标题、图里的字）为 `None`。
     pub source: Option<u32>,
@@ -592,6 +595,8 @@ pub struct Cx<'a, 'f> {
     pub line_numbers: bool,
     /// mermaid 图的高度上限（逻辑像素），不限时为无穷大。
     pub tall: f32,
+    /// Whether wide elements can scroll independently in this view.
+    pub horizontal_scroll: bool,
     /// 当前表格块自定义的各列宽度覆盖值（逻辑像素），未覆盖或列数不匹配时为 `None`。
     pub table_widths: Option<&'a [f32]>,
     /// 当前顶层块是文中第几个内容相同的块（从 0 起），见 `Cx::toggle_id`。
@@ -875,7 +880,7 @@ impl Cx<'_, '_> {
             } => {
                 let fence = fence.and_then(|f| u32::try_from(f).ok());
                 let diagram = (lang == "mermaid")
-                    .then(|| self.diagram(text, fence, x, y, width, env, &mut out.items))
+                    .then(|| self.diagram(text, fence, x, y, width, env, out))
                     .flatten();
                 diagram.unwrap_or_else(|| {
                     self.code(lang, text, map, fence, x, y, width, &mut out.items)
@@ -1183,6 +1188,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
                     lead_shift: 0.0,
@@ -1217,6 +1223,7 @@ impl Cx<'_, '_> {
                     size,
                     color: self.colors.text,
                     span: Some(Span {
+                        preedit: false,
                         start: run_start,
                         advances: std::mem::take(&mut run_adv).into(),
                         lead_shift: 0.0,
@@ -1251,6 +1258,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    preedit: false,
                     start: run_start,
                     advances: run_adv.into(),
                     lead_shift: 0.0,

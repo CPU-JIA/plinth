@@ -313,8 +313,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             }
             let width = match app.tabs.width_lock {
                 Some((locked, width)) if locked == index => width,
-                _ => (TAB_CHROME + text)
-                    .ceil()
+                _ => ((f64::from(TAB_CHROME) + f64::from(text)).ceil() as f32)
                     .clamp(TAB_WIDTH_MIN, TAB_WIDTH_MAX),
             };
             let room = width - TAB_CHROME;

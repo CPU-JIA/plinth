@@ -440,7 +440,7 @@ impl Cx<'_, '_> {
                     below,
                     width,
                     env,
-                    &mut out.items,
+                    out,
                 ),
                 _ if html => self.preview(block, x, below, width, env, out),
                 _ => None,
