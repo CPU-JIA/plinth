@@ -37,7 +37,7 @@ impl App {
 
 #[test]
 fn file_links_stay_local() {
-    let doc = Path::new("/repo/docs/README.md");
+    let doc = Some(Path::new("/repo/docs/README.md"));
     assert_eq!(
         local_target(doc, "file:///Applications/Calculator.app"),
         Some(PathBuf::from("/Applications/Calculator.app"))
@@ -50,9 +50,36 @@ fn file_links_stay_local() {
         local_target(doc, "guide.md"),
         Some(PathBuf::from("/repo/docs/guide.md"))
     );
-    for url in ["https://a.dev", "smb://host/share", "mailto:a@b.c", ""] {
+    assert_eq!(
+        local_target(None, "/abs/path/guide.md"),
+        Some(PathBuf::from("/abs/path/guide.md"))
+    );
+    assert_eq!(
+        local_target(None, "file:///Applications/Calculator.app"),
+        Some(PathBuf::from("/Applications/Calculator.app"))
+    );
+    assert_eq!(local_target(None, "guide.md"), None);
+    for url in [
+        "https://a.dev",
+        "smb://host/share",
+        "mailto:a@b.c",
+        "data:image/png;base64,AA==",
+        "",
+    ] {
         assert_eq!(local_target(doc, url), None, "{url}");
     }
+    assert!(image_path(None, "/abs/img.png", false).is_some());
+    assert!(image_path(None, "file:///abs/img.png", false).is_some());
+    assert_eq!(image_path(None, "./rel.png", false), None);
+    let data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    assert!(image_path(None, data, false).is_some());
+    assert!(
+        matches!(images::parse_data_image_url(data), Some((false, bytes)) if !bytes.is_empty())
+    );
+    assert!(matches!(
+        images::parse_data_image_url("data:image/svg+xml,%3Csvg/%3E"),
+        Some((true, bytes)) if bytes == b"<svg/>"
+    ));
 }
 
 #[test]
@@ -93,7 +120,7 @@ fn image_pool_coalesces_loading_batch_and_defers_during_typing() {
         height: 80,
         density: 1,
     };
-    assert!(pool.finish_load(p1.clone(), Ok(LoadedImage::Probed(dims)), t0));
+    assert!(pool.finish_load(p1.clone(), Ok(LoadedImage::Probed(dims, None)), t0));
     assert!(pool.has_loading());
     assert!(!pool.ready_to_relayout(t0));
     assert!(pool.relayout_due().is_some());
@@ -105,7 +132,7 @@ fn image_pool_coalesces_loading_batch_and_defers_during_typing() {
 
     // 最后一张加载完成后立即可重排，但在打字帧（defer_loaded=true）期间延后到下一 tick。
     let t1 = t0 + std::time::Duration::from_millis(5);
-    assert!(pool.finish_load(p2.clone(), Ok(LoadedImage::Probed(dims)), t1));
+    assert!(pool.finish_load(p2.clone(), Ok(LoadedImage::Probed(dims, None)), t1));
     assert!(!pool.has_loading());
     assert!(pool.ready_to_relayout(t1));
     assert!(pool.begin_layout(t1, true).1.is_empty());
@@ -127,11 +154,14 @@ fn probed_image_with_corrupt_body_transitions_to_failed_on_draw() {
     let t0 = web_time::Instant::now();
     assert!(pool.finish_load(
         p.clone(),
-        Ok(LoadedImage::Probed(Dimensions {
-            width: 32,
-            height: 32,
-            density: 1,
-        })),
+        Ok(LoadedImage::Probed(
+            Dimensions {
+                width: 32,
+                height: 32,
+                density: 1,
+            },
+            None,
+        )),
         t0,
     ));
     assert!(matches!(

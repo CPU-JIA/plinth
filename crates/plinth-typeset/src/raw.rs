@@ -296,9 +296,8 @@ impl Cx<'_, '_> {
             return RawState::Laid;
         };
         let start = match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                (!inline.map.is_empty()).then_some(inline.source)
-            }
+            Block::Paragraph(inline) => (!inline.map.is_empty()).then_some(inline.source),
+            Block::Heading(_, inline) => Some(inline.source),
             Block::Code { map, .. } => map.source(0),
             Block::Rule(at) => *at,
             Block::Table(_, rows, _) => rows

@@ -140,15 +140,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
-    let live_selection = live_caret
-        .and_then(|_| {
+    let live_selection = (app.markdown_live() && !block_selected)
+        .then(|| {
             let doc = app.editor.active()?;
             let rope = doc.text().rope()?;
             let (a, b) = (doc.selection.from(), doc.selection.to());
             let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
             Some((byte(a), byte(b)))
         })
+        .flatten()
         .filter(|(a, b)| a < b);
+    let selection_color = if app.focus == Focus::Editor && app.window.focused {
+        p.selection
+    } else {
+        p.selected_unfocused
+    };
     let focus = app.markdown_focus() && app.focus == crate::app::Focus::Editor;
     let live = app.markdown_live();
     let can_pick_code_lang = live
@@ -205,6 +211,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             search,
             selection,
             live_selection,
+            selection_color,
             live_caret,
             focused,
             focus_active,

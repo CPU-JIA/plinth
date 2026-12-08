@@ -89,8 +89,7 @@ impl App {
                     _ => None,
                 },
                 Some(_) => Some(Broken::File),
-                None => (doc.path.as_deref())
-                    .and_then(|path| local_target(path, url))
+                None => local_target(doc.path.as_deref(), url)
                     .filter(|target| {
                         let exists = |target: &Path| {
                             self.indexed_note_exists(target)
@@ -226,11 +225,7 @@ impl App {
             self.jump_to_anchor(anchor);
             return;
         }
-        let local = self
-            .editor
-            .active()
-            .and_then(|d| d.path.as_deref())
-            .and_then(|path| local_target(path, url));
+        let local = local_target(self.editor.active().and_then(|d| d.path.as_deref()), url);
         match local {
             Some(path) if self.may_be_file(&path) => self.open_markdown_file(&path, url),
             Some(path) => {
@@ -344,7 +339,7 @@ impl App {
 /// 去掉 `#…`、`?…`，相对路径按文档所在目录解析，并还原 `%20` 等转义。`file://主机/路径`
 /// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
 /// 时会运行这些文件。
-pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
+pub(crate) fn local_target(doc: Option<&Path>, url: &str) -> Option<PathBuf> {
     let (is_file_url, url) = match url
         .get(..7)
         .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
@@ -382,7 +377,7 @@ pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
     Some(if path.is_absolute() {
         path.to_path_buf()
     } else {
-        doc.parent()?.join(path)
+        doc?.parent()?.join(path)
     })
 }
 

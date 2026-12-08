@@ -32,6 +32,7 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) search: Option<(&'a plinth_editor::Search, Option<(usize, usize)>)>,
     pub(super) selection: Option<(usize, usize)>,
     pub(super) live_selection: Option<(usize, usize)>,
+    pub(super) selection_color: Color,
     pub(super) live_caret: Option<usize>,
     pub(super) focused: Option<usize>,
     pub(super) focus_active: bool,
@@ -78,7 +79,15 @@ pub(super) fn draw_blocks(
         .live_selection
         .filter(|_| motion.is_none_or(|m| !m.moving()))
     {
-        selection::draw_gaps(frame, laid, left, origin_y, area, range, p.selection);
+        selection::draw_gaps(
+            frame,
+            laid,
+            left,
+            origin_y,
+            area,
+            range,
+            ctx.selection_color,
+        );
     }
     if !md.session.decorations.is_empty() && motion.is_none_or(|m| !m.moving()) {
         draw_decoration_gaps(frame, laid, &md.session.decorations, left, origin_y, area);
@@ -156,7 +165,7 @@ pub(super) fn draw_blocks(
                     Rect::new(left, top, ctx.key_width, block.height),
                     area,
                     range,
-                    p.selection,
+                    ctx.selection_color,
                 );
             }
             let hovered_property = (i == 0 && ctx.property_hover)
@@ -490,7 +499,7 @@ fn draw_text_item(
             && !has_row_selection
             && span.source.is_some()
         {
-            mark(from + local(a), from + local(b), p.selection);
+            mark(from + local(a), from + local(b), ctx.selection_color);
         }
     }
 
