@@ -128,7 +128,7 @@ impl Laid {
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
-        let raw = build_live_raw(rope, preedit, live, parsed.len);
+        let raw = build_live_raw(rope, preedit, live, parsed.len, parsed.preserve_line_breaks);
         prepare_memo(input.memo, key);
         let space_width = frame
             .advance_faux(
@@ -367,7 +367,8 @@ impl Laid {
                 0,
                 true,
                 None,
-            );
+            )
+            .with_preserve_line_breaks(parsed.preserve_line_breaks);
             let laid = cx.layout_raw(raw, key.width);
             starts.push(0);
             tops.push(0.0);
@@ -535,7 +536,13 @@ impl Laid {
         let mut wanted = Vec::new();
         if needs_layout {
             let key = self.key;
-            let raw = build_live_raw(input.rope, input.preedit, live, parsed.len);
+            let raw = build_live_raw(
+                input.rope,
+                input.preedit,
+                live,
+                parsed.len,
+                parsed.preserve_line_breaks,
+            );
             let table_widths = input.table_widths;
             prepare_memo(input.memo, key);
             let (mut cx, properties) = build_cx(input, frame, key);
@@ -697,7 +704,13 @@ impl Laid {
 
         let key = self.key;
         let live_key = live.map(|l| l.key(input.preedit));
-        let raw = build_live_raw(input.rope, input.preedit, live, parsed.len);
+        let raw = build_live_raw(
+            input.rope,
+            input.preedit,
+            live,
+            parsed.len,
+            parsed.preserve_line_breaks,
+        );
         prepare_memo(input.memo, key);
 
         let mut new_blocks: Vec<(usize, u64, LaidBlock)> = Vec::with_capacity(dirty.len());

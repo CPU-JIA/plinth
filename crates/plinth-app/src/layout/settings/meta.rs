@@ -88,6 +88,7 @@ impl Setting {
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
+            Setting::MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
             Setting::CheckUpdates => t!("settings-check-updates"),
@@ -125,6 +126,9 @@ impl Setting {
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
+            Setting::MarkdownPreserveLineBreaks => {
+                Some(t!("settings-markdown-preserve-line-breaks-desc"))
+            }
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
@@ -250,6 +254,7 @@ impl Setting {
             | Setting::AttributionEnabled
             | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
+            | Setting::MarkdownPreserveLineBreaks
             | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter
             | Setting::CheckUpdates

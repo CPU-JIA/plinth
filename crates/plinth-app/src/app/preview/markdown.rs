@@ -699,6 +699,11 @@ impl App {
     ///
     /// 编辑器核心 · 解析调度：每次绘制前检查版本。后台解析读取原文快照，不写回文档；
     /// 输入赶在结果之前时，光标所在块仍可参考当前原文即时排版。
+    /// Whether single newlines render as visible breaks in Markdown views and exports.
+    pub(in crate::app) fn markdown_preserve_line_breaks(&self) -> bool {
+        self.config.markdown_preserve_line_breaks != Some(false)
+    }
+
     pub(crate) fn advance_markdown(&mut self) {
         self.advance_markdown_with_since(None);
     }
@@ -714,8 +719,8 @@ impl App {
             return;
         };
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
+        let breaks = self.markdown_preserve_line_breaks();
         let md = &mut self.preview.markdown;
-        let breaks = self.config.markdown_preserve_line_breaks == Some(true);
         if md.doc != Some(id) || md.parse_line_breaks != breaks {
             md.reset(Some(id), path);
             md.parse_line_breaks = breaks;

@@ -104,19 +104,22 @@ fn shoot_writing_page() {
 }
 
 /// 可编辑的预览按原文编行号：从原文一行的开头排起的显示行写该行的行号，空行和代码块的围栏
-/// 没有；段落里连成一段的几行原文只写第一行。代码块里不再另编行号。
+/// 没有；开启普通换行保留时续行单独编号，关闭后折叠为一段只写首行。代码块里不再另编行号。
 #[test]
 fn the_editable_preview_numbers_source_lines() {
-    let (app, dir) = notes("md-numbers", PreviewMode::Preview);
+    let (mut app, dir) = notes("md-numbers", PreviewMode::Preview);
     assert!(app.markdown_live());
     assert!(!app.markdown_line_numbers_on());
-    let lines = || {
+    let lines = |app: &App| {
         let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let rope = app.editor.active().unwrap().text().rope().unwrap();
         let found = laid.source_lines(rope, 0.0..laid.height);
         found.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
     };
-    assert_eq!(lines(), [0, 2, 4, 8, 9, 10, 13, 15]);
+    assert_eq!(lines(&app), [0, 2, 4, 5, 8, 9, 10, 13, 15]);
+    assert!(app.run_action(crate::keymap::Action::MarkdownPreserveLineBreaks));
+    settle(&mut app);
+    assert_eq!(lines(&app), [0, 2, 4, 8, 9, 10, 13, 15]);
     // 可编辑的预览在左侧编行号，代码块里不再另编。
     assert!(
         !app.preview

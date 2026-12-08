@@ -412,11 +412,7 @@ impl App {
             MarkdownBulletList => self.markdown_paragraph(Kind::Bullet),
             MarkdownToggleTask => self.toggle_selected_markdown_tasks(),
             MarkdownPreserveLineBreaks => {
-                let on = self.config.markdown_preserve_line_breaks != Some(true);
-                self.config.markdown_preserve_line_breaks = Some(on);
-                self.save_config();
-                self.advance_markdown();
-                self.request_redraw();
+                self.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks)
             }
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),

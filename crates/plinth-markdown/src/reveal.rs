@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
 
-use super::{Block, Builder, Inline, Run, SourceMap, Style, options, parse};
+use super::{Block, Builder, Inline, Run, SourceMap, Style, options, parse_with_line_breaks};
 
 /// 编辑器核心 · 行内标记显隐：从当前段落或标题的原文 `text` 生成可编辑的排版块。
 /// 显露标记改变的是显示文本和位置映射，不是文件内容或撤销历史。
@@ -44,8 +44,19 @@ pub fn reveal_blocks(
     insert: Option<&str>,
     leading_quote: bool,
 ) -> Vec<Block> {
+    reveal_blocks_with_line_breaks(text, caret, insert, leading_quote, false)
+}
+
+/// Variant of `reveal_blocks` that optionally preserves ordinary single newlines as visible breaks.
+pub fn reveal_blocks_with_line_breaks(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    leading_quote: bool,
+    preserve_line_breaks: bool,
+) -> Vec<Block> {
     let lines = Lines::strip(text, leading_quote);
-    lines.reveal_blocks(text, caret, insert, leading_quote)
+    lines.reveal_blocks(text, caret, insert, leading_quote, preserve_line_breaks)
 }
 
 /// Render a focused table cell with inline syntax and preserve literal block prefixes.
@@ -275,6 +286,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<&str>,
         leading_quote: bool,
+        preserve_line_breaks: bool,
     ) -> Vec<Block> {
         let insert = caret.zip(insert);
         let plain = &self.plain;
@@ -283,10 +295,12 @@ impl Lines {
             let text = text.trim_end_matches(['\n', '\r']);
             return vec![Block::Paragraph(verbatim(text, insert, Some))];
         }
-        if let Some(blocks) = self.split_new_list_blocks(text, caret, insert, leading_quote) {
+        if let Some(blocks) =
+            self.split_new_list_blocks(text, caret, insert, leading_quote, preserve_line_breaks)
+        {
             return blocks;
         }
-        let parsed = parse(plain);
+        let parsed = parse_with_line_breaks(plain, preserve_line_breaks);
         if parsed.blocks.is_empty() {
             return vec![self.verbatim_block(insert)];
         }
@@ -389,6 +403,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
+        preserve_line_breaks: bool,
     ) -> Option<Vec<Block>> {
         let plain = &self.plain;
         let mut splits = Vec::new();
@@ -420,7 +435,7 @@ impl Lines {
             let block_caret = here.then_some(caret).flatten();
             let block_insert = here.then_some(insert).flatten();
             if part.start == 0 {
-                let parsed = parse(&plain[part.clone()]);
+                let parsed = parse_with_line_breaks(&plain[part.clone()], preserve_line_breaks);
                 match parsed.blocks.as_slice() {
                     [Block::Paragraph(inline)] => {
                         let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;

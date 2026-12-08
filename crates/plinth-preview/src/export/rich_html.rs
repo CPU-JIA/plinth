@@ -29,6 +29,15 @@ pub struct RichStyle<'a> {
 
 /// 将 Markdown 渲染为 `(纯文本降级串, 带完整内联 style 属性的便携 HTML)`。
 pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, String) {
+    render_rich_html_with_line_breaks(markdown, style, false)
+}
+
+/// Variant of `render_rich_html` that optionally preserves single newlines as visible breaks.
+pub fn render_rich_html_with_line_breaks(
+    markdown: &str,
+    style: &RichStyle<'_>,
+    preserve_line_breaks: bool,
+) -> (String, String) {
     let (_, body) = split_front_matter(markdown);
     let mut plain = String::new();
     let mut html = String::new();
@@ -246,8 +255,13 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                 html.push_str(&esc_text(&math));
             }
             Event::SoftBreak => {
-                plain.push(' ');
-                html.push('\n');
+                if preserve_line_breaks {
+                    plain.push('\n');
+                    html.push_str("<br/>");
+                } else {
+                    plain.push(' ');
+                    html.push('\n');
+                }
             }
             Event::HardBreak => {
                 plain.push('\n');

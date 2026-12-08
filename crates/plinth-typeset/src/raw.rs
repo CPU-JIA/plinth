@@ -28,6 +28,8 @@ pub struct Raw {
     /// The quote container being laid out and the origin of the active blank quote row.
     pub(crate) quote_depth: usize,
     pub(crate) blank_quote_x: Option<f32>,
+    /// Whether ordinary single newlines render as visible breaks when revealing prose.
+    pub preserve_line_breaks: bool,
 }
 
 /// 显示原文的叶子块的种类。
@@ -67,6 +69,7 @@ impl Raw {
             preedit,
             quote_depth: 0,
             blank_quote_x: None,
+            preserve_line_breaks: false,
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -75,6 +78,12 @@ impl Raw {
     /// Set the actual source shift when the live leaf also covers an adjacent blank row.
     pub fn with_source_delta(mut self, delta: isize) -> Self {
         self.source_delta = delta;
+        self
+    }
+
+    /// Whether ordinary single newlines render as visible breaks when revealing prose.
+    pub fn with_preserve_line_breaks(mut self, preserve: bool) -> Self {
+        self.preserve_line_breaks = preserve;
         self
     }
 
@@ -265,8 +274,13 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
     };
     let at = (caret <= content).then_some(caret);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut blocks =
-        plinth_markdown::reveal::reveal_blocks(&text[..content], at, preedit, leading_quote);
+    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_line_breaks(
+        &text[..content],
+        at,
+        preedit,
+        leading_quote,
+        raw.preserve_line_breaks,
+    );
     for block in &mut blocks {
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
             inline.source = start;
