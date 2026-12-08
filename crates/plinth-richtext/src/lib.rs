@@ -55,6 +55,7 @@ pub use selection::{
 };
 pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
-    row_affinity, vertical_move_target, visible_position,
+    horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
+    settle_caret_target, vertical_move_target, visible_position,
 };
 pub use table::{TableBar, TableColResize, TableHandleDrag, TableHit, TableHover, TableSelection};

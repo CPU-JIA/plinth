@@ -23,12 +23,23 @@ struct DocCursor<D> {
 /// 导航与点击瞬态记忆：竖直目标横坐标、折行行尾归属与单击锚点抑制。
 #[derive(Debug, Default, Clone, Copy)]
 struct NavMemory {
-    /// ↑↓ 移动的目标横坐标（相对内容左边）与对应字符位置。
-    goal: Option<(f32, CharOffset)>,
+    /// ↑↓ 移动的目标横坐标（相对内容左边）、对应字符位置与文档版本号。
+    goal: Option<(f32, CharOffset, u64)>,
     /// 折行处光标位于上一显示行末尾的归属标记 `(char_pos, revision)`。
     upstream_line_end: Option<(CharOffset, u64)>,
     /// 最近一次单击落点（原文字节偏移），用于抑制单击当帧的滚动锚定。
     pending_click_anchor: Option<ByteOffset>,
+}
+
+/// 最近一次有效单击快照（带文档与版本号约束），防止双击期间因标记展开引起落点漂移。
+#[derive(Debug, Clone, Copy)]
+struct LastClick<D> {
+    document: D,
+    revision: u64,
+    at: web_time::Instant,
+    x: f32,
+    y: f32,
+    source: ByteOffset,
 }
 
 impl NavMemory {
@@ -76,6 +87,8 @@ pub struct LiveState<D> {
     gesture_selection: Option<(D, u64, Selection, CharRange)>,
     /// 导航与点击瞬态记忆。
     nav: NavMemory,
+    /// 最近一次单击的防漂移记录。
+    last_click: Option<LastClick<D>>,
     /// 互斥的编辑瞬态（空段收回 / 表格工具版本标记）。
     transient: EditTransient<D>,
 }
@@ -89,6 +102,7 @@ impl<D> Default for LiveState<D> {
             gesture_reveal_lock: None,
             gesture_selection: None,
             nav: NavMemory::default(),
+            last_click: None,
             transient: EditTransient::None,
         }
     }
@@ -101,6 +115,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.gesture_reveal_lock = None;
         self.gesture_selection = None;
         self.nav.clear();
+        self.last_click = None;
         self.transient = EditTransient::None;
     }
 
@@ -112,6 +127,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.gesture_reveal_lock = None;
         self.gesture_selection = None;
         self.nav.clear();
+        self.last_click = None;
         self.transient = EditTransient::None;
     }
 
@@ -165,7 +181,7 @@ impl<D: Copy + Eq> LiveState<D> {
         goal: f32,
     ) {
         self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
-        self.nav.goal = Some((goal, CharOffset(pos)));
+        self.nav.goal = Some((goal, CharOffset(pos), revision));
         self.nav.pending_click_anchor = None;
         if matches!(
             self.transient,
@@ -174,6 +190,72 @@ impl<D: Copy + Eq> LiveState<D> {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
+    }
+
+    /// 解析单/双/三击的落点原文偏移：同文档同版本下在 500ms 与容差半径内的双击
+    /// 沿用初次单击的源码字节位置，避免语法标记展开后第二次点击位置发生漂移。
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_click_source(
+        &mut self,
+        doc: D,
+        revision: u64,
+        count: u8,
+        x: f32,
+        y: f32,
+        source: usize,
+        slop: f32,
+        max_bytes: usize,
+    ) -> usize {
+        self.resolve_click_source_at(
+            doc,
+            revision,
+            count,
+            x,
+            y,
+            source,
+            slop,
+            max_bytes,
+            web_time::Instant::now(),
+        )
+    }
+
+    /// 供无头单测显式传入时间戳的 [`Self::resolve_click_source`] 变体。
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_click_source_at(
+        &mut self,
+        doc: D,
+        revision: u64,
+        count: u8,
+        x: f32,
+        y: f32,
+        source: usize,
+        slop: f32,
+        max_bytes: usize,
+        now: web_time::Instant,
+    ) -> usize {
+        if count == 1 {
+            self.last_click = Some(LastClick {
+                document: doc,
+                revision,
+                at: now,
+                x,
+                y,
+                source: ByteOffset(source),
+            });
+            return source;
+        }
+        if count == 2
+            && let Some(prev) = self.last_click
+            && prev.document == doc
+            && prev.revision == revision
+            && now.saturating_duration_since(prev.at) <= std::time::Duration::from_millis(500)
+            && (x - prev.x).hypot(y - prev.y) <= slop
+            && prev.source.0 <= max_bytes
+        {
+            return prev.source.0;
+        }
+        self.last_click = None;
+        source
     }
 
     /// 记录单击落点与折行行尾归属，清除互斥编辑瞬态，同时标记文档进入实时编辑态。
@@ -305,10 +387,10 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.upstream_line_end == Some((CharOffset(head), revision))
     }
 
-    /// 计算本次竖直移动应沿用的目标横坐标。
-    pub fn goal_x_for(&self, head: usize, fallback_x: f32) -> f32 {
+    /// 计算本次竖直移动应沿用的目标横坐标（匹配当前字符位置与文档版本号）。
+    pub fn goal_x_for(&self, head: usize, revision: u64, fallback_x: f32) -> f32 {
         match self.nav.goal {
-            Some((goal, at)) if at.0 == head => goal,
+            Some((goal, at, rev)) if at.0 == head && rev == revision => goal,
             _ => fallback_x,
         }
     }
@@ -323,6 +405,7 @@ impl<D: Copy + Eq> LiveState<D> {
         if self.editing != doc {
             self.transient = EditTransient::None;
             self.nav.clear();
+            self.last_click = None;
         }
         self.editing = doc;
     }
@@ -642,6 +725,122 @@ pub fn vertical_move_target(
     }
 }
 
+/// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
+#[allow(clippy::too_many_arguments)]
+pub fn horizontal_move_target(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    laid: Option<&Laid>,
+    fresh: bool,
+    selection: Selection,
+    right: bool,
+    extend: bool,
+    body_start: usize,
+) -> Option<usize> {
+    if !selection.is_empty() && !extend {
+        return None;
+    }
+    let next = if right {
+        plinth_core::movement::next_grapheme(rope, selection.head)
+    } else {
+        plinth_core::movement::prev_grapheme(rope, selection.head)
+    };
+    let target = visible_position(rope, parsed, laid, fresh, next, right, body_start);
+    (target != next && next != selection.head).then_some(target)
+}
+
+/// 在常规移动命令执行后，将落入隐藏块前缀或分隔行中的光标吸附到移动方向上的最近可见位置。
+pub fn settle_caret_target(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    laid: Option<&Laid>,
+    fresh: bool,
+    before: usize,
+    selection: Selection,
+    body_start: usize,
+) -> Option<Selection> {
+    if selection.head == before {
+        return None;
+    }
+    let head = visible_position(
+        rope,
+        parsed,
+        laid,
+        fresh,
+        selection.head,
+        selection.head > before,
+        body_start,
+    );
+    if head == selection.head {
+        return None;
+    }
+    let anchor = if selection.is_empty() {
+        head
+    } else {
+        selection.anchor
+    };
+    Some(Selection::new(anchor, head))
+}
+
+/// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
+#[allow(clippy::too_many_arguments)]
+pub fn line_edge_target(
+    rope: &Rope,
+    laid: &Laid,
+    area_y: f32,
+    area_w: f32,
+    scroll: f32,
+    source: usize,
+    upstream: bool,
+    end: bool,
+) -> Option<(usize, bool)> {
+    let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
+    let (col_left, col_right) = laid.column_bounds();
+    let x = if end {
+        col_right + area_w
+    } else {
+        col_left - area_w
+    };
+    let screen_top = area_y - scroll;
+    let sy = screen_top + y + h / 2.0;
+    let found = laid.source_at(area_y, scroll, x, sy)?;
+    let wrapped = end && row_affinity(laid, found, sy - screen_top);
+    let pos = plinth_core::movement::snap_rope_to_grapheme(
+        rope,
+        rope.byte_to_char(found.min(rope.len_bytes())),
+    );
+    Some((pos, wrapped))
+}
+
+/// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。
+///
+/// 在首行继续向上（`moved == None && !down`）时通过 [`visible_position`] 越过首行隐藏块前缀。
+pub fn resolve_vertical_position(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    laid: Option<&Laid>,
+    fresh: bool,
+    moved: Option<(usize, bool)>,
+    down: bool,
+    body_start: usize,
+) -> (usize, bool) {
+    match moved {
+        Some((source, upstream)) => {
+            let pos = plinth_core::movement::snap_rope_to_grapheme(
+                rope,
+                rope.byte_to_char(source.min(rope.len_bytes())),
+            )
+            .max(body_start);
+            (pos, upstream)
+        }
+        None if down => (rope.len_chars().max(body_start), false),
+        None => (
+            visible_position(rope, parsed, laid, fresh, body_start, true, body_start),
+            false,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,7 +919,7 @@ mod tests {
         state.reset_doc();
         assert_eq!(state.layout_caret_for(1, 3), None);
         assert!(!state.is_upstream(12, 3));
-        assert_eq!(state.goal_x_for(12, 10.0), 10.0);
+        assert_eq!(state.goal_x_for(12, 3, 10.0), 10.0);
         assert_eq!(
             state.matching_empty_paragraph(1, 3, Selection::point(12), false),
             None
@@ -825,6 +1024,107 @@ mod tests {
             follow_caret_scroll(390.0, 20.0, 0.0, 400.0, false, false),
             Some(ScrollFollow::Jump(10.0))
         );
+    }
+
+    #[test]
+    fn resolve_click_source_guards_document_revision_time_slop_and_count() {
+        let mut state: LiveState<u64> = LiveState::default();
+        let t0 = web_time::Instant::now();
+        assert_eq!(
+            state.resolve_click_source_at(1, 10, 1, 50.0, 60.0, 18, 5.0, 100, t0),
+            18
+        );
+        // 同文档同版本 500ms 且容差内双击 -> 沿用初次单击偏移。
+        assert_eq!(
+            state.resolve_click_source_at(
+                1,
+                10,
+                2,
+                53.0,
+                62.0,
+                24,
+                5.0,
+                100,
+                t0 + std::time::Duration::from_millis(200),
+            ),
+            18
+        );
+        // 版本号变化后不得复用旧偏移，避免文本变更导致双击错位。
+        assert_eq!(
+            state.resolve_click_source_at(
+                1,
+                11,
+                2,
+                51.0,
+                60.0,
+                24,
+                5.0,
+                100,
+                t0 + std::time::Duration::from_millis(250),
+            ),
+            24
+        );
+        // 超出 500ms、超出半径或三击均回退当前命中位置并清缓存。
+        assert_eq!(
+            state.resolve_click_source_at(1, 11, 1, 10.0, 10.0, 5, 5.0, 100, t0),
+            5
+        );
+        assert_eq!(
+            state.resolve_click_source_at(
+                1,
+                11,
+                2,
+                10.0,
+                10.0,
+                9,
+                5.0,
+                100,
+                t0 + std::time::Duration::from_millis(501),
+            ),
+            9
+        );
+    }
+
+    #[test]
+    fn goal_x_and_caret_navigation_helpers_guard_revision_and_hidden_prefixes() {
+        let mut state: LiveState<u64> = LiveState::default();
+        state.finish_vertical_move(Some(1), true, 12, 3, 180.0);
+        assert_eq!(state.goal_x_for(12, 3, 10.0), 180.0);
+        // 同字符偏移但版本号变化时不再沿用旧目标横坐标。
+        assert_eq!(state.goal_x_for(12, 4, 10.0), 10.0);
+
+        let text = "- 第一项\n\n第二段\n";
+        let rope = Rope::from_str(text);
+        let parsed = markdown::parse(text);
+
+        // 首行列表标记内向上到达文档顶时，落在正文开头而非隐藏的 `- ` 内。
+        assert_eq!(
+            resolve_vertical_position(&rope, Some(&parsed), None, true, None, false, 0),
+            (2, false)
+        );
+        assert_eq!(
+            resolve_vertical_position(&rope, Some(&parsed), None, true, None, true, 0),
+            (rope.len_chars(), false)
+        );
+
+        // 水平左移跨过隐藏的 `- ` 前缀或块间空行时返回跳过后的目标。
+        let body_char = rope.line_to_char(2);
+        let after_sep = horizontal_move_target(
+            &rope,
+            Some(&parsed),
+            None,
+            true,
+            Selection::point(body_char),
+            false,
+            false,
+            0,
+        );
+        assert_eq!(after_sep, Some(line_end(&rope, 0)));
+
+        // settle_caret_target 在移动落入 `- ` 前缀内部时自动修正到正文开头。
+        let settled =
+            settle_caret_target(&rope, Some(&parsed), None, true, 0, Selection::point(1), 0);
+        assert_eq!(settled, Some(Selection::point(2)));
     }
 }
 
