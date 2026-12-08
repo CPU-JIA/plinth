@@ -1,4 +1,4 @@
-//! 文件里写的 HTML：按 GFM 中 README 的常见用法识别一部分标签（见 [`crate::markdown`] 的说明），
+//! 文件里写的 HTML：按 GFM 中 README 的常见用法识别一部分标签（见 [`crate`] 的说明），
 //! 其余标签移除，只保留文字。
 
 use pulldown_cmark::TagEnd;
@@ -466,7 +466,7 @@ fn collapse(text: &str) -> String {
 ///
 /// 只收常用于正文排版的一部分（引号、破折号、空格、常用符号），名字依据 HTML 标准的命名
 /// 字符引用表。
-pub(crate) fn named_entity(name: &str) -> Option<char> {
+pub fn named_entity(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',
         "lt" => '<',

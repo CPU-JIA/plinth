@@ -8,7 +8,7 @@
 //! 由此保证按第 1 次撤销只退回自动转换、保留用户原始输入；按第 2 次撤销才撤回原始输入。
 
 use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
-use plinth_preview::markdown::{
+use plinth_markdown::{
     cells,
     enter::{self, Fence},
 };
@@ -499,7 +499,7 @@ pub fn plan_inline_pair_skip(
 mod tests {
     use super::*;
     use plinth_core::History;
-    use plinth_preview::markdown;
+    use plinth_markdown as markdown;
 
     use crate::mapping::SourceBridge;
 

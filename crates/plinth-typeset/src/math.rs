@@ -7,7 +7,7 @@
 //!
 //! 坐标和尺寸都是逻辑像素。
 
-use plinth_preview::markdown::math::{self, Accent, Arrow, Class, Font, Grid, Node};
+use plinth_markdown::math::{self, Accent, Arrow, Class, Font, Grid, Node};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 
 use super::Item;

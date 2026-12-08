@@ -70,7 +70,7 @@ impl ClosingEdge {
         let mut edge = Self::default();
         let mut depth = 0;
         let mut container = false;
-        for (event, range) in Parser::new_ext(text, crate::markdown_options()).into_offset_iter() {
+        for (event, range) in Parser::new_ext(text, crate::options()).into_offset_iter() {
             match event {
                 Event::Start(tag) => {
                     if depth == 0 {
@@ -96,9 +96,7 @@ impl ClosingEdge {
         }
         // The parser treats an unfinished display-math opener as ordinary text.
         if edge.fence.is_none() && !container {
-            let fence_ranges: Vec<_> = crate::markdown::code_fences(text)
-                .map(|fence| fence.source)
-                .collect();
+            let fence_ranges: Vec<_> = crate::code_fences(text).map(|fence| fence.source).collect();
             let mut math = None;
             let mut line_start = 0;
             for raw_line in text.split_inclusive('\n') {

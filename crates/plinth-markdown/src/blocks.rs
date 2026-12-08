@@ -922,7 +922,7 @@ fn minimal_diff(old: &str, new: &str) -> (Range<usize>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markdown::parse;
+    use crate::parse;
 
     fn apply_plan(source: &str, range: Range<usize>, rep: &str) -> String {
         let mut out = source.to_owned();

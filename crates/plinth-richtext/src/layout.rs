@@ -112,7 +112,7 @@ impl Laid {
     pub fn build(
         input: LayoutInput<'_>,
         frame: &mut Frame<'_>,
-        parsed: &plinth_preview::markdown::Markdown,
+        parsed: &plinth_markdown::Markdown,
         key: Key,
         source: usize,
         live: Option<&LiveLeaf>,
@@ -498,7 +498,7 @@ impl Laid {
         &mut self,
         input: LayoutInput<'_>,
         frame: &mut Frame<'_>,
-        parsed: &plinth_preview::markdown::Markdown,
+        parsed: &plinth_markdown::Markdown,
         live: Option<&LiveLeaf>,
         near: Near,
     ) -> Vec<(PathBuf, String)> {
@@ -598,7 +598,7 @@ impl Laid {
         &mut self,
         input: LayoutInput<'_>,
         frame: &mut Frame<'_>,
-        parsed: &plinth_preview::markdown::Markdown,
+        parsed: &plinth_markdown::Markdown,
         source: usize,
         live: Option<&LiveLeaf>,
         near: Near,

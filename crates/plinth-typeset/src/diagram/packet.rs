@@ -1,6 +1,6 @@
 //! 数据包结构图（`packet-beta`）：固定 32 位宽度报文行、跨行自动切分与位偏移标尺。
 
-use plinth_preview::markdown::mermaid::Packet;
+use plinth_markdown::mermaid::Packet;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};

@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use plinth_preview::markdown::{Align, Block, Inline, Item as ListItem};
+use plinth_markdown::{Align, Block, Inline, Item as ListItem};
 use plinth_render::Rect;
 
 use super::block::{

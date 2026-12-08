@@ -41,7 +41,7 @@ pub struct NoteLink {
 pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
     let mut image_depth = 0;
     let mut pending: Option<NoteLink> = None;
-    events(text, crate::markdown_options()).filter_map(move |(event, source)| match event {
+    events(text, crate::options()).filter_map(move |(event, source)| match event {
         Event::Start(Tag::Image { .. }) => {
             image_depth += 1;
             None
@@ -90,7 +90,7 @@ pub(crate) fn events(
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     let mut toc = false;
     let mut skip_link = false;
-    crate::markdown::source_events(text, options).filter_map(move |(event, range)| match event {
+    crate::source_events(text, options).filter_map(move |(event, range)| match event {
         Event::Start(Tag::Paragraph) => {
             toc = text[range.clone()].trim().eq_ignore_ascii_case("[[TOC]]");
             Some((event, range))

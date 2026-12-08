@@ -1,11 +1,11 @@
-//! mermaid 图的布局与绘制；解析见 `plinth_preview::markdown::mermaid`。
+//! mermaid 图的布局与绘制；解析见 `plinth_markdown::mermaid`。
 //!
 //! 配色由预览的背景色和正文颜色按比例混合得出（见 `Look`）。流程图采用分层布局：去除环后按最长
 //! 路径分层，跨层的连线插入虚节点，连线文字占用其中一个虚节点；逐层按邻居的平均位置排序以减少
 //! 交叉，再按邻居对齐确定横坐标。时序图、饼图见子模块。坐标单位均为逻辑像素。
 
-use plinth_preview::markdown::mermaid::{self, Diagram, Dir, Edge, Flow, Head, Line, Shape};
-use plinth_preview::markdown::{Align, Inline, Run, Style};
+use plinth_markdown::mermaid::{self, Diagram, Dir, Edge, Flow, Head, Line, Shape};
+use plinth_markdown::{Align, Inline, Run, Style};
 use plinth_render::{Color, FontKind, Rect, Stroke};
 
 use super::math::polyline;
