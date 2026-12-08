@@ -422,3 +422,31 @@ workspace-notebook-time-days = { $count } 天前
 properties-copy-yaml = 复制为 YAML 代码块
 properties-paste-yaml = 粘贴 YAML 代码块
 properties-conversion-resets = 需要重置值
+
+workspace-reload-all-detail = 有 { $count } 个文件包含未保存的修改。重新加载会放弃这些修改。
+workspace-reload-all-discard = 放弃修改并重新加载
+workspace-save-all-conflicts = 有 { $count } 个文件存在磁盘冲突，请处理冲突后再保存。
+
+workspace-picker-path-not-found = 该路径下没有文件
+
+menu-open-default-app = 使用默认应用打开
+
+menu-copy-image-pixels = 复制图片内容
+menu-copy-link-text = 复制链接文字
+menu-copy-link-address = 复制链接地址
+menu-image-pixels-copied = 已复制图片
+menu-copy-image-failed = 无法复制图片
+
+menu-copy-folder-prompt = 合并复制目录内容
+workspace-prompt-no-files = 这个目录没有符合条件的文本文件
+workspace-prompt-copied = 已复制 { $count } 个文本文件
+workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达到复制上限
+
+workspace-tree-modified-order = 按修改时间从新到旧
+
+workspace-notice-source-workspace = 工作区
+workspace-notice-source-editor = 编辑器
+workspace-notice-source-preview = 预览
+workspace-notice-source-terminal = 终端
+workspace-notice-source-settings = 设置
+workspace-notice-history-empty = 暂无通知

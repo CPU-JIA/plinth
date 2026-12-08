@@ -511,6 +511,10 @@ impl App {
             | UserEvent::Replaced
             | UserEvent::Wrapped) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
+            UserEvent::ReloadFiles(files) => self.reload_files(files),
+            UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
@@ -604,6 +608,7 @@ impl App {
     /// 返回本窗口下一次唤醒的时刻；无需唤醒时返回 `None`。应用层取各窗口中最早的时刻（见
     /// [`crate::plinth`]）。窗口何时退出由应用层决定，本窗口只设置 `Closing::quit_requested`。
     pub(crate) fn tick(&mut self) -> Option<Instant> {
+        self.advance_save_all();
         let now = Instant::now();
         self.track_navigation();
 

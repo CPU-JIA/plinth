@@ -8,6 +8,49 @@ use super::*;
 const RECENT_IMAGE_SLOTS: usize = 12;
 const RECENT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
+impl App {
+    pub(in crate::app) fn copy_image_pixels(&mut self, path: PathBuf) {
+        let embedded = self.preview.markdown.images.embedded.get(&path).cloned();
+        let proxy = self.link.proxy.clone();
+        let read = move || {
+            let picture = if let Some(bytes) = embedded {
+                plinth_preview::image::load_bytes(&bytes)
+            } else {
+                plinth_preview::image::load(&path)
+            }?;
+            let pixels = match picture.source {
+                plinth_preview::image::Source::Raster(pixels) => pixels,
+                plinth_preview::image::Source::Vector(drawing) => {
+                    let scale = (2560.0 / picture.width.max(picture.height).max(1) as f32).min(1.0);
+                    let dimension = |value| (value as f32 * scale).round().max(1.0) as u32;
+                    drawing.render(dimension(picture.width), dimension(picture.height))
+                }
+            };
+            Ok(pixels)
+        };
+        if let Some(proxy) = proxy {
+            plinth_editor::background::spawn(move || {
+                let _ = proxy.send_event(UserEvent::CopiedImage(read()));
+            });
+        } else {
+            self.finish_copy_image(read());
+        }
+    }
+
+    pub(in crate::app) fn finish_copy_image(&mut self, pixels: Result<Pixels, String>) {
+        match pixels {
+            Ok(pixels) => {
+                if self.clipboard.set_pixels(pixels) {
+                    self.flash(t!("menu-image-pixels-copied"));
+                } else {
+                    self.flash(t!("menu-copy-image-failed"));
+                }
+            }
+            Err(_) => self.flash(t!("menu-copy-image-failed")),
+        }
+    }
+}
+
 struct CachedImage {
     path: PathBuf,
     url: String,

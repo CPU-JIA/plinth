@@ -57,6 +57,8 @@ pub struct Markdown {
     pub leaves: Vec<LeafRange>,
     /// 原文的字节数：与当前文档的长度相比，得出解析之后又改了多少。
     pub len: usize,
+    /// Ordinary newlines are laid out as visible breaks.
+    pub(super) preserve_line_breaks: bool,
     /// 原文是否包含非脚注的链接引用定义（`[id]: url`），用于决定是否可安全局部增量重解析。
     pub has_link_defs: bool,
     /// 非脚注链接引用定义（`[id]: url`）所在原文行的字节范围，用于局部重解析时仅在命中时回退。
@@ -84,10 +86,18 @@ impl Markdown {
     ///
     /// 用于把断链校验等诊断信息统一接入非侵入式装饰层。
     pub fn links_with_ranges(&self) -> Vec<(Range<usize>, &str)> {
+        self.links_with_text()
+            .into_iter()
+            .map(|(range, target, _)| (range, target))
+            .collect()
+    }
+
+    /// Source range, destination and visible text for each body link.
+    pub fn links_with_text(&self) -> Vec<(Range<usize>, &str, &str)> {
         fn collect_inline<'a>(
             inline: &'a Inline,
             block_start: usize,
-            out: &mut Vec<(Range<usize>, &'a str)>,
+            out: &mut Vec<(Range<usize>, &'a str, &'a str)>,
         ) {
             if inline.links.is_empty() || inline.map.is_empty() {
                 return;
@@ -96,13 +106,13 @@ impl Markdown {
             let mut run_start = 0usize;
             let mut active: Option<(u16, usize, usize)> = None;
             let flush = |active: Option<(u16, usize, usize)>,
-                         out: &mut Vec<(Range<usize>, &'a str)>| {
+                         out: &mut Vec<(Range<usize>, &'a str, &'a str)>| {
                 if let Some((link, from, to)) = active
                     && let Some(url) = inline.links.get(link.saturating_sub(1) as usize)
                     && let (Some(a), Some(b)) = (inline.map.source(from), inline.map.source_end(to))
                     && a < b
                 {
-                    out.push((base + a..base + b, url.as_str()));
+                    out.push((base + a..base + b, url.as_str(), &inline.text[from..to]));
                 }
             };
             for run in &inline.runs {
@@ -129,7 +139,7 @@ impl Markdown {
         fn collect_block<'a>(
             block: &'a Block,
             block_start: usize,
-            out: &mut Vec<(Range<usize>, &'a str)>,
+            out: &mut Vec<(Range<usize>, &'a str, &'a str)>,
         ) {
             match block {
                 Block::Paragraph(inline) | Block::Heading(_, inline) => {
@@ -438,6 +448,8 @@ impl Style {
     ///
     /// 可编辑的预览中，光标所在段落内光标接触到的元素显示其标记，以次要色排版（见 [`super::reveal`]）。
     pub const SYNTAX: u16 = 1 << 11;
+    /// Text inserted by the platform IME before it is committed.
+    pub const PREEDIT: u16 = 1 << 12;
 
     /// 是否带有标志 `flag`。
     pub fn has(self, flag: u16) -> bool {

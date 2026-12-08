@@ -465,3 +465,14 @@ fn extreme_packet_gantt_and_flowchart_inputs_are_bounded() {
     assert_eq!(flow.edges.len(), 1);
     assert!(flow.edges[0].span <= 16);
 }
+
+#[test]
+fn flowchart_keeps_unspaced_edge_labels_and_quoted_arrows() {
+    let Some(Diagram::Flow(flow)) =
+        parse("flowchart LR\nA--step-1-->B==k=1==>C-.驳回.->D\nD--\"a --> b\"-->E")
+    else {
+        panic!("expected a flowchart");
+    };
+    let labels: Vec<_> = flow.edges.iter().map(|edge| edge.label.as_str()).collect();
+    assert_eq!(labels, ["step-1", "k=1", "驳回", "a --> b"]);
+}
