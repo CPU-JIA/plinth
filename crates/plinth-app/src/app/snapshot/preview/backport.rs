@@ -632,3 +632,257 @@ fn ordered_list_marker_live_edit_does_not_duplicate_margin_marker() {
     assert_eq!(shown.matches("2.").count(), 1, "{shown:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[inline(never)]
+fn tab_switch_preserves_live_selection_and_editing_state() {
+    let dir = sample_folder("ch03-tab-switch");
+    let path_a = dir.join("doc_a.md");
+    let path_b = dir.join("doc_b.md");
+    std::fs::write(&path_a, "# Doc A\n\nSelect alpha phrase here.\n").unwrap();
+    std::fs::write(&path_b, "# Doc B\n\nSecond document body.\n").unwrap();
+
+    let mut app = app_with(&path_a, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let doc_a_id = app.editor.active().unwrap().id;
+    let shown_a = app.preview.markdown.full_text().unwrap();
+    let ch_a = shown_a[..shown_a.find("alpha").unwrap()].chars().count();
+    let pt_a = point_of(&app, ch_a);
+    super::click(&mut app, pt_a);
+    for _ in 0..5 {
+        app.run(plinth_editor::Command::MoveRight {
+            extend: true,
+            word: false,
+        });
+    }
+    paint(&mut app);
+    let sel_a = app.editor.active().unwrap().selection;
+    assert!(!sel_a.is_empty());
+
+    app.open_path(&path_b);
+    settle(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let shown_b = app.preview.markdown.full_text().unwrap();
+    let ch_b = shown_b[..shown_b.find("Second").unwrap()].chars().count();
+    let pt_b = point_of(&app, ch_b);
+    super::click(&mut app, pt_b);
+    settle(&mut app);
+
+    let idx_a = app.editor.index_of(doc_a_id).unwrap();
+    app.activate_tab(idx_a);
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert!(app.live_caret_shown());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn window_blur_hides_live_caret_and_keeps_selection_visible() {
+    let (mut app, dir) = live_doc("ch03-window-blur", "# Title\n\nParagraph with some text.\n");
+    let shown = app.preview.markdown.full_text().unwrap();
+    let ch = shown[..shown.find("Paragraph").unwrap()].chars().count();
+    let pt = point_of(&app, ch);
+    super::click(&mut app, pt);
+    app.window.focused = true;
+    app.blink.visible = true;
+    paint(&mut app);
+
+    let renderer = app.frame.renderer.take().unwrap();
+    let focused_pixels = renderer.image().unwrap().pixels.clone();
+    app.frame.renderer = Some(renderer);
+
+    app.window.focused = false;
+    paint(&mut app);
+    let renderer = app.frame.renderer.take().unwrap();
+    let blurred_pixels = renderer.image().unwrap().pixels.clone();
+    app.frame.renderer = Some(renderer);
+    assert_ne!(focused_pixels, blurred_pixels);
+
+    // Unfocused non-empty selection remains rendered even when window.focused == false
+    app.run(plinth_editor::Command::MoveRight {
+        extend: true,
+        word: false,
+    });
+    paint(&mut app);
+    let sel_only = app
+        .frame
+        .renderer
+        .take()
+        .unwrap()
+        .image()
+        .unwrap()
+        .pixels
+        .clone();
+    assert_ne!(sel_only, blurred_pixels);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn check_disk_reloads_modified_local_images() {
+    let dir = sample_folder("ch03-disk-img");
+    let png = dir.join("pic.png");
+    let mut red = plinth_render::Image {
+        width: 16,
+        height: 16,
+        pixels: vec![0xffff_0000; 16 * 16],
+    };
+    write_png(&png, &red).unwrap();
+    let md = dir.join("doc.md");
+    std::fs::write(&md, "text\n\n![pic](pic.png)\n").unwrap();
+
+    let mut app = app_with(&md, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let canon = plinth_editor::canonical_path(&png);
+    let first_px = match app.preview.markdown.images.get(&canon) {
+        Some(crate::app::preview::markdown::ImageSlot::Ready { pixels, .. }) => pixels
+            .first()
+            .and_then(|p| p.rgba.get(..4).map(|s| s.to_vec())),
+        _ => None,
+    };
+    assert_eq!(first_px, Some(vec![255, 0, 0, 255]));
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    red.pixels.fill(0xff00_ff00);
+    let green_path = dir.join("pic_new.png");
+    write_png(&green_path, &red).unwrap();
+    std::fs::rename(&green_path, &png).unwrap();
+
+    app.check_disk();
+    settle(&mut app);
+    let updated_px = match app.preview.markdown.images.get(&canon) {
+        Some(crate::app::preview::markdown::ImageSlot::Ready { pixels, .. }) => pixels
+            .first()
+            .and_then(|p| p.rgba.get(..4).map(|s| s.to_vec())),
+        _ => None,
+    };
+    assert_eq!(updated_px, Some(vec![0, 255, 0, 255]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn untitled_doc_renders_abs_and_data_images_and_missing_image_badge() {
+    let dir = sample_folder("ch03-untitled-and-data");
+    let png = dir.join("sample.png");
+    let red = plinth_render::Image {
+        width: 16,
+        height: 16,
+        pixels: vec![0xffff_0000; 16 * 16],
+    };
+    write_png(&png, &red).unwrap();
+    let b64_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    let mut app = blank_app(false);
+    app.new_tab();
+    let md = format!(
+        "![abs]({})\n\n![b64]({b64_png})\n\n![missing](/nonexistent/path/bad.png)\n",
+        png.display()
+    );
+    app.run(plinth_editor::Command::Insert(md));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let ready_count = app
+        .preview
+        .markdown
+        .images
+        .iter()
+        .filter(|(_, slot)| matches!(slot, crate::app::preview::markdown::ImageSlot::Ready { .. }))
+        .count();
+    let failed_count = app
+        .preview
+        .markdown
+        .images
+        .iter()
+        .filter(|(_, slot)| matches!(slot, crate::app::preview::markdown::ImageSlot::Failed))
+        .count();
+    assert_eq!(ready_count, 2);
+    assert_eq!(failed_count, 1);
+
+    // Failed image renders inside a distinct pill (contains an Item::Fill + Item::Path around "missing")
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let failed_block = laid.block_at(2).unwrap();
+    assert!(
+        failed_block
+            .items()
+            .iter()
+            .any(|i| matches!(i, plinth_typeset::Item::Fill { .. }))
+    );
+    assert!(
+        failed_block
+            .items()
+            .iter()
+            .any(|i| matches!(i, plinth_typeset::Item::Path { .. }))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn clearing_heading_text_keeps_heading_caret_and_line_height() {
+    use plinth_editor::Command;
+    let (mut app, dir) = live_doc("ch03-empty-heading-h", "# Top\n\n## 标题Title\n\nafter\n");
+    put_caret(&mut app, "标题Title", true);
+    paint(&mut app);
+    let s_before = app.live_caret_source().unwrap();
+    let (_, _, h_before) = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(s_before)
+        .unwrap();
+    let tops_before: Vec<f32> = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .iter_blocks()
+        .map(|(_, t, _)| t)
+        .collect();
+
+    for _ in 0.."标题Title".chars().count() {
+        app.run(Command::Backspace { word: false });
+        settle(&mut app);
+    }
+    let s_after = app.live_caret_source().unwrap();
+    let (_, _, h_after) = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(s_after)
+        .unwrap();
+    let tops_after: Vec<f32> = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .iter_blocks()
+        .map(|(_, t, _)| t)
+        .collect();
+    assert!(
+        (h_before - h_after).abs() < 0.5,
+        "heading caret collapsed: before={h_before} after={h_after}"
+    );
+    assert!(
+        (tops_before.last().unwrap() - tops_after.last().unwrap()).abs() < 0.5,
+        "after block shifted: before={tops_before:?} after={tops_after:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

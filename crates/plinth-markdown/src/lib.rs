@@ -706,7 +706,14 @@ impl Builder<'_> {
                 }
                 _ if matches!(level, 1 | 2)
                     && self.split_transient_setext_heading(level, &mut inline) => {}
-                _ => self.push_block(Block::Heading(level, inline)),
+                _ => {
+                    if inline.map.is_empty()
+                        && let Some(range) = &self.leaf
+                    {
+                        inline.source = range.start;
+                    }
+                    self.push_block(Block::Heading(level, inline));
+                }
             },
             Leaf::Summary => match self.stack.last_mut() {
                 Some(Container::Details(_, summary, _)) => *summary = Some(inline),

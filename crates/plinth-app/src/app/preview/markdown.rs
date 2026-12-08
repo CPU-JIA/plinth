@@ -348,6 +348,7 @@ impl Default for MarkdownPreview {
 impl MarkdownPreview {
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
+        self.session.live.forget_doc(id);
         self.link_sources
             .retain(|target, source| *target != id && *source != id);
         self.scrolls.remove(&id);

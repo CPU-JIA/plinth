@@ -1415,6 +1415,7 @@ impl App {
     /// `⌘P` 的文件表在下次使用时于后台重新遍历。
     pub(in crate::app) fn check_disk(&mut self) {
         self.sync_documents(|_| true);
+        self.preview.markdown.images.evict_changed_local();
         let live = self
             .disk
             .watcher

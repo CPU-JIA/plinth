@@ -79,6 +79,8 @@ enum EditTransient<D> {
 pub struct LiveState<D> {
     /// 已进入编辑态的文档（光标所在块显示原文）。
     editing: Option<D>,
+    /// 曾经进入实时编辑态的文档集合（切走再切回同一标签页时恢复编辑态与选区呈现）。
+    editing_docs: Vec<D>,
     /// 上一帧跟踪的文档、光标原文位置与版本号。
     followed: Option<DocCursor<D>>,
     /// 最近一次用于单光标排版的位置，拖选和键盘扩选时继续使用。
@@ -97,6 +99,7 @@ impl<D> Default for LiveState<D> {
     fn default() -> Self {
         Self {
             editing: None,
+            editing_docs: Vec::new(),
             followed: None,
             layout_caret: None,
             gesture_reveal_lock: None,
@@ -122,6 +125,7 @@ impl<D: Copy + Eq> LiveState<D> {
     /// 离开预览模式时清除全部编辑态、跟随记录与瞬态记忆。
     pub fn leave_mode(&mut self) {
         self.editing = None;
+        self.editing_docs.clear();
         self.followed = None;
         self.layout_caret = None;
         self.gesture_reveal_lock = None;
@@ -129,6 +133,39 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.clear();
         self.last_click = None;
         self.transient = EditTransient::None;
+    }
+
+    /// 单个文档离开实时预览模式时仅清除该文档的编辑态记忆及当前视图瞬态。
+    pub fn leave_doc_mode(&mut self, doc: D) {
+        self.editing_docs.retain(|d| *d != doc);
+        self.editing = None;
+        self.followed = None;
+        self.layout_caret = None;
+        self.gesture_reveal_lock = None;
+        self.gesture_selection = None;
+        self.nav.clear();
+        self.last_click = None;
+        self.transient = EditTransient::None;
+    }
+
+    fn remember_editing_doc(&mut self, doc: Option<D>) {
+        if let Some(doc) = doc {
+            if let Some(pos) = self.editing_docs.iter().position(|d| *d == doc) {
+                self.editing_docs.remove(pos);
+            }
+            self.editing_docs.push(doc);
+            if self.editing_docs.len() > 64 {
+                self.editing_docs.remove(0);
+            }
+        }
+    }
+
+    /// 清除已关闭文档的编辑态记忆。
+    pub fn forget_doc(&mut self, doc: D) {
+        self.editing_docs.retain(|d| *d != doc);
+        if self.editing == Some(doc) {
+            self.editing = None;
+        }
     }
 
     /// 清除竖直移动目标列、折行行尾归属与单击锚点抑制。
@@ -144,6 +181,7 @@ impl<D: Copy + Eq> LiveState<D> {
             self.nav.upstream_line_end = None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 记录水平/拖动移动后的折行行尾归属。
@@ -169,6 +207,7 @@ impl<D: Copy + Eq> LiveState<D> {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 完成竖直方向移动：更新折行归属、目标横坐标、清理空段瞬态并进入编辑态。
@@ -190,6 +229,7 @@ impl<D: Copy + Eq> LiveState<D> {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 解析单/双/三击的落点原文偏移：同文档同版本下在 500ms 与容差半径内的双击
@@ -272,6 +312,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.pending_click_anchor = Some(ByteOffset(source));
         self.transient = EditTransient::None;
         self.editing = Some(doc);
+        self.remember_editing_doc(Some(doc));
     }
 
     /// 清除单光标排版锚点。
@@ -401,7 +442,7 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 当前活动文档是否应显示实时编辑光标。
     pub fn caret_shown_for(&self, doc: Option<D>) -> bool {
-        doc.is_some() && self.editing == doc
+        doc.is_some_and(|id| self.editing == Some(id) || self.editing_docs.contains(&id))
     }
 
     /// 显式将文档置入实时编辑态；切换文档时同步清理过期瞬态与导航记忆。
@@ -412,6 +453,7 @@ impl<D: Copy + Eq> LiveState<D> {
             self.last_click = None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 排版前同步编辑态：若光标或文档版本相对上一帧发生变化，则自动进入实时编辑态。
@@ -421,8 +463,11 @@ impl<D: Copy + Eq> LiveState<D> {
             source: ByteOffset(source),
             revision,
         };
-        if self.followed.is_some_and(|f| f.document == id && f != now) {
+        if self.editing_docs.contains(&id)
+            || self.followed.is_some_and(|f| f.document == id && f != now)
+        {
             self.editing = Some(id);
+            self.remember_editing_doc(Some(id));
         }
         self.editing == Some(id)
     }
@@ -455,6 +500,9 @@ impl<D: Copy + Eq> LiveState<D> {
         if !was_editing {
             if clear_editing {
                 self.editing = None;
+                if let Some((document, _, _)) = current {
+                    self.editing_docs.retain(|d| *d != document);
+                }
             }
             if let Some((document, source, revision)) = current {
                 self.followed = Some(DocCursor {
@@ -523,12 +571,14 @@ impl<D: Copy + Eq> LiveState<D> {
         self.transient = EditTransient::None;
         self.nav.goal = None;
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// Enter a non-mutating virtual trailing blank line at the bottom of `document`.
     pub fn enter_virtual_tail(&mut self, document: D, revision: u64) {
         self.transient = EditTransient::VirtualTail { document, revision };
         self.editing = Some(document);
+        self.remember_editing_doc(Some(document));
         self.nav.clear();
     }
 
@@ -936,6 +986,23 @@ mod tests {
         assert!(!state.caret_shown_for(Some(2)));
         assert!(!state.is_upstream(8, 4));
         assert!(!state.sync_editing(2, 9, 5));
+    }
+
+    #[test]
+    fn leave_doc_mode_preserves_other_docs_editing_state() {
+        let mut state: LiveState<u64> = LiveState::default();
+        state.begin_editing(Some(1));
+        state.begin_editing(Some(2));
+        state.finish_vertical_move(Some(2), true, 12, 3, 160.0);
+        state.advance_followed(Some((2, 12, 3)));
+
+        state.leave_doc_mode(2);
+        assert!(!state.caret_shown_for(Some(2)));
+        assert!(state.caret_shown_for(Some(1)));
+        assert!(!state.is_upstream(12, 3));
+
+        state.forget_doc(1);
+        assert!(!state.caret_shown_for(Some(1)));
     }
 
     #[test]
