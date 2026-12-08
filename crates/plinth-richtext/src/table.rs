@@ -11,7 +11,7 @@ use plinth_markdown::{Align, cells};
 use plinth_render::Rect;
 use ropey::Rope;
 
-use crate::overlay::TableControl;
+use crate::{LiveKey, overlay::TableControl};
 
 const INTERIOR_BAND: f32 = 6.0;
 const BOUNDARY_SNAP: f32 = 7.0;
@@ -601,6 +601,112 @@ pub fn clamp_selection_to_cell(
     ))
 }
 
+pub use plinth_markdown::cells::Step as TableStep;
+
+/// 查询表格第 `(row, col)` 个单元格的建议光标相对字节偏移。
+pub fn table_cell_caret_byte(table_text: &str, row: usize, col: usize) -> Option<usize> {
+    cells::cell_caret(table_text, row, col)
+}
+
+/// 根据相对表格文本起点的字节偏移，定位所在的单元格 `(row, col)`。
+pub fn table_cell_at(table_text: &str, rel_byte: usize) -> Option<(usize, usize)> {
+    cells::cell_at(table_text, rel_byte)
+}
+
+/// 将表格第 `row` 行格式化为制表符分隔的剪贴板文本。
+pub fn copy_table_row(table_text: &str, row: usize) -> Option<String> {
+    cells::copy_row(table_text, row)
+}
+
+/// 将表格第 `col` 列格式化为按行分隔的剪贴板文本。
+pub fn copy_table_column(table_text: &str, col: usize) -> Option<String> {
+    cells::copy_column(table_text, col)
+}
+
+/// 表格矩形多单元格选区激活时对按键的语义路由结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableSelectionKeyAction {
+    /// 按 Esc 取消表格矩形选区。
+    Dismiss,
+    /// 按 Backspace / Delete 清空选区内各单元格文字。
+    ClearCells,
+    /// 退化为单格光标并跳至选区左上角（`start = true`）或焦点格。
+    MoveToCell {
+        /// 为真时跳到选区起始单元格，否则跳到焦点单元格。
+        start: bool,
+    },
+    /// 直接输入字符时先清空选中单元格再透传字符输入。
+    ClearAndPassThrough,
+}
+
+/// 将窗口按键路由为表格矩形选区操作（不涉及修改正文以外的快捷键时不接管）。
+pub fn route_table_selection_key(
+    key: Option<LiveKey>,
+    is_character: bool,
+    cmd: bool,
+    alt: bool,
+    ctrl: bool,
+) -> Option<TableSelectionKeyAction> {
+    match key {
+        Some(LiveKey::Escape) => Some(TableSelectionKeyAction::Dismiss),
+        Some(LiveKey::Backspace | LiveKey::Delete) if !cmd => {
+            Some(TableSelectionKeyAction::ClearCells)
+        }
+        Some(LiveKey::ArrowLeft | LiveKey::ArrowUp | LiveKey::Home) if !cmd => {
+            Some(TableSelectionKeyAction::MoveToCell { start: true })
+        }
+        Some(
+            LiveKey::ArrowRight | LiveKey::ArrowDown | LiveKey::Tab | LiveKey::Enter | LiveKey::End,
+        ) if !cmd => Some(TableSelectionKeyAction::MoveToCell { start: false }),
+        _ if (is_character || matches!(key, Some(LiveKey::Char(_)))) && !cmd && !alt && !ctrl => {
+            Some(TableSelectionKeyAction::ClearAndPassThrough)
+        }
+        _ => None,
+    }
+}
+
+/// 块多选状态激活时对按键的语义路由结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockSelectionKeyAction {
+    /// 按 Esc 取消块选区。
+    Dismiss,
+    /// 按 Backspace / Delete 删除选中的顶层块。
+    DeleteBlocks,
+    /// 收起块选区并将光标置于首块开头或末块末尾。
+    MoveToEdge {
+        /// 为真时移到末块末尾，否则移到首块开头。
+        end: bool,
+    },
+    /// 直接输入字符时先清除块选区再透传字符输入。
+    ClearAndPassThrough,
+}
+
+/// 将窗口按键路由为块级选区操作。
+pub fn route_block_selection_key(
+    key: Option<LiveKey>,
+    is_character: bool,
+    cmd: bool,
+    alt: bool,
+    ctrl: bool,
+) -> Option<BlockSelectionKeyAction> {
+    match key {
+        Some(LiveKey::Escape) => Some(BlockSelectionKeyAction::Dismiss),
+        Some(LiveKey::Backspace | LiveKey::Delete) if !cmd => {
+            Some(BlockSelectionKeyAction::DeleteBlocks)
+        }
+        Some(LiveKey::ArrowRight | LiveKey::ArrowDown | LiveKey::End) if !cmd => {
+            Some(BlockSelectionKeyAction::MoveToEdge { end: true })
+        }
+        Some(LiveKey::ArrowLeft | LiveKey::ArrowUp | LiveKey::Home | LiveKey::Enter) if !cmd => {
+            Some(BlockSelectionKeyAction::MoveToEdge { end: false })
+        }
+        _ if (is_character || matches!(key, Some(LiveKey::Char(_)))) && !cmd && !alt && !ctrl => {
+            Some(BlockSelectionKeyAction::ClearAndPassThrough)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,6 +812,61 @@ mod tests {
         let selected_bytes = rope.char_to_byte(clamped.anchor)..rope.char_to_byte(clamped.head);
         assert_eq!(&md[selected_bytes], "$|x|$");
         assert_eq!(pos, clamped.anchor);
+    }
+
+    #[test]
+    fn table_cell_helpers_and_selection_key_routes_behave_accurately() {
+        let md = "| 标题 | 备注 |\n| --- | --- |\n| 一 | 二 |\n";
+        let caret = table_cell_caret_byte(md, 1, 1).unwrap();
+        assert_eq!(&md[caret..caret + "二".len()], "二");
+        assert_eq!(copy_table_row(md, 1).as_deref(), Some("一\t二"));
+        assert_eq!(copy_table_column(md, 0).as_deref(), Some("标题\n一"));
+
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Escape), false, false, false, false),
+            Some(TableSelectionKeyAction::Dismiss)
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Backspace), false, false, false, false),
+            Some(TableSelectionKeyAction::ClearCells)
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::ArrowUp), false, false, false, false),
+            Some(TableSelectionKeyAction::MoveToCell { start: true })
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Tab), false, false, false, false),
+            Some(TableSelectionKeyAction::MoveToCell { start: false })
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Char('x')), true, false, false, false),
+            Some(TableSelectionKeyAction::ClearAndPassThrough)
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Char('c')), true, true, false, false),
+            None
+        );
+
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Escape), false, false, false, false),
+            Some(BlockSelectionKeyAction::Dismiss)
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Delete), false, false, false, false),
+            Some(BlockSelectionKeyAction::DeleteBlocks)
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::End), false, false, false, false),
+            Some(BlockSelectionKeyAction::MoveToEdge { end: true })
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Enter), false, false, false, false),
+            Some(BlockSelectionKeyAction::MoveToEdge { end: false })
+        );
+        assert_eq!(
+            route_block_selection_key(None, true, false, false, false),
+            Some(BlockSelectionKeyAction::ClearAndPassThrough)
+        );
     }
 
     #[test]

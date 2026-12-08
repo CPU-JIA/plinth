@@ -58,4 +58,8 @@ pub use session::{
     horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
     settle_caret_target, vertical_move_target, visible_position,
 };
-pub use table::{TableBar, TableColResize, TableHandleDrag, TableHit, TableHover, TableSelection};
+pub use table::{
+    BlockSelectionKeyAction, TableBar, TableColResize, TableHandleDrag, TableHit, TableHover,
+    TableSelection, TableSelectionKeyAction, TableStep, copy_table_column, copy_table_row,
+    route_block_selection_key, route_table_selection_key, table_cell_at, table_cell_caret_byte,
+};

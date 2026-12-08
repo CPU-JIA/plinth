@@ -1,8 +1,10 @@
 //! Markdown 预览中的实时编辑适配器：将窗口按键与菜单操作转发至 `plinth_richtext`。
 
 use plinth_richtext::{
-    BackspaceAction, DeleteAction, FenceEnterRule, InputRulePlan, LiveKey, LiveKeyAction,
-    LiveKeyModifiers, commands, input_rules,
+    BackspaceAction, BlockSelectionKeyAction, DeleteAction, FenceEnterRule, InputRulePlan, LiveKey,
+    LiveKeyAction, LiveKeyModifiers, TableSelectionKeyAction, TableStep, commands,
+    copy_table_column, copy_table_row, input_rules, route_block_selection_key,
+    route_table_selection_key, table_cell_at, table_cell_caret_byte,
 };
 
 use super::*;
@@ -47,6 +49,62 @@ fn is_table_col_mutation(op: &str) -> bool {
 }
 
 impl App {
+    fn clear_table_selection_overlay(&mut self) {
+        let md = &mut self.preview.markdown;
+        md.table_selection = None;
+        if matches!(
+            md.session.overlays.active,
+            plinth_richtext::overlay::ActiveOverlay::TableSelection(_)
+        ) {
+            md.session
+                .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+        }
+    }
+
+    fn clear_block_selection_overlay(&mut self) {
+        let md = &mut self.preview.markdown;
+        md.blocks.clear_selection();
+        if matches!(
+            md.session.overlays.active,
+            plinth_richtext::overlay::ActiveOverlay::BlockSelection(_)
+        ) {
+            md.session
+                .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+        }
+    }
+
+    fn apply_live_transactions(
+        &mut self,
+        txs: impl IntoIterator<Item = plinth_core::Transaction>,
+        record_table: bool,
+    ) {
+        let previous = self.editor.active().map(|d| (d.id, d.revision));
+        if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.goal_cell = None;
+            for tx in txs {
+                doc.apply(tx);
+            }
+            if record_table
+                && let Some((id, prev_rev)) = previous
+                && doc.id == id
+                && doc.revision != prev_rev
+            {
+                self.preview
+                    .markdown
+                    .session
+                    .live
+                    .record_table_edit(id, doc.revision);
+            }
+        }
+        self.relayout();
+        self.ensure_caret_visible();
+    }
+
+    fn commit_live_transaction(&mut self, tx: plinth_core::Transaction, record_table: bool) {
+        self.apply_live_transactions([tx], record_table);
+    }
+
     /// 实时 Markdown 模式下的两段式全选：首次选中当前块（段落、单元格或代码块正文），
     /// 再次触发或无局部选区时选中整篇正文（跳过隐藏的属性头）。
     pub(crate) fn live_select_all(&mut self) -> bool {
@@ -67,7 +125,7 @@ impl App {
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = next;
-        self.preview.markdown.table_selection = None;
+        self.clear_table_selection_overlay();
         self.preview.markdown.selection = None;
         self.reset_blink();
         self.request_redraw();
@@ -77,40 +135,33 @@ impl App {
     /// 可编辑的预览中 ↑↓ 按显示行移动光标（加 ⇧ 扩展选区），`PageUp` / `PageDown` 移动一屏；
     /// 正文里的回车、⇧ 回车见 [`App::live_enter`]。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: plinth_render::Rect) -> bool {
+        let live_key = to_live_key(key);
+        let is_character = matches!(key, Key::Character(_));
+        let alt = self.pointer.modifiers.alt_key();
+        let ctrl = self.pointer.modifiers.control_key();
         if let Some(sel) = self.active_table_selection() {
-            match key {
-                Key::Named(NamedKey::Escape) => {
-                    self.preview.markdown.table_selection = None;
+            match route_table_selection_key(live_key, is_character, cmd, alt, ctrl) {
+                Some(TableSelectionKeyAction::Dismiss) => {
+                    self.clear_table_selection_overlay();
                     self.request_redraw();
                     return true;
                 }
-                Key::Named(NamedKey::Backspace | NamedKey::Delete) if !cmd => {
+                Some(TableSelectionKeyAction::ClearCells) => {
                     return self.clear_table_selection(sel);
                 }
-                Key::Named(
-                    NamedKey::ArrowLeft
-                    | NamedKey::ArrowRight
-                    | NamedKey::ArrowUp
-                    | NamedKey::ArrowDown
-                    | NamedKey::Tab
-                    | NamedKey::Enter
-                    | NamedKey::Home
-                    | NamedKey::End,
-                ) if !cmd => {
-                    let (r, c) = match key {
-                        Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::Home) => {
-                            (*sel.rows().start(), *sel.cols().start())
-                        }
-                        _ => sel.focus,
+                Some(TableSelectionKeyAction::MoveToCell { start }) => {
+                    let (r, c) = if start {
+                        (*sel.rows().start(), *sel.cols().start())
+                    } else {
+                        sel.focus
                     };
-                    self.preview.markdown.table_selection = None;
+                    self.clear_table_selection_overlay();
                     if let Some(doc) = self.editor.active()
                         && let Some(rope) = doc.text().rope()
                     {
                         let end = sel.range.end.min(rope.len_bytes());
                         let text = rope.byte_slice(sel.range.start..end).to_string();
-                        if let Some(rel) = plinth_preview::markdown::cells::cell_caret(&text, r, c)
-                        {
+                        if let Some(rel) = table_cell_caret_byte(&text, r, c) {
                             let pos = rope.byte_to_char((sel.range.start + rel).min(end));
                             if let Some(doc) = self.editor.active_mut() {
                                 doc.goal_cell = None;
@@ -125,43 +176,30 @@ impl App {
                     self.request_redraw();
                     return true;
                 }
-                Key::Character(_)
-                    if !cmd
-                        && !self.pointer.modifiers.alt_key()
-                        && !self.pointer.modifiers.control_key() =>
-                {
+                Some(TableSelectionKeyAction::ClearAndPassThrough) => {
                     let _ = self.clear_table_selection(sel);
                     return false;
                 }
-                _ => {}
+                None => {}
             }
         }
         if let Some(sel) = self.active_block_selection() {
-            match key {
-                Key::Named(NamedKey::Escape) => {
-                    self.preview.markdown.blocks.clear_selection();
+            match route_block_selection_key(live_key, is_character, cmd, alt, ctrl) {
+                Some(BlockSelectionKeyAction::Dismiss) => {
+                    self.clear_block_selection_overlay();
                     self.request_redraw();
                     return true;
                 }
-                Key::Named(NamedKey::Backspace | NamedKey::Delete) if !cmd => {
+                Some(BlockSelectionKeyAction::DeleteBlocks) => {
                     return self.delete_block_selection();
                 }
-                Key::Named(
-                    NamedKey::ArrowLeft
-                    | NamedKey::ArrowRight
-                    | NamedKey::ArrowUp
-                    | NamedKey::ArrowDown
-                    | NamedKey::Home
-                    | NamedKey::End
-                    | NamedKey::Enter,
-                ) if !cmd => {
-                    let target_byte = match key {
-                        Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown | NamedKey::End) => {
-                            sel.ranges.last().map_or(0, |r| r.end)
-                        }
-                        _ => sel.ranges.first().map_or(0, |r| r.start),
+                Some(BlockSelectionKeyAction::MoveToEdge { end }) => {
+                    let target_byte = if end {
+                        sel.ranges.last().map_or(0, |r| r.end)
+                    } else {
+                        sel.ranges.first().map_or(0, |r| r.start)
                     };
-                    self.preview.markdown.blocks.clear_selection();
+                    self.clear_block_selection_overlay();
                     if let Some(doc) = self.editor.active_mut()
                         && let Some(rope) = doc.text().rope()
                     {
@@ -175,19 +213,15 @@ impl App {
                     self.request_redraw();
                     return true;
                 }
-                Key::Character(_)
-                    if !cmd
-                        && !self.pointer.modifiers.alt_key()
-                        && !self.pointer.modifiers.control_key() =>
-                {
-                    self.preview.markdown.blocks.clear_selection();
+                Some(BlockSelectionKeyAction::ClearAndPassThrough) => {
+                    self.clear_block_selection_overlay();
                     return false;
                 }
-                _ => {}
+                None => {}
             }
         }
         self.parse_markdown_inline();
-        let Some(live_key) = to_live_key(key) else {
+        let Some(live_key) = live_key else {
             return false;
         };
         let mods = LiveKeyModifiers {
@@ -209,7 +243,7 @@ impl App {
         else {
             return false;
         };
-        use plinth_preview::markdown::cells::Step;
+        use TableStep as Step;
         if self.virtual_tail_active() {
             use plinth_richtext::VirtualTailKeyAction;
             match plinth_richtext::route_virtual_tail_key(action) {
@@ -269,18 +303,13 @@ impl App {
         let Some((start, end)) = rule.raw_range() else {
             return false;
         };
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return false;
         };
         if !doc.fits_edit(start, end) {
             return true;
         }
-        doc.collapse_selections();
-        doc.goal_cell = None;
-        doc.apply(rule.raw);
-        doc.apply(rule.transform);
-        self.relayout();
-        self.ensure_caret_visible();
+        self.apply_live_transactions([rule.raw, rule.transform], false);
         self.finish_live_edit();
         self.reset_blink();
         self.request_redraw();
@@ -316,7 +345,7 @@ impl App {
 
     /// 清空当前表格多单元格选区内的文字并把光标放到选区左上角格。
     pub(in crate::app) fn clear_table_selection(&mut self, sel: super::TableSelection) -> bool {
-        self.preview.markdown.table_selection = None;
+        self.clear_table_selection_overlay();
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
@@ -372,7 +401,7 @@ impl App {
                 return true;
             }
             "copy-row" => {
-                if let Some(row_text) = plinth_preview::markdown::cells::copy_row(&text, row) {
+                if let Some(row_text) = copy_table_row(&text, row) {
                     self.set_clipboard(row_text, false);
                     self.flash(t!("preview-table-row-copied"));
                     return true;
@@ -380,7 +409,7 @@ impl App {
                 return false;
             }
             "copy-column" => {
-                if let Some(col_text) = plinth_preview::markdown::cells::copy_column(&text, col) {
+                if let Some(col_text) = copy_table_column(&text, col) {
                     self.set_clipboard(col_text, false);
                     self.flash(t!("preview-table-column-copied"));
                     return true;
@@ -388,7 +417,7 @@ impl App {
                 return false;
             }
             "cut-row" => {
-                if let Some(row_text) = plinth_preview::markdown::cells::copy_row(&text, row)
+                if let Some(row_text) = copy_table_row(&text, row)
                     && let Some(plan) = commands::plan_table_op(rope, range, row, col, "delete-row")
                 {
                     self.focus = Focus::Editor;
@@ -402,7 +431,7 @@ impl App {
                 return false;
             }
             "cut-column" => {
-                if let Some(col_text) = plinth_preview::markdown::cells::copy_column(&text, col)
+                if let Some(col_text) = copy_table_column(&text, col)
                     && let Some(plan) =
                         commands::plan_table_op(rope, range, row, col, "delete-column")
                 {
@@ -429,8 +458,8 @@ impl App {
                 else {
                     return false;
                 };
-                let caret = plinth_preview::markdown::cells::cell_caret(&text, 0, 0)
-                    .map_or(range.start, |rel| range.start + rel);
+                let caret =
+                    table_cell_caret_byte(&text, 0, 0).map_or(range.start, |rel| range.start + rel);
                 let pos = rope.byte_to_char(caret.min(range.end));
                 let doc_id = doc.id;
                 let doc_rev = doc.revision;
@@ -450,6 +479,9 @@ impl App {
                         hit.cols.len().saturating_sub(1),
                     ),
                 });
+                self.preview.markdown.session.overlays.activate(
+                    plinth_richtext::overlay::ActiveOverlay::TableSelection(doc_id),
+                );
                 self.focus = Focus::Editor;
                 self.start_live_editing();
                 self.reset_blink();
@@ -510,7 +542,7 @@ impl App {
     }
 
     /// 光标在表格的单元格中时，按 Tab、⇧Tab、回车切换单元格；若末行全空且按回车则删去空尾行并退出表格。
-    pub(super) fn live_table_step(&mut self, step: plinth_preview::markdown::cells::Step) -> bool {
+    pub(super) fn live_table_step(&mut self, step: TableStep) -> bool {
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
             return false;
         };
@@ -523,7 +555,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if step == plinth_preview::markdown::cells::Step::Down
+        if step == TableStep::Down
             && let Some(plan) = commands::plan_table_empty_last_row_exit(
                 rope,
                 &live,
@@ -546,13 +578,7 @@ impl App {
             if !doc.fits_edit(start, start) {
                 return true;
             }
-            if let Some(doc) = self.editor.active_mut() {
-                doc.collapse_selections();
-                doc.goal_cell = None;
-                doc.apply(tx);
-            }
-            self.relayout();
-            self.ensure_caret_visible();
+            self.commit_live_transaction(tx, true);
         } else if let Some(doc) = self.editor.active_mut() {
             doc.goal_cell = None;
             doc.collapse_selections();
@@ -583,7 +609,7 @@ impl App {
         let inserted_bytes = plan.insert.len();
         let block = sel.block;
         let old_range = sel.range;
-        self.preview.markdown.table_selection = None;
+        self.clear_table_selection_overlay();
         self.focus = Focus::Editor;
         self.apply_edit_plan(plan, true);
         self.start_live_editing();
@@ -608,14 +634,18 @@ impl App {
                         .saturating_sub(removed_bytes)
                         .min(rope.len_bytes())
                 });
+            let doc_id = doc.id;
             self.preview.markdown.table_selection = Some(super::TableSelection {
-                doc: doc.id,
+                doc: doc_id,
                 revision: doc.revision,
                 block,
                 range: old_range.start..new_end,
                 anchor: (*rows.start(), *cols.start()),
                 focus: (*rows.end(), *cols.end()),
             });
+            self.preview.markdown.session.overlays.activate(
+                plinth_richtext::overlay::ActiveOverlay::TableSelection(doc_id),
+            );
         }
         self.reset_blink();
         self.request_redraw();
@@ -641,9 +671,7 @@ impl App {
             return false;
         };
         let text = slice.to_string();
-        let Some((r, c)) =
-            plinth_preview::markdown::cells::cell_at(&text, caret.saturating_sub(range.start))
-        else {
+        let Some((r, c)) = table_cell_at(&text, caret.saturating_sub(range.start)) else {
             return false;
         };
         let Some((plan, _, _)) = commands::plan_paste_table_tsv(rope, range, r..=r, c..=c, tsv)
@@ -722,13 +750,7 @@ impl App {
                 return true;
             }
             let transaction = plan.into_transaction(rope, doc.selection, doc.line_ending);
-            if let Some(doc) = self.editor.active_mut() {
-                doc.collapse_selections();
-                doc.goal_cell = None;
-                doc.apply(transaction);
-            }
-            self.relayout();
-            self.ensure_caret_visible();
+            self.commit_live_transaction(transaction, false);
             self.reset_blink();
             self.request_redraw();
         } else {
