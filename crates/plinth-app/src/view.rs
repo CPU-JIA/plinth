@@ -57,7 +57,9 @@ use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
 };
-use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
+use workspace::top_bar::{
+    draw_settings_button, draw_terminal_button, draw_top_bar, draw_window_controls,
+};
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
@@ -213,6 +215,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
     draw_terminal_button(app, frame);
+    draw_settings_button(app, frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();

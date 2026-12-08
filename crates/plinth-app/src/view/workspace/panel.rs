@@ -1355,6 +1355,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-notebook-new-tab").to_owned(),
             )
         }),
+        Hover::SettingsButton => (app.layout.settings_button.w > 0.0).then(|| {
+            (
+                app.layout.settings_button,
+                with_key(t!("cmd-settings"), Some(Action::Settings)),
+            )
+        }),
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
             Some((rect, view.label()))

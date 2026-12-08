@@ -369,6 +369,7 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
+        self.place_settings_button();
         let single_doc = self.writing_workspace()
             && !self.persistent_tabs()
             && self.editor.documents.len() <= 1
@@ -410,6 +411,24 @@ impl App {
         self.place_browser_button();
         self.place_split();
         self.place_minimap();
+    }
+
+    /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
+    fn place_settings_button(&mut self) {
+        let show = self.writing_workspace() && !self.settings.standalone;
+        let l = &mut self.layout;
+        l.settings_button = Rect::default();
+        if !show || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let tabs = l.tabs;
+        l.settings_button = Rect::new(
+            tabs.right() - BUTTON,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
     }
 
     /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。

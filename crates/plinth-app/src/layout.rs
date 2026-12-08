@@ -57,6 +57,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
+    /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
+    pub settings_button: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -214,6 +216,7 @@ impl Layout {
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
+            settings_button: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),
