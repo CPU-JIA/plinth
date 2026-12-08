@@ -48,6 +48,7 @@ pub(crate) use input::context_menu::{
     folder_rows,
 };
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand, MenuTarget, TableMenuKind};
+#[cfg(target_os = "macos")]
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
