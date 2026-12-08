@@ -1,47 +1,12 @@
 //! 可编辑 Markdown 的鼠标选区。原文命中使用字节偏移，文档选区使用字符偏移。
 
-use plinth_core::{Lines, Selection, movement};
+use plinth_core::Selection;
 use plinth_editor::DocumentId;
+use plinth_richtext::selection::{SelectionTarget, SelectionUnit};
 
 use crate::app::{App, Drag};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SelectionUnit {
-    Character,
-    Word,
-    Paragraph,
-    /// 段落边界尚未就绪时，本次手势按原文行扩选。
-    Line,
-}
-
-struct SelectionTarget {
-    position: usize,
-    selection: Selection,
-}
-
-#[derive(Clone)]
-pub(super) struct LiveDrag {
-    origin: Selection,
-    unit: SelectionUnit,
-    document: DocumentId,
-    revision: u64,
-    tail_click: Option<(f32, f32)>,
-    table_anchor: Option<(usize, std::ops::Range<usize>, usize, usize)>,
-}
-
-impl LiveDrag {
-    fn matches_doc(&self, document: DocumentId, revision: u64) -> bool {
-        self.document == document && self.revision == revision
-    }
-
-    fn extend_to(&self, target: SelectionTarget) -> Selection {
-        if self.unit != SelectionUnit::Character && target.position < self.origin.anchor {
-            Selection::new(self.origin.head, target.selection.anchor)
-        } else {
-            Selection::new(self.origin.anchor, target.selection.head)
-        }
-    }
-}
+pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
 
 impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
@@ -179,20 +144,9 @@ impl App {
         if let Some((hit, r, c)) = &clicked_cell
             && let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
-            && let end = hit.range.end.min(rope.len_bytes())
-            && hit.range.start < end
-            && let Some(slice) = rope.get_byte_slice(hit.range.start..end)
         {
-            let text = slice.to_string();
-            if let Some(bounds) = plinth_preview::markdown::cells::cell_bounds(&text, *r, *c) {
-                let abs = (hit.range.start + bounds.start)..=(hit.range.start + bounds.end);
-                if source.is_none_or(|s| !abs.contains(&s))
-                    && let Some(cell_caret) =
-                        plinth_preview::markdown::cells::cell_caret(&text, *r, *c)
-                {
-                    source = Some(hit.range.start + cell_caret);
-                }
-            }
+            source =
+                plinth_richtext::table::snap_click_byte_to_cell(rope, &hit.range, *r, *c, source);
         }
         let Some(source) = source else {
             self.start_live_editing();
@@ -224,21 +178,17 @@ impl App {
         if let Some((hit, r, c)) = &clicked_cell
             && let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
-            && let end = hit.range.end.min(rope.len_bytes())
-            && hit.range.start < end
-            && let Some(slice) = rope.get_byte_slice(hit.range.start..end)
+            && let Some((clamped, pos)) = plinth_richtext::table::clamp_selection_to_cell(
+                rope,
+                &hit.range,
+                *r,
+                *c,
+                target.selection,
+                target.position,
+            )
         {
-            let text = slice.to_string();
-            if let Some(content) =
-                plinth_preview::markdown::cells::cell_content_bounds(&text, *r, *c)
-            {
-                let lo = rope.byte_to_char((hit.range.start + content.start).min(end));
-                let hi = rope.byte_to_char((hit.range.start + content.end).min(end));
-                let a = target.selection.anchor.clamp(lo, hi);
-                let h = target.selection.head.clamp(lo, hi);
-                target.selection = Selection::new(a, h);
-                target.position = target.position.clamp(lo, hi);
-            }
+            target.selection = clamped;
+            target.position = pos;
         }
         let upstream = count == 1 && self.live_row_affinity(source, y);
 
@@ -296,11 +246,8 @@ impl App {
         else {
             return;
         };
-        if let Some((a, b)) = drag.tail_click {
-            if (x - a).abs().max((y - b).abs()) <= 2.0 {
-                return;
-            }
-            drag.tail_click = None;
+        if drag.consume_tail_deadzone(x, y) {
+            return;
         }
         let drag = drag.clone();
         if drag.unit == SelectionUnit::Character
@@ -328,24 +275,12 @@ impl App {
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;
             };
-            let end = hit.range.end.min(rope.len_bytes());
-            let Some(slice) = rope.get_byte_slice(hit.range.start..end) else {
+            let hit_byte = self.preview.markdown.source_at(x, y);
+            let Some(source) =
+                plinth_richtext::table::clamp_drag_byte_to_cell(rope, &hit.range, r0, c0, hit_byte)
+            else {
                 return;
             };
-            let text = slice.to_string();
-            let Some(bounds) = plinth_preview::markdown::cells::cell_bounds(&text, r0, c0) else {
-                return;
-            };
-            let min_byte = hit.range.start + bounds.start;
-            let max_byte = hit.range.start + bounds.end;
-            let fallback = hit.range.start
-                + plinth_preview::markdown::cells::cell_caret(&text, r0, c0)
-                    .unwrap_or(bounds.start);
-            let source = self
-                .preview
-                .markdown
-                .source_at(x, y)
-                .map_or(fallback, |s| s.clamp(min_byte, max_byte));
             let Some(target) = self.selection_target(source, drag.unit) else {
                 return;
             };
@@ -449,42 +384,19 @@ impl App {
         source: usize,
         count: u8,
     ) -> Option<(SelectionUnit, SelectionTarget)> {
-        let unit = match count {
-            2 => SelectionUnit::Word,
-            3 => SelectionUnit::Paragraph,
-            _ => SelectionUnit::Character,
-        };
-        match self.selection_target(source, unit) {
-            Some(target) => Some((unit, target)),
-            None if unit == SelectionUnit::Paragraph => {
-                let target = self.selection_target(source, SelectionUnit::Line)?;
-                Some((SelectionUnit::Line, target))
-            }
-            None => None,
-        }
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        plinth_richtext::selection::selection_from_click(doc.text(), rope, source, count, |byte| {
+            self.paragraph_selection(doc, rope, byte)
+        })
     }
 
     /// 计算按下及拖动位置的选区。段落结构暂不可用时返回 `None`。
     fn selection_target(&self, source: usize, unit: SelectionUnit) -> Option<SelectionTarget> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
-        let source = source.min(rope.len_bytes());
-        let position = movement::snap_to_grapheme(doc.text(), rope.byte_to_char(source));
-        let selection = match unit {
-            SelectionUnit::Character => Selection::point(position),
-            SelectionUnit::Word => {
-                let (start, end) = movement::word_at(doc.text(), position);
-                Selection::new(start, end)
-            }
-            SelectionUnit::Paragraph => self.paragraph_selection(doc, rope, source)?,
-            SelectionUnit::Line => {
-                let span = doc.text().line_span(rope.char_to_line(position));
-                Selection::new(span.start, span.end)
-            }
-        };
-        Some(SelectionTarget {
-            position,
-            selection,
+        plinth_richtext::selection::selection_target(doc.text(), rope, source, unit, |byte| {
+            self.paragraph_selection(doc, rope, byte)
         })
     }
 }

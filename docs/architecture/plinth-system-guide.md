@@ -34,7 +34,7 @@ flowchart TD
     Core["plinth-core\nRope · Transaction · History · Selection · Attribution"]
     Markdown["plinth-markdown (Zero Internal Deps)\nMarkdown Parser · SourceMap · incremental · reveal · transient · blocks · properties · delims"]
     Typeset["plinth-typeset\nLaidBlock · Item · Memo · Math/Mermaid/Table Layout · ImageMetrics"]
-    Richtext["plinth-richtext\nmapping · decorations · layout::Laid · session::LiveState · commands · input_rules · clipboard"]
+    Richtext["plinth-richtext\nmapping · decorations · layout::Laid · session::LiveState · selection · table · commands · input_rules · clipboard"]
     Preview["plinth-preview\nImages · SVG · PDF · docx · xlsx · epub · JSON"]
     Render["plinth-render & plinth-cpui\nCPU Rasterizer (swash/zeno) · IOSurface · Flexbox UI (taffy)"]
     App["plinth-app (Desktop) & plinth-web (wasm32)"]
@@ -58,7 +58,7 @@ flowchart TD
 | `plinth-core` | 字符坐标文本内核：`EditBuffer`、`Change`、`Transaction`、`History`、`Selection`、`LineEnding`、词级 `diff`、AI 归属范围计算 | 仅依赖纯文本与算法库，零解析器/GUI 依赖 |
 | `plinth-markdown` | 纯 Markdown 解析内核：`pulldown-cmark` 扩展解析、`SourceMap`/`BlankRows`、`reparse_local` 增量解析、`reveal` 显隐、`transient` 中间态隔离、`delims` / `math_source` LaTeX 定界符与表格公式保护、`blocks` 单元重排、`properties` YAML 局部 patch（支持 `PanelLabels` 注入）、`cells`/`enter`/`words`/`note_links` | **零内部 workspace crate 依赖**，零图片/PDF/GUI/i18n 依赖，可直接无头单测 |
 | `plinth-typeset` | 位置无关块级排版引擎：产出逻辑像素 `LaidBlock` 与绘制原语 `Item`，内置 `Memo` 排版缓存、Mermaid/公式/表格布局，以及仅含尺寸与状态的 `ImageMetrics` / `ImageStatus` 查询抽象 | 不依赖 `plinth-preview`、窗口系统与文件 I/O |
-| `plinth-richtext` | **富文本编辑内核**：`mapping` 坐标桥、`decorations` 非侵入式装饰、`layout::Laid` 整篇缓存几何、`session::LiveState` 会话导航、`commands` 纯命令规划、`input_rules` 输入规则、`clipboard` | **不依赖 `plinth-preview`、窗口系统（`winit`）与顶层 `App`**，支持纯无头测试与 `wasm32` |
+| `plinth-richtext` | **富文本编辑内核**：`mapping` 坐标桥、`decorations` 非侵入式装饰、`layout::Laid` 整篇缓存几何、`session::LiveState` 会话导航、`selection` 指针选区、`table` 表格几何/拖拽/单元格夹紧、`commands` 纯命令规划、`input_rules` 输入规则、`clipboard` | **不依赖 `plinth-preview`、窗口系统（`winit`）与顶层 `App`**，支持纯无头测试、独立示例与 `wasm32` |
 | `plinth-preview` | 多格式与多媒体解码/导出层：基于 `plinth-markdown` 向上重导出 Markdown 内核，并提供图片、SVG、PDF、Word（`docx`）、Excel/CSV、EPUB 与交互式 JSON 预览 | 不依赖编辑器会话与 GUI 框架 |
 | `plinth-render` / `plinth-cpui` | `swash`/`zeno` 字形与矢量光栅化、`IOSurface`/帧呈现；基于 `taffy` 的声明式 Flexbox 界面、命中测试与浮层控件 | 不侵入 Markdown 解析与文档事务逻辑 |
 | `plinth-app` / `plinth-web` | 桌面应用外壳（`winit` + IME + 剪贴板 + 工作区视图，含 `ImagePool` / `PanelLabels` 具体实现）与浏览器 `wasm32` 离屏交互入口（`WebApp`） | 通过声明式指令/状态桥调用 `plinth-richtext`，逐层收口交互胶水 |
@@ -282,7 +282,7 @@ Rope::apply(Transaction) + History::push + 局部重解析触发
 
 ### 7.2 质量契约与安全修改分层
 
-Plinth 通过 [`richtext-matrix.md`](../specs/richtext-matrix.md) 将富文本编辑器的一切交互划分为两级契约，并建立 **M-1 ~ M-7** 全量回归矩阵：
+Plinth 通过 [`richtext-matrix.md`](../specs/richtext-matrix.md) 将富文本编辑器的一切交互划分为两级契约，并建立 **M-1 ~ M-7** 全量回归矩阵，同时在 [`plinth-richtext`](../../crates/plinth-richtext/src/lib.rs) 内通过无窗口独立宿主示例（[`standalone_editor.rs`](../../crates/plinth-richtext/examples/standalone_editor.rs)）与集成契约测试（[`standalone_host.rs`](../../crates/plinth-richtext/tests/standalone_host.rs)）持续验证脱离应用层的编辑、导航、装饰与 IME 边界：
 
 - **A 类（标准答案区）**：偏移换算、字节边界、字素簇完整性、无 `panic`、`reparse_local == parse` 逐字段等价、`Undo`/`Redo` 100% 闭环、`hit_test ↔ caret_point` 精度与最小 Diff 源码保真——任何违背均为明确缺陷，直接修复。
 - **B 类（已锁定产品手感区，当前 B-01 ~ B-14）**：例如空列表/引用回车退层规则、表格 `Shift+Enter` 插入 `<br>` 与 `⌘⇧Enter` 跳出、光标接触即显隐（B-04）、两段式 `⌘A` 全选（B-13）、块手柄拖拽适配规则（B-14）等。**未经产品决策确认，绝不以“规范统一”为名擅自改坏既有手感。**

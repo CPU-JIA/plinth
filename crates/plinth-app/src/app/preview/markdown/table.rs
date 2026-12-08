@@ -1,250 +1,18 @@
 //! 可编辑 Markdown 表格的绘制几何和鼠标命中。
 
 use plinth_render::Rect;
-
-use crate::app::hits::TableHit;
+pub(crate) use plinth_richtext::table::{
+    TableBar, TableHandleDrag, TableHover, col_boundaries, col_pill_rect, col_plus_rect,
+    col_resize_at, corner_button_rect, hover_at, row_boundaries, row_pill_rect, row_plus_rect,
+};
 
 use super::{App, DocumentId};
 
-const INTERIOR_BAND: f32 = 6.0;
-const BOUNDARY_SNAP: f32 = 7.0;
-const PLUS_RADIUS: f32 = 9.0;
-const COL_RESIZE_SNAP: f32 = 5.0;
-
-/// 鼠标在可编辑 Markdown 表格边缘或角落控件上的悬停状态。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TableHover {
-    InsertCol { block: usize, at: usize },
-    InsertRow { block: usize, at: usize },
-    ColHandle { block: usize, col: usize },
-    RowHandle { block: usize, row: usize },
-    TableCorner { block: usize, over_button: bool },
-}
-
 /// 实时表格的矩形多单元格选区（从锚点格到焦点格，行号均按视觉行计）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TableSelection {
-    pub(crate) doc: DocumentId,
-    pub(crate) revision: u64,
-    pub(crate) block: usize,
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) anchor: (usize, usize),
-    pub(crate) focus: (usize, usize),
-}
-
-impl TableSelection {
-    pub(crate) fn rows(&self) -> std::ops::RangeInclusive<usize> {
-        let (r0, r1) = (
-            self.anchor.0.min(self.focus.0),
-            self.anchor.0.max(self.focus.0),
-        );
-        r0..=r1
-    }
-
-    pub(crate) fn cols(&self) -> std::ops::RangeInclusive<usize> {
-        let (c0, c1) = (
-            self.anchor.1.min(self.focus.1),
-            self.anchor.1.max(self.focus.1),
-        );
-        c0..=c1
-    }
-
-    pub(crate) fn matches(&self, doc: DocumentId, revision: u64) -> bool {
-        self.doc == doc && self.revision == revision
-    }
-}
-
-/// 可横向滚动的表格的滚动条，见 [`super::MarkdownPreview::table_bar`]。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TableBar {
-    /// 表格：（顶层块序号，块中表格的序号）。
-    pub key: (usize, usize),
-    /// 滚动条的轨道（窗口坐标）：表格的显示区域，滑块位于其底部。
-    pub track: plinth_render::Rect,
-    /// 表格的总宽度（逻辑像素）。
-    pub content: f32,
-}
+pub(crate) type TableSelection = plinth_richtext::TableSelection<DocumentId>;
 
 /// 正在进行的表格列宽拖拽状态。
-#[derive(Clone, Debug)]
-pub(crate) struct TableColResize {
-    pub(crate) doc: super::DocumentId,
-    pub(crate) block: usize,
-    pub(crate) col: usize,
-    pub(crate) start_x: f32,
-    pub(crate) start_width: f32,
-    pub(crate) widths: Vec<f32>,
-}
-
-/// 命中表格某一列的右边界分隔线（避开顶边 `+` 插入热区），返回列序号 `0..cols`。
-pub(crate) fn col_resize_at(hit: &TableHit, x: f32, y: f32) -> Option<usize> {
-    if hit.cols.is_empty()
-        || y <= hit.rect.y + INTERIOR_BAND
-        || y < hit.visible.y
-        || y > hit.visible.bottom()
-    {
-        return None;
-    }
-    let xs = col_boundaries(hit);
-    let mut best: Option<(usize, f32)> = None;
-    for (col, &bx) in xs.iter().skip(1).enumerate() {
-        if bx < hit.visible.x - COL_RESIZE_SNAP || bx > hit.visible.right() + COL_RESIZE_SNAP {
-            continue;
-        }
-        let dist = (x - bx).abs();
-        if dist <= COL_RESIZE_SNAP && best.is_none_or(|(_, d)| dist < d) {
-            best = Some((col, dist));
-        }
-    }
-    best.map(|(col, _)| col)
-}
-
-pub(crate) fn col_boundaries(hit: &TableHit) -> Vec<f32> {
-    let mut xs = Vec::with_capacity(hit.cols.len() + 1);
-    let mut x = hit.rect.x;
-    xs.push(x);
-    for &w in hit.cols.iter() {
-        x += w;
-        xs.push(x);
-    }
-    xs
-}
-
-pub(crate) fn row_boundaries(hit: &TableHit) -> Vec<f32> {
-    let mut ys = Vec::with_capacity(hit.rows.len() + 1);
-    let mut y = hit.rect.y;
-    ys.push(y);
-    for &h in hit.rows.iter() {
-        y += h;
-        ys.push(y);
-    }
-    ys
-}
-
-pub(crate) fn corner_button_rect(hit: &TableHit, area: Rect) -> Rect {
-    let w = 18.0;
-    let h = 22.0;
-    let x = (hit.visible.x - w - 10.0).max(area.x + 2.0);
-    let y = hit.visible.y.max(area.y + 2.0);
-    Rect::new(x, y, w, h)
-}
-
-pub(crate) fn col_pill_rect(cx: f32, table_top: f32, area: Rect) -> Rect {
-    let (w, h) = (24.0, 12.0);
-    let x = (cx - w / 2.0).clamp(area.x + 2.0, (area.right() - w - 2.0).max(area.x + 2.0));
-    let y = (table_top - h / 2.0).max(area.y + 1.0);
-    Rect::new(x, y, w, h)
-}
-
-pub(crate) fn row_pill_rect(table_left: f32, cy: f32, area: Rect) -> Rect {
-    let (w, h) = (12.0, 24.0);
-    let x = (table_left - w / 2.0).max(area.x + 1.0);
-    let y = (cy - h / 2.0).clamp(area.y + 2.0, (area.bottom() - h - 2.0).max(area.y + 2.0));
-    Rect::new(x, y, w, h)
-}
-
-pub(crate) fn col_plus_rect(bx: f32, table_top: f32, area: Rect) -> Rect {
-    let d = PLUS_RADIUS * 2.0;
-    let x = (bx - PLUS_RADIUS).clamp(area.x + 2.0, (area.right() - d - 2.0).max(area.x + 2.0));
-    let y = (table_top - PLUS_RADIUS).max(area.y + 2.0);
-    Rect::new(x, y, d, d)
-}
-
-pub(crate) fn row_plus_rect(table_left: f32, by: f32, area: Rect) -> Rect {
-    let d = PLUS_RADIUS * 2.0;
-    let x = (table_left - PLUS_RADIUS).max(area.x + 2.0);
-    let y = (by - PLUS_RADIUS).clamp(area.y + 2.0, (area.bottom() - d - 2.0).max(area.y + 2.0));
-    Rect::new(x, y, d, d)
-}
-
-/// 根据鼠标位置 `(x, y)` 返回当前悬停的表格边缘插入/行列菜单控件。
-pub(crate) fn hover_at(tables: &[TableHit], area: Rect, x: f32, y: f32) -> Option<TableHover> {
-    if !area.contains(x, y) {
-        return None;
-    }
-    for hit in tables {
-        let reach = Rect::new(
-            hit.visible.x - 34.0,
-            hit.visible.y - 24.0,
-            hit.visible.w + 50.0,
-            hit.visible.h + 42.0,
-        )
-        .intersect(area);
-        if !reach.contains(x, y) {
-            continue;
-        }
-        let block = hit.block;
-        let corner = corner_button_rect(hit, area);
-        if corner.inset(-2.0, -2.0).contains(x, y) {
-            return Some(TableHover::TableCorner {
-                block,
-                over_button: true,
-            });
-        }
-
-        let top_band = y >= (hit.rect.y - 18.0).max(area.y) && y <= hit.rect.y + INTERIOR_BAND;
-        let left_band =
-            x >= (hit.visible.x - 18.0).max(area.x) && x <= hit.visible.x + INTERIOR_BAND;
-        let xs = top_band.then(|| col_boundaries(hit));
-        let ys = left_band.then(|| row_boundaries(hit));
-
-        if let Some(xs) = &xs {
-            let mut best: Option<(usize, f32)> = None;
-            for (at, &bx) in xs.iter().enumerate() {
-                if bx < hit.visible.x - 4.0 || bx > hit.visible.right() + 4.0 {
-                    continue;
-                }
-                let dist = (x - bx).abs();
-                if dist <= BOUNDARY_SNAP && best.is_none_or(|(_, d)| dist < d) {
-                    best = Some((at, dist));
-                }
-            }
-            if let Some((at, _)) = best {
-                return Some(TableHover::InsertCol { block, at });
-            }
-        }
-
-        if let Some(ys) = &ys {
-            let mut best: Option<(usize, f32)> = None;
-            for (at, &by) in ys.iter().enumerate().skip(1) {
-                if by < hit.visible.y - 4.0 || by > hit.visible.bottom() + 4.0 {
-                    continue;
-                }
-                let dist = (y - by).abs();
-                if dist <= BOUNDARY_SNAP && best.is_none_or(|(_, d)| dist < d) {
-                    best = Some((at, dist));
-                }
-            }
-            if let Some((at, _)) = best {
-                return Some(TableHover::InsertRow { block, at });
-            }
-        }
-
-        if let Some(xs) = &xs {
-            for (col, w) in xs.windows(2).enumerate() {
-                if x >= w[0] && x <= w[1] {
-                    return Some(TableHover::ColHandle { block, col });
-                }
-            }
-        }
-
-        if let Some(ys) = &ys {
-            for (row, h) in ys.windows(2).enumerate() {
-                if y >= h[0] && y <= h[1] {
-                    return Some(TableHover::RowHandle { block, row });
-                }
-            }
-        }
-
-        if hit.visible.contains(x, y) {
-            return Some(TableHover::TableCorner {
-                block,
-                over_button: false,
-            });
-        }
-    }
-    None
-}
+pub(crate) type TableColResize = plinth_richtext::TableColResize<DocumentId>;
 
 impl App {
     /// 当前激活且与文档版本一致的可编辑表格矩形选区。
@@ -269,7 +37,8 @@ impl App {
             .markdown_tables
             .iter()
             .find(|hit| hit.visible.contains(x, y))?;
-        Self::table_cell_coords(hit, x, y)
+        let (row, col) = plinth_richtext::table::cell_coords(hit, x, y)?;
+        Some((hit.clone(), row, col))
     }
 
     /// 将 `(x, y)` 夹紧到指定块 `block` 表格的可见区域后，返回命中的单元格 `(hit, row, col)`。
@@ -288,62 +57,9 @@ impl App {
             .markdown_tables
             .iter()
             .find(|hit| hit.block == block)?;
-        if hit.visible.w <= 0.0 || hit.visible.h <= 0.0 {
-            return None;
-        }
-        let cx = x.clamp(
-            hit.visible.x,
-            (hit.visible.right() - 0.5).max(hit.visible.x),
-        );
-        let cy = y.clamp(
-            hit.visible.y,
-            (hit.visible.bottom() - 0.5).max(hit.visible.y),
-        );
-        Self::table_cell_coords(hit, cx, cy)
-    }
-
-    fn table_cell_coords(
-        hit: &crate::app::hits::TableHit,
-        x: f32,
-        y: f32,
-    ) -> Option<(crate::app::hits::TableHit, usize, usize)> {
-        if hit.cols.is_empty() || hit.rows.is_empty() {
-            return None;
-        }
-        let mut right = hit.rect.x;
-        let col = hit
-            .cols
-            .iter()
-            .position(|&w| {
-                right += w;
-                x < right
-            })
-            .unwrap_or(hit.cols.len() - 1);
-        let mut bottom = hit.rect.y;
-        let row = hit
-            .rows
-            .iter()
-            .position(|&h| {
-                bottom += h;
-                y < bottom
-            })
-            .unwrap_or(hit.rows.len() - 1);
+        let (row, col) = plinth_richtext::table::cell_in_visible(hit, x, y)?;
         Some((hit.clone(), row, col))
     }
-}
-
-/// 拖动表格行或列手柄调整顺序时的状态。
-#[derive(Debug, Clone)]
-pub(crate) struct TableHandleDrag {
-    pub(crate) block: usize,
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) is_row: bool,
-    pub(crate) from: usize,
-    pub(crate) start: (f32, f32),
-    pub(crate) dragging: bool,
-    pub(crate) drop_boundary: usize,
-    pub(crate) dest: usize,
-    pub(crate) link_index: usize,
 }
 
 impl App {
@@ -406,18 +122,14 @@ impl App {
         link_index: usize,
         start: (f32, f32),
     ) -> bool {
-        use plinth_richtext::overlay::{ControlHandle, TableControl};
+        use plinth_richtext::overlay::ControlHandle;
         let Some(ControlHandle::Table { block, action }) =
             self.hits.markdown_controls.get(&link_index)
         else {
             return false;
         };
         let block = *block;
-        let (is_row, from) = match *action {
-            TableControl::Column(col) => (false, col),
-            TableControl::Row(row) if row >= 1 => (true, row),
-            _ => return false,
-        };
+        let action = *action;
         let Some(hit) = self
             .hits
             .markdown_tables
@@ -427,20 +139,10 @@ impl App {
         else {
             return false;
         };
-        if (is_row && hit.rows.len() <= 2) || (!is_row && hit.cols.len() <= 1) {
+        let Some(drag) = TableHandleDrag::start_for_control(&hit, action, start, link_index) else {
             return false;
-        }
-        self.preview.markdown.table_drag = Some(TableHandleDrag {
-            block,
-            range: hit.range,
-            is_row,
-            from,
-            start,
-            dragging: false,
-            drop_boundary: from,
-            dest: from,
-            link_index,
-        });
+        };
+        self.preview.markdown.table_drag = Some(drag);
         self.pointer.drag = crate::app::Drag::TableHandle;
         true
     }
@@ -450,44 +152,12 @@ impl App {
         let Some(mut drag) = self.preview.markdown.table_drag.take() else {
             return;
         };
-        if !drag.dragging && (x - drag.start.0).hypot(y - drag.start.1) > 4.0 {
-            drag.dragging = true;
-        }
-        if drag.dragging
-            && let Some(hit) = self
-                .hits
-                .markdown_tables
-                .iter()
-                .find(|t| t.block == drag.block)
-        {
-            if drag.is_row {
-                let ys = row_boundaries(hit);
-                let rows = hit.rows.len();
-                let mut best = (1usize, f32::INFINITY);
-                for (b, &by) in ys.iter().enumerate().skip(1) {
-                    let dist = (y - by).abs();
-                    if dist < best.1 {
-                        best = (b, dist);
-                    }
-                }
-                let b = best.0;
-                drag.drop_boundary = b;
-                drag.dest = if b > drag.from { b - 1 } else { b }.clamp(1, rows - 1);
-            } else {
-                let xs = col_boundaries(hit);
-                let cols = hit.cols.len();
-                let mut best = (0usize, f32::INFINITY);
-                for (b, &bx) in xs.iter().enumerate() {
-                    let dist = (x - bx).abs();
-                    if dist < best.1 {
-                        best = (b, dist);
-                    }
-                }
-                let b = best.0;
-                drag.drop_boundary = b;
-                drag.dest = if b > drag.from { b - 1 } else { b }.clamp(0, cols - 1);
-            }
-        }
+        let hit = self
+            .hits
+            .markdown_tables
+            .iter()
+            .find(|t| t.block == drag.block);
+        drag.update(hit, x, y);
         self.preview.markdown.table_drag = Some(drag);
         self.request_redraw();
     }
@@ -546,23 +216,10 @@ impl App {
         let Some(hit) = self.hits.markdown_tables.iter().find(|t| t.block == block) else {
             return false;
         };
-        if col >= hit.cols.len() {
+        let Some(resize) = TableColResize::start(doc, hit, col, x) else {
             return false;
-        }
-        let widths: Vec<f32> = hit
-            .cols
-            .iter()
-            .map(|&w| w.max(plinth_typeset::MIN_TABLE_COL_WIDTH))
-            .collect();
-        let start_width = widths[col];
-        self.preview.markdown.table_col_resize = Some(TableColResize {
-            doc,
-            block,
-            col,
-            start_x: x,
-            start_width,
-            widths,
-        });
+        };
+        self.preview.markdown.table_col_resize = Some(resize);
         self.preview.markdown.table_hover = None;
         self.request_redraw();
         true
@@ -573,11 +230,7 @@ impl App {
         let Some(mut drag) = self.preview.markdown.table_col_resize.take() else {
             return;
         };
-        let new_w = (drag.start_width + (x - drag.start_x))
-            .max(plinth_typeset::MIN_TABLE_COL_WIDTH)
-            .round();
-        if (drag.widths[drag.col] - new_w).abs() >= 0.5 {
-            drag.widths[drag.col] = new_w;
+        if drag.update(x) {
             self.preview
                 .markdown
                 .table_col_widths
@@ -673,6 +326,7 @@ mod tests {
     use plinth_preview::markdown::Align;
 
     use super::*;
+    use crate::app::hits::TableHit;
 
     fn sample_hit() -> TableHit {
         TableHit {
