@@ -77,9 +77,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let left = (area.x + (area.w - width) / 2.0).round();
     let _ = number_room(app, frame);
     let base = app.markdown_base_size();
-    let (images_version, loaded) = app.preview.markdown.images.begin_layout();
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
+    let source = app.preview.markdown.parse_serial;
+    let block_selected = app.active_block_selection().is_some();
+    let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
+    let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
+    let current_rev = app.editor.active().map(|d| d.revision);
+    let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
     let key = Key {
         theme_rev: app.theme_rev,
         width,
@@ -96,10 +101,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         horizontal_scroll: true,
     };
-    let source = app.preview.markdown.parse_serial;
-    let block_selected = app.active_block_selection().is_some();
-    let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
-    let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let blank = live.as_ref().is_some_and(|l| l.blank);
     let toggled = app.preview.markdown.toggled_now.take();
     let property_changed = std::mem::take(&mut app.preview.markdown.property_layout_dirty);
@@ -234,7 +235,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 if old.as_ref().is_none_or(|l| l.source != source) {
                     app.preview.markdown.selection = None;
                 }
-                let current_rev = app.editor.active().map(|d| d.revision);
                 let mut slide = false;
                 if !resumed {
                     app.preview.markdown.find_doc = None;
