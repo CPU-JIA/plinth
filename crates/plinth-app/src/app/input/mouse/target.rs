@@ -211,6 +211,15 @@ impl App {
         if self.link_tooltip_at(x, y).is_some() {
             return self.pointer.hover;
         }
+        if self
+            .preview
+            .markdown
+            .diagram
+            .as_ref()
+            .is_some_and(|view| view.area.contains(x, y))
+        {
+            return Hover::None;
+        }
         match self.target_at(x, y) {
             Target::WindowControl(control) => Hover::WindowControl(control),
             Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),
@@ -845,9 +854,10 @@ impl App {
             self.set_cursor_icon(icon);
             return;
         }
-        // 位于全屏查看的图片上时，工具栏按钮处显示手形指针，其余位置显示表示可拖动的抓手指针。
+        // 位于全屏查看的图片上时，工具栏按钮处显示手形指针，其余位置显示表示可拖动的抓手指针；
+        // 正在拖动外部部件（如侧栏分隔条）跨越查看区域时保留原拖动光标。
         if let Some(view) = &self.preview.markdown.diagram
-            && (view.area.contains(x, y) || view.grab.is_some())
+            && (view.grab.is_some() || (!self.has_active_drag() && view.area.contains(x, y)))
             && !self.settings.open
             && self.overlays.form_dialog.is_none()
         {
