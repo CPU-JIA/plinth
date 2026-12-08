@@ -1068,6 +1068,13 @@ impl Cx<'_, '_> {
                 out,
             );
             let now_done = self.raw.as_ref().is_some_and(|r| r.done);
+            let raw_shows_marker = !was_done
+                && now_done
+                && item.task.is_none()
+                && self.raw.as_ref().is_some_and(|raw| {
+                    block::first_block_source(&item.blocks)
+                        .is_some_and(|body_start| raw.leaf.start < body_start)
+                });
             if !was_done && now_done {
                 live_item = Some(i);
             }
@@ -1077,7 +1084,7 @@ impl Cx<'_, '_> {
             }
             let baseline = flow.marker_baseline();
             match (item.task, start) {
-                _ if item.bare => {}
+                _ if item.bare || raw_shows_marker => {}
                 (Some(checked), _) => {
                     let size = (base * 0.85).round();
                     let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);

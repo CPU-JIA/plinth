@@ -275,6 +275,8 @@ struct Builder<'s> {
     cell_style: bool,
     /// 正在收集的代码块是文件开头的 YAML front matter。
     front: bool,
+    /// `pulldown-cmark` 实际解析出了文档开头的元数据块。
+    has_metadata_block: bool,
     /// 当前顶层块在原文里的起点（字节偏移）。
     start_at: usize,
     /// 各顶层块在原文中的范围，与 `root` 一一对应。
@@ -836,6 +838,9 @@ impl Builder<'_> {
                 self.code = Some(("yaml".to_owned(), String::new(), None));
                 self.code_map = SourceMap::default();
                 self.front = true;
+                if self.root.is_empty() && self.stack.is_empty() {
+                    self.has_metadata_block = true;
+                }
             }
             Tag::HtmlBlock => {
                 // HTML 表格的单元格可以跨几个 HTML 块（中间空一行写 Markdown），不在这里结束。
@@ -1100,6 +1105,7 @@ impl Builder<'_> {
                 self.ranges.push(range);
             }
         }
+        let has_metadata_block = self.has_metadata_block;
         let has_toc = contents(&mut self.root[..main]);
         for (block, range) in self.root.iter_mut().zip(&self.ranges) {
             rebase(block, range.start);
@@ -1146,10 +1152,11 @@ impl Builder<'_> {
         let blank_rows = blank_rows(source, &self.ranges, main, &intra_gaps);
         let properties = match properties::header(source) {
             properties::Header::Valid { end, fields }
-                if self
-                    .ranges
-                    .first()
-                    .is_some_and(|r| r.start <= 3 && r.end <= end) =>
+                if has_metadata_block
+                    && self
+                        .ranges
+                        .first()
+                        .is_some_and(|r| r.start <= 3 && r.end <= end) =>
             {
                 Some((end, fields))
             }
@@ -1208,7 +1215,7 @@ fn contents(blocks: &mut [Block]) -> bool {
         })
         .collect();
     if headings.is_empty() {
-        return false;
+        return true;
     }
     let list = Block::List(None, contents_items(&headings));
     for block in blocks.iter_mut().filter(|block| is_marker(block)) {
