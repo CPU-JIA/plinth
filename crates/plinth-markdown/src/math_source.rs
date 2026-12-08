@@ -1,146 +1,178 @@
 //! Keep Markdown block and table syntax from splitting recognized mathematics.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Options, Parser, Tag};
-
-const PUNCTUATION: [u8; 4] = *b"|=-+";
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 pub(super) struct Protected {
     pub(super) text: String,
-    markers: [u8; 4],
+    latex: String,
+    has_latex_delims: bool,
+    swapped: Vec<usize>,
+    table_formulas: Vec<Range<usize>>,
 }
 
 impl Protected {
-    /// Restore byte-for-byte source content after the parser used the protected text.
-    pub(super) fn restore(&self, event: Event<'_>) -> Event<'static> {
-        let restored = |value: pulldown_cmark::CowStr<'_>| {
-            if !value.bytes().any(|byte| self.markers.contains(&byte)) {
-                return value.into_static();
-            }
-            let mut value = value.into_string();
-            for (marker, punctuation) in self.markers.into_iter().zip(PUNCTUATION) {
-                if value.contains(char::from(marker)) {
-                    value = value.replace(char::from(marker), &char::from(punctuation).to_string());
+    /// Restore byte-for-byte source content and delimiter flavor after parsing `self.text`.
+    pub(super) fn restore(
+        &self,
+        mut event: Event<'_>,
+        local_range: &Range<usize>,
+        orig_slice: &str,
+    ) -> Event<'static> {
+        if self
+            .table_formulas
+            .binary_search_by_key(&local_range.start, |range| range.start)
+            .is_ok_and(|index| self.table_formulas[index] == *local_range)
+        {
+            match &mut event {
+                Event::InlineMath(value) => {
+                    let source = &self.latex[local_range.clone()];
+                    if source.len() >= 2 {
+                        *value = source[1..source.len() - 1].replace("\\|", "|").into();
+                    }
                 }
+                Event::DisplayMath(value) => {
+                    let source = &self.latex[local_range.clone()];
+                    if source.len() >= 4 {
+                        *value = source[2..source.len() - 2].replace("\\|", "|").into();
+                    }
+                }
+                _ => {}
             }
-            value.into()
-        };
-        match event {
-            Event::InlineMath(value) => Event::InlineMath(restored(value)),
-            Event::DisplayMath(value) => Event::DisplayMath(restored(value)),
-            Event::Text(value) => Event::Text(restored(value)),
-            other => other.into_static(),
         }
+
+        let k = self.swapped.partition_point(|&at| at < local_range.start);
+        let has_swapped = self.swapped.get(k).is_some_and(|&at| at < local_range.end);
+        if has_swapped {
+            match &mut event {
+                Event::Text(value)
+                | Event::Code(value)
+                | Event::InlineMath(value)
+                | Event::DisplayMath(value) => {
+                    if let Some(restored) = super::delims::unprotect(value) {
+                        *value = restored.into();
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if self.has_latex_delims
+            && let Event::DisplayMath(value) = event
+        {
+            let (inline, restored) = super::delims::restore(orig_slice, &value);
+            return if inline {
+                Event::InlineMath(restored.into_owned().into())
+            } else {
+                Event::DisplayMath(restored.into_owned().into())
+            };
+        }
+
+        event.into_static()
     }
 }
 
-fn inline_formulas(source: &str, options: Options) -> impl Iterator<Item = Range<usize>> + '_ {
-    Parser::new_ext(source, options - Options::ENABLE_TABLES)
+fn line_table_formulas(line: &str, options: Options) -> Vec<Range<usize>> {
+    Parser::new_ext(line, options - Options::ENABLE_TABLES)
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            let event = super::filter_dollar_digit(event, &range, source);
-            matches!(event, Event::InlineMath(_)).then_some(range)
+            let event = super::filter_dollar_digit(event, &range, line);
+            (matches!(event, Event::InlineMath(_) | Event::DisplayMath(_))
+                && line[range.clone()].contains('|'))
+            .then_some(range)
         })
+        .collect()
 }
 
 pub(super) fn table_formulas(line: &str) -> Vec<Range<usize>> {
-    if !line.contains('$') || !line.contains('|') {
+    if !line.contains('|')
+        || (!line.contains('$') && !line.contains("\\(") && !line.contains("\\["))
+    {
         return Vec::new();
     }
-    inline_formulas(line, super::options()).collect()
+    let masked = super::delims::mask(line, super::options());
+    line_table_formulas(&masked, super::options())
+}
+
+fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range<usize>>) {
+    if !options.contains(Options::ENABLE_TABLES) || !latex.contains('$') || !latex.contains('|') {
+        return (None, Vec::new());
+    }
+    let mut masked: Option<String> = None;
+    let mut candidates = Vec::new();
+    let mut start = 0;
+    for line in latex.split_inclusive('\n') {
+        for span in line_table_formulas(line, options) {
+            let range = start + span.start..start + span.end;
+            let out = masked.get_or_insert_with(|| latex.to_owned());
+            let mut escaped = false;
+            for (i, byte) in latex[range.clone()].bytes().enumerate() {
+                if byte == b'|' && !escaped {
+                    let at = range.start + i;
+                    out.replace_range(at..at + 1, ":");
+                }
+                escaped = byte == b'\\' && !escaped;
+            }
+            candidates.push(range);
+        }
+        start += line.len();
+    }
+    let Some(mut masked) = masked else {
+        return (None, Vec::new());
+    };
+    let found = |list: &[Range<usize>], range: &Range<usize>| {
+        list.binary_search_by_key(&range.start, |r| r.start)
+            .is_ok_and(|i| list[i] == *range)
+    };
+    let mut table = false;
+    let mut confirmed = Vec::new();
+    for (event, range) in Parser::new_ext(&masked, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Table(_)) => table = true,
+            Event::End(TagEnd::Table) => table = false,
+            Event::InlineMath(_) | Event::DisplayMath(_) if table && found(&candidates, &range) => {
+                confirmed.push(range);
+            }
+            _ => {}
+        }
+    }
+    if confirmed.is_empty() {
+        return (None, confirmed);
+    }
+    for range in candidates {
+        if !found(&confirmed, &range) {
+            masked.replace_range(range.clone(), &latex[range]);
+        }
+    }
+    (Some(masked), confirmed)
 }
 
 pub(super) fn protect(source: &str, options: Options) -> Option<Protected> {
-    let tables =
-        options.contains(Options::ENABLE_TABLES) && source.contains('$') && source.contains('|');
-    let display = source.contains("$$");
-    if !options.contains(Options::ENABLE_MATH) || (!tables && !display) {
+    if !options.contains(Options::ENABLE_MATH) {
         return None;
     }
-
-    // A marker occupies the same byte as its source punctuation, preserving selection offsets.
-    let mut unused = (1..=8).filter(|marker| !source.as_bytes().contains(marker));
-    let markers = [
-        unused.next()?,
-        unused.next()?,
-        unused.next()?,
-        unused.next()?,
-    ];
-    let mut masked = None;
-    if display {
-        let skip: Vec<_> = Parser::new_ext(source, options - Options::ENABLE_MATH)
-            .into_offset_iter()
-            .filter_map(|(event, range)| match event {
-                Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_))
-                | Event::Code(_) => Some(range),
-                _ => None,
-            })
-            .collect();
-        let mut skip = skip.iter().peekable();
-        let mut offset = 0;
-        let mut opener = None;
-        for line in source.split_inclusive('\n') {
-            let start = offset;
-            offset += line.len();
-            let leading = line.bytes().take_while(|byte| *byte == b' ').count();
-            if leading > 3 || line.trim() != "$$" {
-                continue;
-            }
-            while skip.next_if(|range| range.end <= start).is_some() {}
-            if skip
-                .peek()
-                .is_some_and(|range| range.contains(&(start + leading)))
-            {
-                continue;
-            }
-            let Some(body) = opener.take() else {
-                opener = Some(offset);
-                continue;
-            };
-            let mut at = body;
-            for body_line in source[body..start].split_inclusive('\n') {
-                let stripped = body_line.trim_start_matches([' ', '\t']);
-                if let Some(leading) = stripped.bytes().next()
-                    && let Some(marker) = PUNCTUATION.iter().position(|byte| *byte == leading)
-                    && marker != 0
-                {
-                    let bytes = masked.get_or_insert_with(|| source.as_bytes().to_vec());
-                    bytes[at + body_line.len() - stripped.len()] = markers[marker];
-                }
-                at += body_line.len();
-            }
+    let masked_delims = super::delims::mask(source, options);
+    let has_latex_delims = matches!(masked_delims, Cow::Owned(_));
+    let (latex, swapped) = match masked_delims {
+        Cow::Borrowed(text) => super::delims::protect(text),
+        Cow::Owned(masked) => {
+            let (protected, swapped) = super::delims::protect(&masked);
+            (Cow::Owned(protected.into_owned()), swapped)
         }
+    };
+    let (table_masked, table_formulas) = mask_table_pipes(&latex, options);
+    if !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
+        return None;
     }
-
-    if tables {
-        let protected = masked
-            .as_deref()
-            .and_then(|bytes| std::str::from_utf8(bytes).ok());
-        let pipes: Vec<_> = inline_formulas(protected.unwrap_or(source), options)
-            .filter(|range| !source[range.clone()].contains(['\r', '\n']))
-            .flat_map(|range| {
-                let mut escaped = false;
-                source[range.clone()]
-                    .bytes()
-                    .enumerate()
-                    .filter_map(move |(offset, byte)| {
-                        let pipe = byte == b'|' && !escaped;
-                        escaped = byte == b'\\' && !escaped;
-                        pipe.then_some(range.start + offset)
-                    })
-            })
-            .collect();
-        if !pipes.is_empty() {
-            let bytes = masked.get_or_insert_with(|| source.as_bytes().to_vec());
-            for pipe in pipes {
-                bytes[pipe] = markers[0];
-            }
-        }
-    }
-
+    let latex_owned = latex.into_owned();
+    let text = table_masked.unwrap_or_else(|| latex_owned.clone());
     Some(Protected {
-        text: String::from_utf8(masked?).ok()?,
-        markers,
+        text,
+        latex: latex_owned,
+        has_latex_delims,
+        swapped,
+        table_formulas,
     })
 }

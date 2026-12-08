@@ -25,6 +25,7 @@ pub fn options() -> Options {
 }
 
 pub mod convert;
+mod delims;
 mod math_source;
 pub mod note_links;
 mod types;
@@ -94,6 +95,9 @@ impl<'a> Iterator for SourceEvents<'a> {
 fn filter_dollar_digit<'a>(event: Event<'a>, range: &Range<usize>, text: &'a str) -> Event<'a> {
     if matches!(event, Event::InlineMath(_))
         && text
+            .get(range.clone())
+            .is_some_and(|slice| slice.starts_with('$'))
+        && text
             .as_bytes()
             .get(range.end)
             .is_some_and(u8::is_ascii_digit)
@@ -159,12 +163,10 @@ fn protected_events<'a>(
 ) -> Vec<(Event<'a>, Range<usize>)> {
     Parser::new_ext(&protected.text, options)
         .into_offset_iter()
-        .map(|(event, range)| {
-            let range = (base + range.start)..(base + range.end);
-            (
-                filter_dollar_digit(protected.restore(event), &range, text),
-                range,
-            )
+        .map(|(event, local_range)| {
+            let range = (base + local_range.start)..(base + local_range.end);
+            let event = protected.restore(event, &local_range, &text[range.clone()]);
+            (filter_dollar_digit(event, &range, text), range)
         })
         .collect()
 }
@@ -759,14 +761,18 @@ impl Builder<'_> {
                 self.text(&format!("[{n}]"), Style::NOTE);
                 self.styles.pop();
             }
-            Event::SoftBreak if self.preserve_line_breaks && self.image.is_none() => {
+            Event::SoftBreak
+                if self.preserve_line_breaks && self.inline.is_some() && self.image.is_none() =>
+            {
                 self.text("\n", 0);
             }
             Event::SoftBreak if self.inline.is_some() && self.image.is_none() => {
                 self.soft = true;
                 self.soft_at = self.start;
             }
-            Event::SoftBreak => self.text(" ", 0),
+            Event::SoftBreak if self.image.is_some() => self.text(" ", 0),
+            // 段落被单独成行的公式分开后，后半段不以空格开头。
+            Event::SoftBreak => {}
             Event::HardBreak => self.text("\n", 0),
             Event::Rule => {
                 self.finish_inline();
