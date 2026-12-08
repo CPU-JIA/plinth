@@ -61,6 +61,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
 
       # Markdown fixtures and embedded text are build inputs. Pushes and manual runs always build.
       - name: Changed files
@@ -128,22 +129,6 @@ jobs:
           fi
           echo "test_args=${test_args}" >> "$GITHUB_OUTPUT"
 
-  # Formatting is the same on every platform, so it is checked once, on Linux.
-  format:
-    name: Format
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-
-      # Installs the version and components named in rust-toolchain.toml.
-      - name: Install Rust
-        run: rustup toolchain install
-
-      - name: rustfmt
-        run: cargo fmt --all --check
-
   lint:
     name: lint (${{ matrix.name }})
     needs: changes
@@ -166,12 +151,22 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      - name: Release metadata
+        if: runner.os == 'Linux'
+        run: node release/common/check-release.mjs
+
       # Installs the version and components named in rust-toolchain.toml.
       - name: Install Rust
         run: rustup toolchain install
 
+      # Formatting is the same on every platform, so it is checked once, on Linux.
+      - name: rustfmt
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
       - uses: Swatinem/rust-cache@v2
         with:
+          key: lint-v2
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
 
@@ -249,7 +244,7 @@ jobs:
         run: |
           if [[ "${RESTORED}" == true ]] \
             && sudo cp ~/linux-packages/*.deb /var/cache/apt/archives/ \
-            && sudo apt-get install -y --no-install-recommends --no-download ${PACKAGES}; then
+            && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -o Dpkg::Options::="--force-unsafe-io" --no-install-recommends --no-download ${PACKAGES}; then
             exit 0
           fi
           sudo apt-get clean
@@ -258,7 +253,7 @@ jobs:
           rm -rf ~/linux-packages
           mkdir -p ~/linux-packages
           cp /var/cache/apt/archives/*.deb ~/linux-packages/
-          sudo apt-get install -y --no-install-recommends ${PACKAGES}
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -o Dpkg::Options::="--force-unsafe-io" --no-install-recommends ${PACKAGES}
 
       - name: Configure Linux linker
         if: runner.os == 'Linux'
@@ -313,15 +308,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item target/debug/conpty.dll, target/debug/OpenConsole.exe
 
-  wasm-assets:
-    name: Release metadata
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - run: node release/common/check-release.mjs
-
   result:
     name: >-
       ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled')
@@ -330,7 +316,7 @@ jobs:
       always()
       && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
           || github.event.label.name == 'ci: full')
-    needs: [changes, format, lint, test, wasm-assets]
+    needs: [changes, lint, test]
     runs-on: ubuntu-24.04
     steps:
       - name: All checks passed
