@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use plinth_preview::markdown::paragraph::Kind;
+use plinth_richtext::commands::ParagraphKind as Kind;
 pub(super) use plinth_richtext::line_text;
 use plinth_richtext::{WritingCommand, commands};
 
