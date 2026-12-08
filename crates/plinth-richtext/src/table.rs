@@ -120,6 +120,41 @@ impl<D: Copy + Eq> TableSelection<D> {
     }
 }
 
+/// 计算表格内 Shift+单击产生的跨单元格矩形选区（或扩展已有表格选区）。
+///
+/// 若已存在同表格的活跃选区，直接更新其焦点格；否则从当前正文光标所在单元格扩展到目标格
+/// （同一单元格时返回 `None`，交回格内文本选区处理）。
+pub fn shift_click_table_selection<D: Copy + Eq>(
+    doc: D,
+    revision: u64,
+    rope: &Rope,
+    hit: &TableHit,
+    clicked_cell: (usize, usize),
+    active: Option<&TableSelection<D>>,
+    caret_source: Option<usize>,
+) -> Option<TableSelection<D>> {
+    if let Some(sel) = active.filter(|s| s.block == hit.block) {
+        let mut next = sel.clone();
+        next.focus = clicked_cell;
+        return Some(next);
+    }
+    let caret = caret_source?;
+    if !hit.range.contains(&caret) {
+        return None;
+    }
+    let end = hit.range.end.min(rope.len_bytes());
+    let text = rope.get_byte_slice(hit.range.start..end)?.to_string();
+    let origin = cells::cell_at(&text, caret - hit.range.start)?;
+    (origin != clicked_cell).then(|| TableSelection {
+        doc,
+        revision,
+        block: hit.block,
+        range: hit.range.clone(),
+        anchor: origin,
+        focus: clicked_cell,
+    })
+}
+
 /// 可横向滚动的表格对应的底部滚动条轨道与总宽信息。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableBar {
@@ -671,5 +706,34 @@ mod tests {
         let selected_bytes = rope.char_to_byte(clamped.anchor)..rope.char_to_byte(clamped.head);
         assert_eq!(&md[selected_bytes], "$|x|$");
         assert_eq!(pos, clamped.anchor);
+    }
+
+    #[test]
+    fn shift_click_table_selection_starts_extends_and_skips_same_cell() {
+        let md = "| A | B |\n| --- | --- |\n| c1 | c2 |\n";
+        let rope = Rope::from_str(md);
+        let mut hit = sample_hit();
+        hit.range = 0..md.len();
+        let caret_in_a = md.find('A').unwrap();
+
+        // 同单元格不建矩形选区。
+        assert!(
+            shift_click_table_selection(1u64, 1, &rope, &hit, (0, 0), None, Some(caret_in_a))
+                .is_none()
+        );
+
+        // 跨单元格从 A(0,0) 扩到 c2(1,1)。
+        let created =
+            shift_click_table_selection(1u64, 1, &rope, &hit, (1, 1), None, Some(caret_in_a))
+                .expect("table selection");
+        assert_eq!(created.anchor, (0, 0));
+        assert_eq!(created.focus, (1, 1));
+
+        // 已有活跃表格选区时继续移动 focus。
+        let extended =
+            shift_click_table_selection(1u64, 1, &rope, &hit, (1, 0), Some(&created), None)
+                .expect("extended selection");
+        assert_eq!(extended.anchor, (0, 0));
+        assert_eq!(extended.focus, (1, 0));
     }
 }
