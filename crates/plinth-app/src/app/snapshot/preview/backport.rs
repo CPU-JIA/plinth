@@ -439,3 +439,60 @@ fn apply_snippet_handles_multibyte_utf8_caret_in_block_mode() {
     assert_eq!(caret, "前文\n\n中文".chars().count());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn live_quote_lazy_click_tab_quote_editing_and_inline_triple_backtick_behave_cleanly() {
+    use winit::keyboard::{Key, NamedKey};
+
+    // #90: Clicking lazy `===` continuation inside a quote keeps it a paragraph.
+    let (mut app_a1, dir_a1) = live_doc("md-lazy-quote-click", "> foo\n===\n\n(below)\n");
+    let shown = app_a1.preview.markdown.full_text().unwrap();
+    let at = shown[..shown.find("foo").unwrap()].chars().count();
+    let pt = point_of(&app_a1, at + 1);
+    super::click(&mut app_a1, pt);
+    paint(&mut app_a1);
+    assert_eq!(
+        app_a1.preview.markdown.full_text().as_deref(),
+        Some("foo\n===\n(below)\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir_a1);
+
+    // #91: Enter in a tab-indented quote inside a list item stays inside both containers.
+    let src_tab = "- 外层列表项\n\t> 前半段后半段\n\n结尾\n";
+    let (mut app_enter, dir_enter) = live_doc("md-tab-quote-enter", src_tab);
+    put_caret(&mut app_enter, "前半段", true);
+    app_enter.start_live_editing();
+    assert!(app_enter.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app_enter);
+    assert_eq!(
+        marked(&app_enter),
+        "- 外层列表项\n\t> 前半段\n\t>\n\t> |后半段\n\n结尾\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir_enter);
+
+    // #92: Backspace at start of tab-indented quote inside a list item strips only `> `.
+    let (mut app_bs, dir_bs) = live_doc("md-tab-quote-bs", src_tab);
+    put_caret(&mut app_bs, "\t> ", true);
+    app_bs.start_live_editing();
+    assert!(app_bs.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app_bs);
+    assert_eq!(marked(&app_bs), "- 外层列表项\n\t|前半段后半段\n\n结尾\n");
+    let _ = std::fs::remove_dir_all(&dir_bs);
+
+    // #93: Typing ```` ```code``` ```` on a line without Enter retracts trailing fence and keeps following paragraphs intact.
+    let (mut app_bt, dir_bt) = live_doc("md-inline-triple-bt", "\n\n无辜段落\n");
+    app_bt.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
+    app_bt.start_live_editing();
+    for ch in "```code```".chars() {
+        let s = ch.to_string();
+        let k = Key::Character(s.as_str().into());
+        if !app_bt.markdown_key(&k, false) {
+            app_bt.run(plinth_editor::Command::Insert(s));
+        }
+        settle(&mut app_bt);
+    }
+    assert_eq!(marked(&app_bt), "```code```|\n\n无辜段落\n");
+    let parsed = app_bt.preview.markdown.session.parsed.as_deref().unwrap();
+    assert_eq!(parsed.blocks.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir_bt);
+}

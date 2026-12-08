@@ -279,6 +279,45 @@ impl Lines {
         Block::Paragraph(verbatim(plain, insert, |at| Some(self.to_text(at))))
     }
 
+    /// Preserve quote-container context when `Lines::strip` exposes a non-quoted Setext underline.
+    ///
+    /// Returns `Some(None)` if `text` is genuinely a `Heading` inside the quote,
+    /// `Some(Some(inline))` if `text` is a single `Paragraph` inside the quote,
+    /// or `None` if stripping `>` merged across a block break (e.g. `> foo\n---`).
+    fn inspect_quoted_setext(
+        &self,
+        text: &str,
+        preserve_line_breaks: bool,
+    ) -> Option<Option<Inline>> {
+        let mut parsed = parse_with_line_breaks(text, preserve_line_breaks);
+        if parsed.blocks.len() != 1 {
+            return None;
+        }
+        let block_start = parsed.ranges.first().map_or(0, |r| r.start);
+        let mut cur = parsed.blocks.pop()?;
+        while let Block::Quote(_, mut inner) = cur {
+            if inner.len() != 1 {
+                return None;
+            }
+            cur = inner.pop()?;
+        }
+        match cur {
+            Block::Heading(1 | 2, _) => Some(None),
+            Block::Paragraph(mut inline) => {
+                let base = block_start + inline.source;
+                let mut remapped = SourceMap::default();
+                for (at, raw_src, len) in inline.map.iter_spans() {
+                    let plain_src = self.to_plain(base + raw_src);
+                    remapped.push(at, plain_src, len);
+                }
+                inline.map = remapped;
+                inline.source = 0;
+                Some(Some(inline))
+            }
+            _ => None,
+        }
+    }
+
     /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记。
     fn reveal_blocks(
         &self,
@@ -320,6 +359,27 @@ impl Lines {
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
+                    if leading_quote
+                        && matches!(level, 1 | 2)
+                        && !plain.trim_start_matches([' ', '\t']).starts_with('#')
+                    {
+                        match self.inspect_quoted_setext(text, preserve_line_breaks) {
+                            Some(Some(para)) => {
+                                return vec![Block::Paragraph(self.reveal_slice(
+                                    text,
+                                    0..plain.len(),
+                                    0,
+                                    &para,
+                                    caret,
+                                    insert,
+                                    leading_quote,
+                                    None,
+                                ))];
+                            }
+                            None => return vec![self.verbatim_block(insert)],
+                            Some(None) => {}
+                        }
+                    }
                     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
                     vec![Block::Heading(
                         *level,
@@ -531,6 +591,7 @@ impl Lines {
             let src = base + raw_src;
             emit(&mut out, s..src.max(s), t..at.max(t));
             t = t.max(at);
+            s = s.max(src);
             if len > 0 {
                 out.copy(inline, at..at + len, Some((src, self)), &elements, caret);
                 t = at + len;
