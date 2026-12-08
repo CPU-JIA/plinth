@@ -345,8 +345,12 @@ impl App {
 /// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
 /// 时会运行这些文件。
 pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
-    let url = match url.strip_prefix("file://") {
-        Some(rest) => &rest[rest.find('/')?..],
+    let (is_file_url, url) = match url
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
+        .map(|_| &url[7..])
+    {
+        Some(rest) => (true, &rest[rest.find('/')?..]),
         None if url.is_empty()
             || url.contains("://")
             || plinth_preview::note_links::is_web(url)
@@ -355,17 +359,25 @@ pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
         {
             return None;
         }
-        None => url,
+        None => (false, url),
     };
     let path = url.split(['#', '?']).next().unwrap_or_default();
     if path.is_empty() {
         return None;
     }
-    let path = percent_decode(path);
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut path = percent_decode(path);
     #[cfg(windows)]
-    let path = path.strip_prefix('/').filter(|rest| {
-        matches!(rest.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
-    }).unwrap_or(&path);
+    if is_file_url
+        && matches!(
+            path.as_bytes(),
+            [b'/', drive, b':', b'/' | b'\\', ..] | [b'/', drive, b':'] if drive.is_ascii_alphabetic()
+        )
+    {
+        path.remove(0);
+    }
+    #[cfg(not(windows))]
+    let _ = is_file_url;
     let path = Path::new(&path);
     Some(if path.is_absolute() {
         path.to_path_buf()

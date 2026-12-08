@@ -547,6 +547,9 @@ impl App {
         self.backup.due = None;
 
         let (writes, removes, _) = self.backup_plan(false);
+        if writes.is_empty() && removes.is_empty() {
+            return None;
+        }
         for (id, revision, snapshot) in &writes {
             let header = Some(snapshot.header().to_owned());
             self.mark_written(*id, snapshot.file.clone(), *revision, header);
@@ -603,6 +606,7 @@ impl App {
     /// 只看内存里的状态，不碰磁盘；每处理完一批事件都调用。
     pub(crate) fn kept_on_quit(&self, doc: &plinth_editor::Document) -> bool {
         self.config.hot_exit != Some(false)
+            && self.backup.job.is_none()
             && Backups::wanted(doc)
             && self.backup.written.contains_key(&doc.id)
     }

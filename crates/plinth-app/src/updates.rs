@@ -421,11 +421,25 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
     let timeout = DOWNLOAD_TIMEOUT.to_string();
     let mut curl = curl();
     let proxied = plinth_editor::proxy::configured(&curl);
+    let proto = if cfg!(test) {
+        "=http,https,file"
+    } else {
+        "=http,https"
+    };
     let curl = curl
-        .args(["--fail", "--silent", "--show-error", "--location"])
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            proto,
+            "--proto-redir",
+            "=http,https",
+        ])
         .args(["--max-time", &timeout, "--output"])
         .arg(path)
-        .arg(url)
+        .args(["--", url])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -435,7 +449,7 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
             let child = wget()
                 .args(["--quiet", "--timeout", &timeout, "--output-document"])
                 .arg(path)
-                .arg(url)
+                .args(["--", url])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())

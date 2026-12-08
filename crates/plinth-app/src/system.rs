@@ -197,17 +197,29 @@ pub(crate) fn default_icloud_folder() -> Option<PathBuf> {
     resolve_icloud_folder().map(|(path, _)| path)
 }
 
+/// 返回当前用户的主目录：Unix 取 `HOME`，Windows 优先取 `USERPROFILE`（其次 `HOME`）。
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+    home.map(PathBuf::from)
+}
+
 /// 将用户主目录前缀缩写为 `~`，便于在设置列表展示简洁路径。
 pub(crate) fn abbreviate_home(path: &Path) -> String {
-    #[cfg(unix)]
-    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-        let home = PathBuf::from(home);
-        if let Ok(rel) = path.strip_prefix(&home) {
-            if rel.as_os_str().is_empty() {
-                return "~".to_owned();
-            }
-            return format!("~/{}", rel.display());
+    if let Some(home) = home_dir()
+        && let Ok(rel) = path.strip_prefix(&home)
+    {
+        if rel.as_os_str().is_empty() {
+            return "~".to_owned();
         }
+        let rel = rel.display().to_string();
+        #[cfg(windows)]
+        let rel = rel.replace('\\', "/");
+        return format!("~/{rel}");
     }
     path.display().to_string()
 }
@@ -451,19 +463,25 @@ pub fn open_terminal(dir: &Path, app: Option<&str>) -> io::Result<()> {
             let app = app.unwrap_or("Terminal");
             spawn(Command::new("open").args(["-a", app]).arg(dir))
         } else if cfg!(windows) {
-            let mut command = Command::new("cmd");
-            command
-                .args(["/C", "start", "", app.unwrap_or("cmd.exe")])
-                .current_dir(dir);
-            // 只借用 `cmd` 的 `start` 启动终端：`cmd` 自身不需要窗口，打开的终端有自己的窗口。
-            // `0x0800_0000` 是 `CREATE_NO_WINDOW`，即不为 `cmd` 创建控制台窗口。
+            // 直接启动终端程序并分配新控制台窗口，避免经由 `cmd /C start` 被 shell 元字符注入。
+            let exe = app
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("cmd.exe");
+            let mut command = Command::new(exe);
+            command.current_dir(dir);
+            // `0x0000_0010` 是 `CREATE_NEW_CONSOLE`，为启动的终端分配独立的控制台窗口。
             #[cfg(windows)]
-            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0010);
             spawn(&mut command)
         } else {
+            let non_empty = |s: &str| {
+                let s = s.trim();
+                (!s.is_empty()).then(|| s.to_owned())
+            };
             let app = app
-                .map(str::to_owned)
-                .or_else(|| std::env::var("TERMINAL").ok())
+                .and_then(non_empty)
+                .or_else(|| std::env::var("TERMINAL").ok().and_then(|v| non_empty(&v)))
                 .or_else(|| {
                     let path = std::env::var_os("PATH")?;
                     TERMINALS

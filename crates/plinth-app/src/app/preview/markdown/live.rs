@@ -371,7 +371,10 @@ impl App {
         if op == "reset-widths" {
             return table_block.is_some_and(|block| self.reset_table_col_widths(block));
         }
-        let text = rope.byte_slice(range.clone()).to_string();
+        let Some(slice) = rope.get_byte_slice(range.clone()) else {
+            return false;
+        };
+        let text = slice.to_string();
         match op {
             "copy-table" => {
                 self.set_clipboard(text.trim_end().to_owned(), false);
@@ -644,7 +647,10 @@ impl App {
             return false;
         };
         let range = live.leaf.start..live.leaf.end.min(rope.len_bytes());
-        let text = rope.byte_slice(range.clone()).to_string();
+        let Some(slice) = rope.get_byte_slice(range.clone()) else {
+            return false;
+        };
+        let text = slice.to_string();
         let Some((r, c)) =
             plinth_preview::markdown::cells::cell_at(&text, caret.saturating_sub(range.start))
         else {
