@@ -797,3 +797,79 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     app.frame.renderer = Some(renderer);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
+    use crate::app::StatusKey;
+
+    let dir = sample_folder("windows-status-toggle");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Hello\n\nSome markdown writing.\n").unwrap();
+
+    let mut plinth = Plinth::new(None, None);
+    let mut main_app = blank_app(false);
+    main_app.panels.sidebar.legacy_chrome = false;
+    main_app.store.config_path = Some(dir.join("config.json"));
+    main_app.open_path(&note);
+    main_app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    paint(&mut main_app);
+
+    // 默认隐藏状态栏。
+    assert!(!main_app.status_bar_shown());
+    assert_eq!(main_app.layout.status.h, ISLAND_MARGIN);
+
+    let main = plinth.add_detached(main_app);
+    plinth.set_active(main);
+
+    // 在独立设置窗口（Windows / Linux / macOS 通用）切换「显示状态栏」，应立即同步到主窗口并渲染字数/字符/大小。
+    {
+        let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
+        settings.frame.renderer = blank_app(false).frame.renderer.take();
+        paint(settings);
+        assert!(!settings.switch_on(Setting::StatusBar));
+        click_part(settings, SettingsPart::Switch(Setting::StatusBar));
+        assert!(settings.switch_on(Setting::StatusBar));
+    }
+    plinth.settle_for_test();
+
+    {
+        let app = plinth.app(main);
+        assert!(app.status_bar_shown());
+        app.track_words();
+        paint(app);
+        assert_eq!(app.layout.status.h, STATUS_HEIGHT);
+        let keys: Vec<_> = app
+            .status
+            .motion
+            .entries()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(keys, [StatusKey::Words]);
+        assert!(
+            !app.hits
+                .status
+                .iter()
+                .any(|(_, item)| *item == crate::app::StatusItem::ReadOnly)
+        );
+    }
+
+    // 再次关闭开关，主窗口状态栏应恢复隐藏。
+    {
+        let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
+        paint(settings);
+        assert!(settings.switch_on(Setting::StatusBar));
+        click_part(settings, SettingsPart::Switch(Setting::StatusBar));
+        assert!(!settings.switch_on(Setting::StatusBar));
+    }
+    plinth.settle_for_test();
+
+    {
+        let app = plinth.app(main);
+        assert!(!app.status_bar_shown());
+        paint(app);
+        assert_eq!(app.layout.status.h, ISLAND_MARGIN);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

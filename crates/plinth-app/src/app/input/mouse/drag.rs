@@ -194,7 +194,7 @@ impl App {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
                 // 又松开吸附，从最大的平常尺寸接着拖。
-                let right = self.terminal_right();
+                let right = self.terminal_drawn_right();
                 let wanted = if right {
                     size - (x - start)
                 } else {

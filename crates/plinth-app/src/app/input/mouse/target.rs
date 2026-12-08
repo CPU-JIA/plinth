@@ -956,7 +956,7 @@ impl App {
             || self.pointer.hover == Hover::TerminalDivider
         {
             // 面板位于下方时上下拖动，位于右侧时左右拖动。
-            if self.terminal_right() {
+            if self.terminal_drawn_right() {
                 CursorIcon::ColResize
             } else {
                 CursorIcon::RowResize

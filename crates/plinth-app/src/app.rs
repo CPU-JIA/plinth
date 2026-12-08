@@ -494,7 +494,12 @@ impl Hover {
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide,
                 )
-                | Hover::Status(StatusItem::Terminal | StatusItem::Settings)
+                | Hover::Status(
+                    StatusItem::Settings
+                        | StatusItem::ReadOnly
+                        | StatusItem::Stats
+                        | StatusItem::Update,
+                )
                 | Hover::TreeMore
                 | Hover::CloudBadge(_)
                 | Hover::SidebarButton

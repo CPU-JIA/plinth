@@ -602,6 +602,7 @@ impl App {
         l.terminal_divider = Rect::default();
         l.column = Rect::default();
         if shown <= 0.0 {
+            self.terminal.drawn_right = right;
             return;
         }
         // 编辑区一栏：顶栏那一行连同下面的编辑区。
@@ -613,15 +614,26 @@ impl App {
         );
         l.column = column;
         if full >= 1.0 {
+            self.terminal.drawn_right = right;
             self.place_full_terminal(column, shown, right);
             return;
         }
-        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
-        if right {
-            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
-            if room < terminal::MIN_WIDTH {
+        let fits_right = column.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP >= terminal::MIN_WIDTH;
+        let fits_bottom = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP >= terminal::MIN_HEIGHT;
+        let drawn_right = match (right, fits_right, fits_bottom) {
+            (true, true, _) | (false, true, false) => true,
+            (true, false, true) | (false, _, true) => false,
+            _ => {
+                self.terminal.drawn_right = right;
+                self.place_full_terminal(column, shown, right);
                 return;
             }
+        };
+        self.terminal.drawn_right = drawn_right;
+        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
+        if drawn_right {
+            let l = &mut self.layout;
+            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
             let w = match self.terminal.width {
                 w if w > 0.0 => w,
                 _ => terminal::DEFAULT_WIDTH,
@@ -642,11 +654,13 @@ impl App {
             l.terminal = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
             l.terminal_divider = Rect::new(l.editor.right(), top, gap, h);
         } else {
+            let l = &mut self.layout;
             let room = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP;
-            if room < terminal::MIN_HEIGHT {
-                return;
-            }
-            let h = self.terminal.height.clamp(terminal::MIN_HEIGHT, room);
+            let h = match self.terminal.height {
+                h if h > 0.0 => h,
+                _ => terminal::DEFAULT_HEIGHT,
+            };
+            let h = h.clamp(terminal::MIN_HEIGHT, room);
             let shrink = ((h + ISLAND_GAP) * shown).round();
             for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
                 rect.h = (rect.h - shrink).max(0.0);
@@ -654,6 +668,7 @@ impl App {
             l.terminal = Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h);
             l.terminal_divider = Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap);
         }
+        let l = &mut self.layout;
         // 最大化、还原途中：编辑区按平常的大小排好不动，面板在平常的位置和整栏之间伸缩，
         // 盖在编辑区上面；途中分隔条不能拖。
         if full > 0.0 {

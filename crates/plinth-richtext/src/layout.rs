@@ -988,6 +988,20 @@ impl Laid {
         self.live.as_ref().map(|k| k.2)
     }
 
+    /// 光标所在叶子块上一次排版使用的输入法组合文字；不在实时编辑态时为 `None`。
+    pub fn live_preedit(&self) -> Option<&str> {
+        self.live.as_ref().map(|k| k.4.as_str())
+    }
+
+    /// 判断本次重排是否仅来自实时输入（文档版本号变化或输入法组合文字变化）。
+    pub fn is_typing_update(&self, current_rev: Option<u64>, live_key: Option<&LiveKey>) -> bool {
+        self.live_revision()
+            .is_some_and(|rev| Some(rev) != current_rev)
+            || self
+                .live_preedit()
+                .is_some_and(|prev| live_key.is_some_and(|k| prev != k.4.as_str()))
+    }
+
     /// 当前排版是否包含实时编辑叶子块。
     pub fn has_live(&self) -> bool {
         self.live.is_some()
