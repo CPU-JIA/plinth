@@ -449,3 +449,92 @@ fn shoot_outline() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn sidebar_outline_preference_persists_across_markdown_files_and_folders() {
+    let dir = sample_folder("persist-sidebar-outline");
+    let solo_a = dir.join("solo_a.md");
+    let solo_b = dir.join("solo_b.md");
+    let folder = dir.join("Vault");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(&solo_a, "# Alpha\n\n## Section A\n").unwrap();
+    std::fs::write(&solo_b, "# Beta\n\n## Section B\n").unwrap();
+    std::fs::write(folder.join("note.md"), "# Vault Note\n\n## Details\n").unwrap();
+
+    // 1. Selecting Outline in the sidebar persists `state.sidebar_outline = true`.
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&solo_a);
+    app.restore_sidebar_for_window();
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert!(app.state.sidebar_outline);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Outline);
+    assert!(app.sidebar_open());
+    let persisted = app.state.clone();
+
+    // 2. Opening another standalone .md file in a fresh window restores Outline directly.
+    let mut win2 = blank_app(false);
+    win2.panels.sidebar.legacy_chrome = false;
+    win2.state = persisted.clone();
+    win2.open_path(&solo_b);
+    win2.restore_sidebar_for_window();
+    paint(&mut win2);
+    assert_eq!(win2.panels.sidebar.view, SidebarView::Outline);
+    assert!(win2.sidebar_open());
+    assert_eq!(row_names(&win2), vec!["Beta", "Section B"]);
+
+    // 3. Opening another .md file from Start Home via open_files also lands on Outline.
+    let mut from_home = blank_app(false);
+    from_home.panels.sidebar.legacy_chrome = false;
+    from_home.state = persisted.clone();
+    from_home.restore_sidebar_for_window();
+    assert!(!from_home.sidebar_open());
+    from_home.open_files(&[crate::cli::Target {
+        path: solo_b.clone(),
+        line: None,
+        col: None,
+    }]);
+    paint(&mut from_home);
+    assert_eq!(from_home.panels.sidebar.view, SidebarView::Outline);
+    assert!(from_home.sidebar_open());
+    assert_eq!(row_names(&from_home), vec!["Beta", "Section B"]);
+
+    // 4. Opening a workspace folder with `sidebar_outline` stays on Outline and honors Search exit.
+    let mut ws = blank_app(false);
+    ws.panels.sidebar.legacy_chrome = false;
+    ws.state = persisted.clone();
+    ws.open_folder_now(&folder);
+    ws.restore_sidebar_for_window();
+    ws.open_path(&folder.join("note.md"));
+    paint(&mut ws);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Outline);
+    assert!(ws.sidebar_open());
+    assert_eq!(row_names(&ws), vec!["Vault Note", "Details"]);
+
+    // Toggling Search on and off returns to Outline instead of Files, keeping `sidebar_outline`.
+    ws.open_global_search(false);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Search);
+    assert!(ws.state.sidebar_outline);
+    let search_btn = ws.panels.sidebar.navigation.search;
+    press(&mut ws, search_btn);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Outline);
+
+    // Explicitly switching back to Files clears the persisted preference.
+    ws.show_files();
+    assert!(!ws.state.sidebar_outline);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Files);
+
+    // 5. If `config.outline == Some(false)` in standalone mode, safely fall back to Files without clearing state.
+    let mut disabled = blank_app(false);
+    disabled.panels.sidebar.legacy_chrome = false;
+    disabled.state = persisted;
+    disabled.config.outline = Some(false);
+    disabled.open_path(&solo_a);
+    disabled.restore_sidebar_for_window();
+    paint(&mut disabled);
+    assert_eq!(disabled.panels.sidebar.view, SidebarView::Files);
+    assert!(disabled.state.sidebar_outline);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
