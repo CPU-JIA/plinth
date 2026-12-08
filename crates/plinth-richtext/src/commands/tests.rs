@@ -1,5 +1,5 @@
 use super::*;
-use plinth_preview::markdown::{self, paragraph::Kind as ParagraphKind};
+use plinth_markdown::{self as markdown, paragraph::Kind as ParagraphKind};
 
 fn apply_plan(text: &str, plan: &EditPlan) -> String {
     let mut rope = Rope::from_str(text);

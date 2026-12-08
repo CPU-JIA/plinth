@@ -108,7 +108,7 @@ fn lay_with_options(
     style: &plinth_theme::TypesetStyle,
     images: &HashMap<PathBuf, ImageSlot>,
 ) -> Vec<(Out, f32)> {
-    let parsed = plinth_preview::markdown::parse(markdown);
+    let parsed = plinth_markdown::parse(markdown);
     let mut laid = Vec::new();
     draw_typeset(images, letter_spacing, style, |cx, env| {
         for block in &parsed.blocks {
@@ -254,7 +254,7 @@ fn tables_wider_than_the_text_scroll_sideways() {
 #[test]
 fn focused_empty_table_never_degrades_to_raw_source() {
     let md_src = "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
-    let parsed = plinth_preview::markdown::parse(md_src);
+    let parsed = plinth_markdown::parse(md_src);
     let mut renderer =
         Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
     let (images, toggled) = (HashMap::new(), HashSet::new());
@@ -355,7 +355,7 @@ fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
     );
     assert_eq!(col_count, 3);
 
-    let parsed = plinth_preview::markdown::parse(&markdown);
+    let parsed = plinth_markdown::parse(&markdown);
     const CUSTOM: [f32; 3] = [360.0, 360.0, 360.0];
     let mut custom_out = Out::default();
     draw_typeset(
@@ -918,7 +918,7 @@ fn extended_headings_lists_tables_and_inline_code_apply_styles() {
         ..DocColors::default()
     };
     let images = HashMap::new();
-    let parsed = plinth_preview::markdown::parse(
+    let parsed = plinth_markdown::parse(
         "# Centered\n\n## Ribbon\n\n- one\n- two\n\n`code`\n\n| H | V |\n|---|---|\n| 1 | 2 |\n",
     );
     let mut laid = Vec::new();
@@ -987,7 +987,7 @@ fn large_image_table_can_patch_an_edited_text_cell() {
     let mut markdown =
         "| Note | Image |\n|---|---|\n| A much wider note | ![icon](icon.png) |\n".to_owned();
     markdown.push_str(&"| old | |\n".repeat(100));
-    let parsed = plinth_preview::markdown::parse(&markdown);
+    let parsed = plinth_markdown::parse(&markdown);
     let block = &parsed.blocks[0];
     let images = HashMap::from([(PathBuf::from("icon.png"), ready_image(32, 32))]);
     let word_start = markdown.find("| old |").unwrap() + 2;
@@ -1001,9 +1001,9 @@ fn large_image_table_can_patch_an_edited_text_cell() {
         None,
     );
     markdown.replace_range(word_start..word_start + 3, "new");
-    let reparsed = plinth_preview::markdown::parse(&markdown);
+    let reparsed = plinth_markdown::parse(&markdown);
     let changed_image = markdown.replacen("icon.png", "mark.png", 1);
-    let reparsed_image = plinth_preview::markdown::parse(&changed_image);
+    let reparsed_image = plinth_markdown::parse(&changed_image);
     let edited = Raw::new(
         markdown.into(),
         0..original_len,
@@ -1196,7 +1196,7 @@ fn mixed_text_and_image_table_keeps_text_compact_and_scales_image() {
 
 #[test]
 fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
-    use plinth_preview::markdown::properties::{self, Header, control::PropertyControl};
+    use plinth_markdown::properties::{self, Header, control::PropertyControl};
 
     let md = "---\ntitle: Acme\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  license: MIT\n  exports:\n    targets: [browser, node]\nlinks:\n  - label: GitHub\n    url: https://example.com/gh\n---\n\nBody\n";
     let Header::Valid { fields, .. } = properties::header(md) else {

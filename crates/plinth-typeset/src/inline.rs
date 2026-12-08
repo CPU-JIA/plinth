@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plinth_preview::markdown::{Align, IMAGE_MARK, Inline, Length, Style};
+use plinth_markdown::{Align, IMAGE_MARK, Inline, Length, Style};
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -175,11 +175,7 @@ impl Cx<'_, '_> {
     /// 返回图片 `url` 的本地路径（网址的图片是下载到的缓存文件）和显示大小（逻辑像素）。
     ///
     /// 无法显示（读不了、下载不了、不让联网）时返回 `None`；还在读时大小为 0。
-    fn image(
-        &mut self,
-        image: &plinth_preview::markdown::Image,
-        room: f32,
-    ) -> Option<(PathBuf, f32, f32)> {
+    fn image(&mut self, image: &plinth_markdown::Image, room: f32) -> Option<(PathBuf, f32, f32)> {
         // `<picture>` 给深色外观配了图时，深色主题用它。
         let url = match &image.dark {
             Some(dark) if self.dark => dark,
@@ -1159,7 +1155,7 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
         || !inline
             .links
             .get(st.link as usize - 1)
-            .is_some_and(|url| plinth_preview::note_links::is_web(url))
+            .is_some_and(|url| plinth_markdown::note_links::is_web(url))
     {
         return;
     }

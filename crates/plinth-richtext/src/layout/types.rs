@@ -163,7 +163,7 @@ pub struct LayoutInput<'a> {
     /// 解析结果是否与当前文档版本号一致。
     pub checked: bool,
     /// 若文档带 YAML 属性面板，替换第 0 块参与排版。
-    pub properties: Option<plinth_preview::markdown::Block>,
+    pub properties: Option<plinth_markdown::Block>,
     /// 可选非侵入式装饰层（仅读取其中的块级虚拟挂件，在排版流中为其预留纵向槽位）。
     pub decorations: Option<&'a DecorationSet>,
     /// 当前文档各表格块自定义的列宽覆盖（按顶层块序号索引）。
@@ -180,8 +180,8 @@ pub fn line_box(baseline: f32, size: f32) -> (f32, f32) {
 }
 
 /// 判断块或其子块中是否包含带展开/收起状态的块（`<details>` 折叠块或可能折叠的 Mermaid 图）。
-pub(super) fn block_has_toggle(block: &plinth_preview::markdown::Block) -> bool {
-    use plinth_preview::markdown::Block;
+pub(super) fn block_has_toggle(block: &plinth_markdown::Block) -> bool {
+    use plinth_markdown::Block;
     match block {
         Block::Details { .. } => true,
         Block::Code { lang, .. } => lang == "mermaid",
@@ -269,7 +269,7 @@ pub(super) fn build_cx<'a, 'f>(
     input: LayoutInput<'a>,
     frame: &'a mut Frame<'f>,
     key: Key,
-) -> (Cx<'a, 'f>, Option<plinth_preview::markdown::Block>) {
+) -> (Cx<'a, 'f>, Option<plinth_markdown::Block>) {
     let properties = input.properties;
     let cx = Cx {
         style: input.style,

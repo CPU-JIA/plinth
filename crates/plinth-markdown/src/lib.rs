@@ -12,9 +12,21 @@ use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 
-pub(crate) use crate::markdown_options as options;
+/// 解析时启用的扩展：GFM 的表格、删除线、任务列表、提示块，以及脚注、文首的 YAML 和公式。
+pub fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+        | Options::ENABLE_MATH
+        | Options::ENABLE_WIKILINKS
+}
 
+pub mod convert;
 mod math_source;
+pub mod note_links;
 mod types;
 use types::backlink;
 pub use types::{
@@ -1042,7 +1054,7 @@ impl Builder<'_> {
     }
 
     /// 加入一张图片，`at` 是其原文的开头（`![` 或 `<img` 处）。
-    pub(super) fn push_image_at(&mut self, image: Image, at: usize) {
+    pub(crate) fn push_image_at(&mut self, image: Image, at: usize) {
         self.resolve_soft(Some(IMAGE_MARK));
         let style = self.style();
         let inline = self.inline();
@@ -1336,7 +1348,7 @@ fn heading_level(level: HeadingLevel) -> u8 {
 }
 
 /// 中日韩文字和全角标点。
-pub(crate) fn is_cjk(c: char) -> bool {
+pub fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF
         | 0x20000..=0x2FA1F)
@@ -1450,7 +1462,7 @@ mod mark;
 pub mod properties;
 mod shrink;
 mod transient;
-pub(crate) use html::named_entity;
+pub use html::named_entity;
 #[cfg(test)]
 mod corpus;
 pub mod math;

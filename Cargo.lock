@@ -2407,25 +2407,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "plinth-markdown"
+version = "0.0.0"
+dependencies = [
+ "html5ever",
+ "markup5ever_rcdom",
+ "memchr",
+ "plinth-i18n",
+ "pulldown-cmark",
+ "serde_yaml",
+]
+
+[[package]]
 name = "plinth-preview"
 version = "0.0.0"
 dependencies = [
  "gif",
- "html5ever",
  "image-webp",
- "markup5ever_rcdom",
  "memchr",
  "miniz_oxide 0.8.9",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "plinth-backend",
  "plinth-i18n",
+ "plinth-markdown",
  "png",
  "pulldown-cmark",
  "roxmltree",
  "serde",
  "serde_json",
- "serde_yaml",
  "windows",
  "zeno",
  "zune-jpeg",
@@ -2473,7 +2483,7 @@ name = "plinth-richtext"
 version = "0.0.0"
 dependencies = [
  "plinth-core",
- "plinth-preview",
+ "plinth-markdown",
  "plinth-render",
  "plinth-syntax",
  "plinth-theme",
@@ -2506,6 +2516,7 @@ version = "0.0.0"
 dependencies = [
  "plinth-emoji",
  "plinth-i18n",
+ "plinth-markdown",
  "plinth-preview",
  "plinth-render",
  "plinth-syntax",

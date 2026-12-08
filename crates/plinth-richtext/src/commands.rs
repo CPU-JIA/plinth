@@ -7,7 +7,7 @@
 use std::{borrow::Cow, ops::Range};
 
 use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
-use plinth_preview::markdown::{
+use plinth_markdown::{
     Align, Markdown,
     cells::{self, Change as TableChange, Step as TableStep},
     enter::{self, NextLine},
@@ -421,7 +421,7 @@ pub fn plan_open_paragraph_below_body(
     }
     if crate::mapping::in_fence(rope.lines())
         && let Some(ending) =
-            plinth_preview::markdown::blocks::close_fence_before_paragraph(&rope.to_string(), "\n")
+            plinth_markdown::blocks::close_fence_before_paragraph(&rope.to_string(), "\n")
     {
         return Some((chars, ending));
     }
@@ -1386,7 +1386,7 @@ fn select_all_local(
         let row = std::borrow::Cow::<str>::from(rope.line(line));
         let row_text = row.trim_end_matches(['\r', '\n']);
         let rel = caret_byte.saturating_sub(line_start).min(row_text.len());
-        let cells = plinth_preview::markdown::cells::cells(row_text);
+        let cells = plinth_markdown::cells::cells(row_text);
         let cell = cells
             .iter()
             .find(|cell| cell.segment.start <= rel && rel <= cell.segment.end)?;

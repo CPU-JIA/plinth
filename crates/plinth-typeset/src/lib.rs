@@ -9,8 +9,8 @@ use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use plinth_markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
 use plinth_preview::image::{Picture, Pixels};
-use plinth_preview::markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
@@ -920,7 +920,7 @@ impl Cx<'_, '_> {
                     ..env
                 };
                 let indent = base * 2.0;
-                // 正文里的编号链到这里（见 `plinth_preview::markdown` 的脚注引用）。
+                // 正文里的编号链到这里（见 `plinth_markdown` 的脚注引用）。
                 out.anchors.push((format!("fn-{label}"), y));
                 let flow = self.blocks(blocks, x + indent, y, width - indent, env, out);
                 let marker = format!("{label}.");
@@ -1432,7 +1432,7 @@ impl Cx<'_, '_> {
     }
 }
 
-pub(crate) use plinth_preview::markdown::slug;
+pub(crate) use plinth_markdown::slug;
 
 #[cfg(test)]
 mod tests;

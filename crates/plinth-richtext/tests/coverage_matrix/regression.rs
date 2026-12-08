@@ -466,7 +466,7 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
 #[test]
 fn m7_2_table_quick_create_code_pipe_boundary_guard_br_and_undo_roundtrip() {
     use plinth_core::{EditKind, Transaction};
-    use plinth_preview::markdown::cells::Step;
+    use plinth_markdown::cells::Step;
 
     // 1. 输入 "| 列1 | 列2 |" 后按回车快捷建表，并支持两段式 Undo
     let src = "| 列1 | 列2 |";
