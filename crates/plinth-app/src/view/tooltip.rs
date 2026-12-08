@@ -63,6 +63,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (badge, status.label().to_owned())
             }
+            Hover::AppMenuButton => (
+                app.layout.app_menu_button,
+                format!("{}{}Alt", t!("menu-app-menu"), crate::layout::TIP_KEY),
+            ),
             Hover::SidebarButton => (
                 app.layout.sidebar_button,
                 crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),

@@ -1050,6 +1050,9 @@ impl App {
     /// 组字中的文本（`Preedit`）暂存起来用于显示；提交的文本（`Commit`）插入焦点所在的
     /// 编辑区或输入框。文档里只有 `Commit` 进入编辑命令和撤销历史；组字不是文件内容。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        if self.popup_ime(&ime) {
+            return;
+        }
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, range) => {
@@ -1107,6 +1110,12 @@ impl App {
     /// 焦点所在的位置是否可以输入文字：输入框、未结束的终端，或者可以编辑文字的文档（含光标
     /// 位于差异中）。输入法只在这些位置生效。
     pub(in crate::app) fn takes_text(&self) -> bool {
+        if self
+            .popup()
+            .is_some_and(|popup| popup.search_placeholder.is_some())
+        {
+            return true;
+        }
         match self.focus {
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
             Focus::Editor => self.editor.active().is_some_and(|doc| {

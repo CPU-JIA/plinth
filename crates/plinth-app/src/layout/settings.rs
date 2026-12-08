@@ -94,7 +94,7 @@ impl SettingsPage {
         self.sections_for_platform(custom_font_size, cfg!(target_os = "macos"))
     }
 
-    fn sections_for_platform(self, custom_font_size: bool, macos: bool) -> Vec<Section> {
+    pub(crate) fn sections_for_platform(self, custom_font_size: bool, macos: bool) -> Vec<Section> {
         let group = |title, items| Section {
             title: Some(title),
             items,
@@ -169,10 +169,14 @@ impl SettingsPage {
                             Setting::ParagraphSpacing,
                         ],
                     },
-                    group(
-                        t!("settings-section-interface"),
-                        vec![Setting::UiZoom, Setting::StatusBar],
-                    ),
+                    {
+                        let mut interface = vec![Setting::UiZoom, Setting::StatusBar];
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !macos {
+                            interface.push(Setting::AppMenuButton);
+                        }
+                        group(t!("settings-section-interface"), interface)
+                    },
                 ]
             }
             SettingsPage::Editor => vec![
@@ -434,6 +438,8 @@ pub enum Setting {
     RemoteImages,
     UiZoom,
     StatusBar,
+    /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
+    AppMenuButton,
     SelectionToolbar,
     MarkdownShortcuts,
     OpenFolder,
@@ -654,12 +660,17 @@ impl Setting {
     pub fn page(self) -> Option<SettingsPage> {
         static PAGES: LazyLock<HashMap<Setting, SettingsPage>> = LazyLock::new(|| {
             let mut pages = HashMap::from([(Setting::KeySearch, SettingsPage::Keys)]);
-            for page in SettingsPage::ALL {
-                // 收录平台专属项和条件项的固定归属，显示时再按当前配置过滤。
-                for section in page.sections_for_platform(true, true) {
-                    for setting in section.items {
-                        let previous = pages.insert(setting, page);
-                        debug_assert!(previous.is_none(), "设置项被重复分组：{setting:?}");
+            for macos in [true, false] {
+                let mut seen = std::collections::HashSet::from([Setting::KeySearch]);
+                for page in SettingsPage::ALL {
+                    // 收录平台专属项和条件项的固定归属，显示时再按当前配置过滤。
+                    for section in page.sections_for_platform(true, macos) {
+                        for setting in section.items {
+                            debug_assert!(seen.insert(setting), "设置项被重复分组：{setting:?}");
+                            if let Some(previous) = pages.insert(setting, page) {
+                                debug_assert_eq!(previous, page, "设置项跨页重复：{setting:?}");
+                            }
+                        }
                     }
                 }
             }

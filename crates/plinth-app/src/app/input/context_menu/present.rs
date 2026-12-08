@@ -440,6 +440,7 @@ impl App {
                 ]);
                 menu
             }
+            MenuTarget::AppMenu => self.app_menu_entries(),
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
             MenuTarget::Picture(_) => vec![MenuEntry::Item(MenuCommand::CopyImagePixels, true)],
             MenuTarget::Editor(id) => {
@@ -724,7 +725,9 @@ impl App {
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
+        let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = match &target {
+            MenuTarget::AppMenu => self.key_context(),
             MenuTarget::Tree(_) => Context::Tree,
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
@@ -810,7 +813,8 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if workspace_menu
+        if app_menu
+            || workspace_menu
             || matches!(
                 self.overlays.context_menu.as_ref().map(|menu| &menu.target),
                 Some(MenuTarget::BlockHandle { .. })
@@ -819,7 +823,9 @@ impl App {
             || self.window.handle.is_none()
         {
             let mut rows = self.popup_rows(&entries, context, &mut 0);
-            if workspace_menu {
+            if app_menu {
+                rows.insert(0, PopupRow::Query(String::new()));
+            } else if workspace_menu {
                 rows.insert(
                     0,
                     PopupRow::Heading(t!("workspace-work-directory").to_owned()),
@@ -827,7 +833,10 @@ impl App {
             }
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
-                popup.min_width = min_width;
+                popup.min_width = if app_menu { 236.0 } else { min_width };
+                if app_menu {
+                    popup.search_placeholder = Some(t!("menu-search-commands").to_owned());
+                }
                 menu.popup = Some(popup);
             }
             self.request_redraw();

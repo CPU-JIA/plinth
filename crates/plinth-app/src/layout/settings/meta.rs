@@ -13,6 +13,7 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBar => t!("settings-status-bar"),
+            Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::OpenFolder => t!("settings-open-folder"),
@@ -121,6 +122,7 @@ impl Setting {
             }
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
+            Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
@@ -226,6 +228,7 @@ impl Setting {
             | Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::StatusBar
+            | Setting::AppMenuButton
             | Setting::SelectionToolbar
             | Setting::MarkdownShortcuts
             | Setting::AutoSave

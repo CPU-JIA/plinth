@@ -47,7 +47,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let window = app.layout.window;
 
     for l in 0..popup.levels.len() {
-        let (w, content) = measure(app, frame, &popup.levels[l].rows, row_base);
+        let search = (l == 0)
+            .then_some((
+                popup.search_placeholder.as_deref().unwrap_or(""),
+                popup.preedit.as_str(),
+            ))
+            .filter(|(placeholder, pre)| !placeholder.is_empty() || !pre.is_empty());
+        let (w, content) = measure(app, frame, &popup.levels[l].rows, row_base, search);
         let w = if l == 0 && workspace {
             popup.min_width
         } else if l == 0 {
@@ -108,7 +114,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 row_rect
             })
             .collect();
-        draw_level(app, frame, level, workspace, popup.app_icon.as_deref());
+        draw_level(
+            app,
+            frame,
+            level,
+            workspace,
+            popup.app_icon.as_deref(),
+            search,
+        );
     }
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
@@ -116,7 +129,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 一级菜单需要的宽度和内容高度（逻辑像素）。
-fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], row_base: f32) -> (f32, f32) {
+fn measure(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rows: &[PopupRow],
+    row_base: f32,
+    search: Option<(&str, &str)>,
+) -> (f32, f32) {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
     let mut w: f32 = 0.0;
@@ -147,7 +166,15 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], row_base: f32) -
                 let arrow = if *dir { KEY_GAP } else { 0.0 };
                 frame.measure(FontKind::Ui, size, name) + arrow
             }
-            PopupRow::Query(query) => frame.measure(FontKind::Ui, size, query),
+            PopupRow::Query(query) => {
+                if query.is_empty() && search.is_some_and(|(_, pre)| pre.is_empty()) {
+                    let placeholder = search.map_or("", |(p, _)| p);
+                    frame.measure(FontKind::Ui, size, placeholder)
+                } else {
+                    let pre = search.map_or(0.0, |(_, p)| frame.measure(FontKind::Ui, size, p));
+                    frame.measure(FontKind::Ui, size, query) + pre
+                }
+            }
         };
         w = w.max(lead + text + RIGHT_PAD);
     }
@@ -172,6 +199,7 @@ fn row_height(row: &PopupRow, row_base: f32) -> f32 {
     match row {
         PopupRow::Separator => SEPARATOR,
         PopupRow::Heading(_) => 20.0,
+        PopupRow::Query(_) => 30.0,
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => row_base,
     }
@@ -199,6 +227,7 @@ fn draw_level(
     level: &PopupLevel,
     workspace: bool,
     app_icon: Option<&plinth_preview::image::Pixels>,
+    search: Option<(&str, &str)>,
 ) {
     let p = &app.palette;
     let card = level.rect;
@@ -211,7 +240,7 @@ fn draw_level(
         .build(|i| {
             let row = &level.rows[i];
             let row_h = level.row_rects[i].h;
-            let (title, subtitle, icon, checked, enabled, key, submenu) = match row {
+            let (title, subtitle, icon, checked, enabled, destructive, key, submenu) = match row {
                 PopupRow::Heading(label) => {
                     return ui::hstack()
                         .w_full()
@@ -236,6 +265,7 @@ fn draw_level(
                         .child(ui::divider(p.separator));
                 }
                 PopupRow::Query(query) => {
+                    let (placeholder, preedit) = search.unwrap_or(("", ""));
                     // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
                     let search_slot = ui::custom(
                         (CHECK_COLUMN + icons, ROW.min(row_h - 1.0).max(0.0)),
@@ -244,23 +274,39 @@ fn draw_level(
                             icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
                         },
                     );
+                    let mut input_row = ui::hstack()
+                        .w_full()
+                        .flex_1()
+                        .items_center()
+                        .child(search_slot);
+                    if query.is_empty() && preedit.is_empty() {
+                        input_row = input_row.child(
+                            ui::text(placeholder)
+                                .text_size(size)
+                                .color(p.text_dim)
+                                .flex_shrink(0.0),
+                        );
+                    } else {
+                        input_row = input_row.child(
+                            ui::text(query.as_str())
+                                .text_size(size)
+                                .color(p.text)
+                                .flex_shrink(0.0),
+                        );
+                        if !preedit.is_empty() {
+                            input_row = input_row.child(
+                                ui::text(preedit)
+                                    .text_size(size)
+                                    .color(p.text_muted)
+                                    .flex_shrink(0.0),
+                            );
+                        }
+                    }
                     return ui::vstack()
                         .w_full()
                         .h(row_h)
                         .flex_shrink(0.0)
-                        .child(
-                            ui::hstack()
-                                .w_full()
-                                .flex_1()
-                                .items_center()
-                                .child(search_slot)
-                                .child(
-                                    ui::text(query.as_str())
-                                        .text_size(size)
-                                        .color(p.text)
-                                        .flex_shrink(0.0),
-                                ),
-                        )
+                        .child(input_row)
                         .child(
                             ui::box_()
                                 .w_full()
@@ -276,6 +322,7 @@ fn draw_level(
                     key,
                     enabled,
                     checked,
+                    destructive,
                     ..
                 } => (
                     label.title.as_str(),
@@ -283,6 +330,7 @@ fn draw_level(
                     *icon,
                     *checked,
                     *enabled,
+                    *destructive,
                     if workspace { "" } else { key.as_str() },
                     false,
                 ),
@@ -291,7 +339,16 @@ fn draw_level(
                     icon,
                     checked,
                     ..
-                } => (label.title.as_str(), None, *icon, *checked, true, "", true),
+                } => (
+                    label.title.as_str(),
+                    None,
+                    *icon,
+                    *checked,
+                    true,
+                    false,
+                    "",
+                    true,
+                ),
                 PopupRow::Entry {
                     name, dir, checked, ..
                 } => {
@@ -301,7 +358,16 @@ fn draw_level(
                         let (glyph, colors) = crate::theme::file_kind(name);
                         MenuIcon::File(glyph, colors)
                     };
-                    (name.as_str(), None, Some(icon), *checked, true, "", *dir)
+                    (
+                        name.as_str(),
+                        None,
+                        Some(icon),
+                        *checked,
+                        true,
+                        false,
+                        "",
+                        *dir,
+                    )
                 }
             };
 
@@ -311,6 +377,8 @@ fn draw_level(
                 band_ink(p)
             } else if current_path {
                 (p.text_muted, p.text_dim)
+            } else if enabled && destructive {
+                (p.error, p.text_dim)
             } else if enabled {
                 (p.text, p.text_dim)
             } else {

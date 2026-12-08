@@ -48,6 +48,8 @@ pub(crate) use input::context_menu::{
     folder_rows,
 };
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand, MenuTarget, TableMenuKind};
+#[cfg(target_os = "macos")]
+pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
 use lifecycle::appearance::{forced_theme, unusable_font};
@@ -450,6 +452,8 @@ pub enum Hover {
     TreeTool(TreeTool),
     /// 文件树工具栏收起后的「⋯」按钮。
     TreeMore,
+    /// 左上角主菜单按钮（`☰`）。
+    AppMenuButton,
     /// 侧栏顶部的「文件」「搜索」切换按钮。
     ViewTab(SidebarView),
     /// 搜索面板中的按钮。
@@ -502,6 +506,7 @@ impl Hover {
                 )
                 | Hover::TreeMore
                 | Hover::CloudBadge(_)
+                | Hover::AppMenuButton
                 | Hover::SidebarButton
                 | Hover::Tab(..)
                 | Hover::TabList

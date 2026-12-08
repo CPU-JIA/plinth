@@ -302,25 +302,63 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
 
     // 三个区块：主题、字体、排版；关闭「使用自定义字体大小」时，不显示「编辑器字体大小」。
     let rows: Vec<Setting> = layout.rows.iter().map(|r| r.setting).collect();
+    let mut expected = vec![
+        Setting::Theme,
+        Setting::LightTheme,
+        Setting::DarkTheme,
+        Setting::InstallTheme,
+        Setting::ThemesDirectory,
+        Setting::BodyFont,
+        Setting::CodeFont,
+        Setting::CustomFontSize,
+        Setting::LineHeight,
+        Setting::LetterSpacing,
+        Setting::ContentWidth,
+        Setting::ParagraphSpacing,
+        Setting::UiZoom,
+        Setting::StatusBar,
+    ];
+    if !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+        expected.push(Setting::AppMenuButton);
+    }
+    assert_eq!(rows, expected);
     assert_eq!(
-        rows,
-        [
-            Setting::Theme,
-            Setting::LightTheme,
-            Setting::DarkTheme,
-            Setting::InstallTheme,
-            Setting::ThemesDirectory,
-            Setting::BodyFont,
-            Setting::CodeFont,
-            Setting::CustomFontSize,
-            Setting::LineHeight,
-            Setting::LetterSpacing,
-            Setting::ContentWidth,
-            Setting::ParagraphSpacing,
-            Setting::UiZoom,
-            Setting::StatusBar,
-        ]
+        Setting::AppMenuButton.page(),
+        Some(SettingsPage::Appearance)
     );
+    assert!(
+        SettingsPage::Appearance
+            .sections_for_platform(false, false)
+            .iter()
+            .any(|s| s.items.contains(&Setting::AppMenuButton))
+    );
+    assert!(
+        !SettingsPage::Appearance
+            .sections_for_platform(false, true)
+            .iter()
+            .any(|s| s.items.contains(&Setting::AppMenuButton))
+    );
+    assert!(app.switch_on(Setting::AppMenuButton));
+    let baseline_sidebar_x = app.layout.sidebar_button.x;
+    app.window.app_menu = true;
+    app.relayout();
+    assert!(app.layout.app_menu_button.w > 0.0);
+    assert_eq!(
+        app.layout.sidebar_button.x,
+        app.layout.app_menu_button.right() + crate::theme::BUTTON_GAP
+    );
+    app.settings_toggle(Setting::AppMenuButton);
+    assert!(!app.switch_on(Setting::AppMenuButton));
+    assert_eq!(app.config.ui_menu_button, Some(false));
+    assert_eq!(app.layout.app_menu_button, Rect::default());
+    assert_eq!(app.layout.sidebar_button.x, baseline_sidebar_x);
+    app.settings_toggle(Setting::AppMenuButton);
+    assert!(app.switch_on(Setting::AppMenuButton));
+    assert_eq!(app.config.ui_menu_button, Some(true));
+    assert!(app.layout.app_menu_button.w > 0.0);
+    app.config.ui_menu_button = None;
+    app.window.app_menu = false;
+    app.relayout();
     assert!(layout.row(Setting::StatusBar).is_some());
     app.panels.sidebar.legacy_chrome = false;
     assert!(!app.switch_on(Setting::StatusBar));
