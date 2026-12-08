@@ -318,9 +318,9 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
             Setting::ContentWidth,
             Setting::ParagraphSpacing,
             Setting::UiZoom,
-            Setting::StatusBar,
         ]
     );
+    assert!(layout.row(Setting::StatusBar).is_none());
     assert!(layout.row(Setting::MarkdownFontSize).is_none());
     assert_eq!(
         Setting::ContentWidth.description(),
