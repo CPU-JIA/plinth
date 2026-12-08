@@ -242,10 +242,10 @@ pub(crate) struct MarkdownPreview {
     decorations_revision: Option<u64>,
     /// `DecorationLayer::Search` 最近一次同步时的缓存键（文档、版本、匹配摘要、主题）。
     search_deco_key: Option<(DocumentId, u64, u64)>,
-    /// `DecorationLayer::Diagnostic` 最近一次同步时的缓存键（文档、解析指针、校验代数、主题）。
-    diag_deco_key: Option<(DocumentId, usize, u64, u32)>,
-    /// `DecorationLayer::AiPreview` 最近一次同步时的缓存键（文档、归属摘要、主题）。
-    attribution_deco_key: Option<(DocumentId, u64, u32)>,
+    /// `DecorationLayer::Diagnostic` 最近一次同步时的缓存键（文档、解析指针、校验代数、主题颜色）。
+    diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
+    /// `DecorationLayer::Attribution` 最近一次同步时的缓存键（文档、版本号、归属摘要）。
+    attribution_deco_key: Option<(DocumentId, u64, u64)>,
     /// 实时预览中最近一次单击的时间、窗口坐标和原文偏移，用于防止双击时标记显露导致第二次落点漂移。
     pub(super) last_live_click: Option<(web_time::Instant, f32, f32, usize)>,
 }
