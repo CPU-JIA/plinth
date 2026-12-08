@@ -431,7 +431,11 @@ impl App {
         match target {
             SidebarTarget::Search => {
                 if self.panels.sidebar.view == SidebarView::Search {
-                    self.show_files();
+                    if self.state.sidebar_outline && self.outline_view_available() {
+                        self.show_outline();
+                    } else {
+                        self.show_files();
+                    }
                 } else {
                     self.focus_global_search(false, None);
                 }
@@ -456,6 +460,7 @@ impl App {
                 if self.panels.sidebar.view != SidebarView::Files {
                     self.set_sidebar_view(SidebarView::Files);
                 }
+                self.remember_sidebar_outline(false);
                 if self.panels.sidebar.file_mode == FlatList {
                     self.sync_flat_notes();
                     self.clamp_flat_scroll();

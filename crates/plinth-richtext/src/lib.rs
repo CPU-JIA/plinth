@@ -25,8 +25,13 @@ pub mod table;
 
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
-    BackspaceAction, DeleteAction, EditPlan, EnterPlan, LiveKey, LiveKeyAction, LiveKeyModifiers,
-    TableStepPlan, WritingCommand, plan_select_all, plan_table_line_break, plan_table_paste,
+    Alert, BackspaceAction, CalloutBadgeTarget, CodeLanguageBadgeTarget, DeleteAction, EditPlan,
+    EnterPlan, ExpandedSnippet, InlineTrigger, LinkTarget, LiveKey, LiveKeyAction,
+    LiveKeyModifiers, ParagraphKind, TableStepPlan, TriggerKind, VirtualTailKeyAction, WikiTarget,
+    WritingCommand, detect_inline_trigger, expand_snippet, extract_atx_headings,
+    inline_link_active, inline_mark_active, locate_callout_badge, locate_code_language_badge,
+    plan_accept_callout, plan_accept_code_language, plan_select_all, plan_table_line_break,
+    plan_table_paste, route_virtual_tail_key,
 };
 pub use coords::{ByteOffset, ByteRange, CharOffset, CharRange, VisualOffset};
 pub use decorations::{
@@ -50,7 +55,8 @@ pub use selection::{
 };
 pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
-    row_affinity, vertical_move_target, visible_position,
+    horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
+    settle_caret_target, vertical_move_target, visible_position,
 };
 pub use table::{
     BlockSelectionKeyAction, TableBar, TableColResize, TableHandleDrag, TableHit, TableHover,
