@@ -222,6 +222,7 @@ pub(super) fn build_live_raw(
     preedit: &str,
     live: Option<&LiveLeaf>,
     parsed_len: usize,
+    preserve_line_breaks: bool,
 ) -> Option<(usize, Raw)> {
     let live = live?;
     let rope = rope?;
@@ -236,7 +237,8 @@ pub(super) fn build_live_raw(
     Some((
         live.block,
         Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
-            .with_source_delta(rope.len_bytes() as isize - parsed_len as isize),
+            .with_source_delta(rope.len_bytes() as isize - parsed_len as isize)
+            .with_preserve_line_breaks(preserve_line_breaks),
     ))
 }
 

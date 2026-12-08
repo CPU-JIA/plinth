@@ -453,7 +453,7 @@ fn live_quote_lazy_click_tab_quote_editing_and_inline_triple_backtick_behave_cle
     paint(&mut app_a1);
     assert_eq!(
         app_a1.preview.markdown.full_text().as_deref(),
-        Some("foo ===\n(below)\n")
+        Some("foo\n===\n(below)\n")
     );
     let _ = std::fs::remove_dir_all(&dir_a1);
 

@@ -51,6 +51,8 @@ pub struct HtmlExportOptions<'a> {
     /// 为 `true` 时将本地图片转为 Base64 `data:` URI 内联进单个 HTML 文件；为 `false` 时
     /// 收集到 `assets` 并改写为相对路径。
     pub inline_assets: bool,
+    /// Render ordinary single newlines as visible `<br>` line breaks.
+    pub preserve_line_breaks: bool,
     /// 主题外观配置。
     pub theme: HtmlTheme<'a>,
 }
@@ -101,6 +103,9 @@ pub fn render_html(
                         *dest_url = format!("./{rel}").into();
                     }
                 }
+            }
+            Event::SoftBreak if options.preserve_line_breaks => {
+                event = Event::HardBreak;
             }
             _ => {}
         }

@@ -19,7 +19,7 @@ use plinth_i18n::t;
 use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_html_export};
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bundle};
-use plinth_preview::export::rich_html::{RichStyle, render_rich_html};
+use plinth_preview::export::rich_html::{RichStyle, render_rich_html_with_line_breaks};
 use plinth_theme::Rgba;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -294,6 +294,7 @@ impl App {
             title,
             source_dir: doc_path.and_then(Path::parent),
             inline_assets: options.html_inline_assets,
+            preserve_line_breaks: self.markdown_preserve_line_breaks(),
             theme: HtmlTheme {
                 bg: &bg,
                 fg: &fg,
@@ -357,7 +358,11 @@ impl App {
             body_font: &body_font,
             code_font: &code_font,
         };
-        let (plain, html) = render_rich_html(&source, &style);
+        let (plain, html) = render_rich_html_with_line_breaks(
+            &source,
+            &style,
+            self.markdown_preserve_line_breaks(),
+        );
         let copied = self.clipboard.set_formatted(html, plain.clone())
             || self.clipboard.set_text(plain, false);
         if copied {

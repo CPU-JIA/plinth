@@ -186,6 +186,7 @@ impl SettingsPage {
                         Setting::SelectionToolbar,
                         Setting::MarkdownShortcuts,
                         Setting::MarkdownLineNumbers,
+                        Setting::MarkdownPreserveLineBreaks,
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,
                     ],
@@ -547,6 +548,8 @@ pub enum Setting {
     DefaultMarkdownApp,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
+    /// Render ordinary single newlines as visible breaks in Markdown (`markdown.preserveLineBreaks`).
+    MarkdownPreserveLineBreaks,
     /// 编辑 Markdown 时淡化光标所在段落以外的文字（`markdown.focusMode`）。
     MarkdownFocus,
     /// 编辑 Markdown 时光标所在的行停在中间（`markdown.typewriterMode`）。
