@@ -618,6 +618,28 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     });
 }
 
+/// 绘制顶栏右端的常驻设置入口按钮（`Layout::settings_button`）。
+pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
+    let button = app.layout.settings_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let hovered = app.pointer.hover == Hover::SettingsButton;
+    let pressed = app.settings.open;
+    frame.with_opacity(dim, |frame| {
+        draw_button(frame, p, button, app.layout.top_bar, hovered, pressed);
+        let color = if pressed || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let clip = button.intersect(app.layout.top_bar);
+        icons::gear(frame, center(button), color, clip);
+    });
+}
+
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入
 /// 淡出并缩放，同预览切换。
 fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {

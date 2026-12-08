@@ -119,6 +119,9 @@ impl App {
         if self.terminal_enabled() {
             client.push(l.terminal_button);
         }
+        if l.settings_button.w > 0.0 {
+            client.push(l.settings_button);
+        }
         client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
         client
     }
@@ -254,6 +257,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
+            Target::SettingsButton => Hover::SettingsButton,
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -448,6 +452,9 @@ impl App {
         // 关闭终端模块后，按钮收起的动画过程中不响应点击。
         if l.terminal_button.contains(x, y) && self.terminal_enabled() {
             return Target::TerminalButton;
+        }
+        if l.settings_button.contains(x, y) {
+            return Target::SettingsButton;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
@@ -1196,6 +1203,8 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
+    /// 顶栏右端的设置入口按钮。
+    SettingsButton,
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

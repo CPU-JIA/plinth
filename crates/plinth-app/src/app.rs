@@ -403,6 +403,8 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
+    /// 顶栏右端的设置入口按钮。
+    SettingsButton,
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -503,6 +505,7 @@ impl Hover {
                 | Hover::Preview(_)
                 | Hover::Browser
                 | Hover::TerminalButton
+                | Hover::SettingsButton
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
                     workspace::notebook::SidebarTarget::Search
