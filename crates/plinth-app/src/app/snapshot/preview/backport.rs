@@ -248,3 +248,75 @@ fn search_without_workspace_does_not_offer_or_execute_disk_replacements() {
     let doc = app.editor.document(draft).unwrap();
     assert_eq!(doc.text().rope().unwrap().to_string(), "needle in a draft");
 }
+
+#[test]
+fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
+    use crate::app::input::context_menu::{
+        ContextMenu, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    };
+    use plinth_richtext::overlay::{ActiveOverlay, ControlOverlay};
+    use winit::keyboard::{Key, NamedKey};
+
+    let md = "> [!NOTE]\n> body\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nlet x = 1;\n```\n";
+    let (mut app, dir) = live_doc("md-badge-overlay-ownership", md);
+    paint(&mut app);
+
+    let doc_id = app.editor.active().unwrap().id;
+    let table = app.hits.markdown_tables[0].clone();
+    app.preview.markdown.table_selection = Some(crate::app::preview::markdown::TableSelection {
+        doc: doc_id,
+        revision: app.editor.active().unwrap().revision,
+        block: table.block,
+        range: table.range.clone(),
+        anchor: (0, 0),
+        focus: (0, 0),
+    });
+    app.overlays.context_menu = Some(ContextMenu {
+        target: MenuTarget::TableHandle {
+            block: table.block,
+            range: table.range,
+            kind: TableMenuKind::Table,
+        },
+        entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],
+        popup: None,
+    });
+    app.activate_markdown_control(ControlOverlay::Menu, false);
+    app.preview.markdown.toolbar = Some((doc_id, plinth_core::Selection::new(0, 2)));
+    assert!(app.selection_toolbar().is_none());
+
+    // 徽标触发清空之前的菜单、选区浮层与表格选区，并成为单一所有者。
+    app.open_callout_picker(0, plinth_render::Rect::new(10.0, 10.0, 40.0, 20.0));
+    assert!(app.overlays.context_menu.is_none());
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(app.preview.markdown.toolbar.is_none());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::Trigger(_)
+    ));
+
+    paint(&mut app);
+    assert!(app.hits.suggest_card.is_some());
+
+    // 若文档版本已变化而候选帧未刷新，`suggest_key` 不得盗用旧候选提交。
+    app.run(plinth_editor::Command::Insert("!".into()));
+    assert!(!app.suggest_key(&Key::Named(NamedKey::Enter)));
+
+    // 若控制浮层接管所有权，即使画面上仍有旧卡片矩形，也不得由 suggest_key 处理按键。
+    app.activate_markdown_control(ControlOverlay::Menu, false);
+    assert!(!app.suggest_key(&Key::Named(NamedKey::Enter)));
+    assert!(app.selection_toolbar().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn apply_snippet_handles_multibyte_utf8_caret_in_block_mode() {
+    let (mut app, dir) = live_doc("md-snippet-utf8", "前文\n\n/kw");
+    put_caret(&mut app, "/kw", true);
+    let start = doc_text(&app).chars().count() - 3;
+    assert!(app.apply_snippet("中文$0测试", false, start));
+    assert_eq!(doc_text(&app), "前文\n\n中文测试");
+    let caret = app.editor.active().unwrap().selection.head;
+    assert_eq!(caret, "前文\n\n中文".chars().count());
+    let _ = std::fs::remove_dir_all(&dir);
+}

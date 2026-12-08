@@ -242,10 +242,10 @@ pub(crate) struct MarkdownPreview {
     decorations_revision: Option<u64>,
     /// `DecorationLayer::Search` 最近一次同步时的缓存键（文档、版本、匹配摘要、主题）。
     search_deco_key: Option<(DocumentId, u64, u64)>,
-    /// `DecorationLayer::Diagnostic` 最近一次同步时的缓存键（文档、解析指针、校验代数、主题）。
-    diag_deco_key: Option<(DocumentId, usize, u64, u32)>,
-    /// `DecorationLayer::AiPreview` 最近一次同步时的缓存键（文档、归属摘要、主题）。
-    attribution_deco_key: Option<(DocumentId, u64, u32)>,
+    /// `DecorationLayer::Diagnostic` 最近一次同步时的缓存键（文档、解析指针、校验代数、主题颜色）。
+    diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
+    /// `DecorationLayer::Attribution` 最近一次同步时的缓存键（文档、版本号、归属摘要）。
+    attribution_deco_key: Option<(DocumentId, u64, u64)>,
 }
 
 /// 可编辑的预览重排后的过渡动画。

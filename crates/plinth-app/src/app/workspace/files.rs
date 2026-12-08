@@ -277,6 +277,7 @@ impl App {
             return true;
         }
 
+        let was_start_home = self.is_start_home();
         let writing = self.writing_workspace();
         let multi_tab = force_new_tab
             || (writing && (self.persistent_tabs() || self.editor.documents.len() > 1));
@@ -357,6 +358,13 @@ impl App {
         self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.note_recent_file();
+        if was_start_home && self.state.sidebar_outline && self.outline_view_available() {
+            self.restore_sidebar_view();
+            if self.editor.workspace.is_none() && self.active_is_markdown() {
+                self.panels.sidebar.visible = true;
+                self.panels.sidebar.motion = None;
+            }
+        }
         self.relayout();
         self.reveal_active();
         self.announce_readonly();

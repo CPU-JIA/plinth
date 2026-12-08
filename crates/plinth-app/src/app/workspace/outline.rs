@@ -384,6 +384,7 @@ impl App {
                 self.panels.outline.revealed = None;
             }
             self.set_sidebar_view(SidebarView::Outline);
+            self.remember_sidebar_outline(true);
             self.set_sidebar(true);
             self.focus = Focus::Outline;
             self.panels.outline.selected = None;
@@ -402,6 +403,20 @@ impl App {
         self.panels.outline.selected = None;
         self.sync_outline(Instant::now());
         self.request_redraw();
+    }
+
+    /// 按全局持久化偏好恢复侧栏视图（大纲或目录）。
+    pub(crate) fn restore_sidebar_view(&mut self) {
+        if !self.state.sidebar_outline || !self.outline_view_available() {
+            return;
+        }
+        if self.panels.sidebar.view != SidebarView::Outline {
+            self.panels.sidebar.view = SidebarView::Outline;
+            self.panels.sidebar.view_slide = None;
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+        }
+        self.sync_outline(Instant::now());
     }
 
     /// 按当前文档更新符号，返回下次需要检查的时刻。

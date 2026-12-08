@@ -151,6 +151,9 @@ impl App {
 
         self.apply_compact_folders();
         self.folder_opened();
+        if self.panels.sidebar.view == SidebarView::Files && self.state.sidebar_outline {
+            self.restore_sidebar_view();
+        }
         self.focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
             SidebarView::Outline => Focus::Outline,
@@ -192,6 +195,9 @@ impl App {
             self.note_recent_file();
         }
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
+        if self.panels.sidebar.view == SidebarView::Outline {
+            self.sync_outline(Instant::now());
+        }
 
         self.relayout();
         self.ensure_caret_visible();

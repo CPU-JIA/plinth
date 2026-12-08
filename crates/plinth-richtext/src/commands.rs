@@ -19,11 +19,13 @@ use crate::mapping::LiveLeaf;
 mod convert;
 mod fenced;
 mod stage3;
+mod trigger;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use convert::*;
 pub use fenced::*;
 pub use stage3::*;
+pub use trigger::*;
 pub use writing::*;
 
 /// 实时编辑预览中可由内核识别的平台无关按键。
