@@ -364,6 +364,7 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
     assert_eq!(app.fonts.code, before);
 
     // 悬停在加号上：记录悬停的是哪个控件。
+    app.settings_scroll_setting_into_view(Setting::TabWidth);
     let (x, y) = settings_point(&app, SettingsPart::Increase(Setting::TabWidth));
     app.on_mouse_move(x, y);
     assert_eq!(
@@ -526,6 +527,7 @@ fn settings_pages_are_listed_on_the_left() {
             f.insert("绝对不存在的字体 ZZZ")
         });
     };
+    app.settings_scroll_setting_into_view(Setting::TabWidth);
     missing(&mut app);
     let tab_width = app.editor.tab_width;
     click_part(&mut app, SettingsPart::Increase(Setting::TabWidth));

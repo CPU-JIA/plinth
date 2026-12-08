@@ -135,7 +135,7 @@ pub struct Config {
     pub markdown_focus: Option<bool>,
     /// 编辑 Markdown 时是否让光标所在的行停在编辑区中间（打字机模式），默认为否。
     pub markdown_typewriter: Option<bool>,
-    /// Render ordinary newlines as visible breaks in Markdown.
+    /// Render ordinary single newlines as visible breaks in Markdown (defaults to `true`).
     pub markdown_preserve_line_breaks: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,

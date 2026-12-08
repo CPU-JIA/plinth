@@ -162,3 +162,52 @@ fn reveal_blocks_splits_newly_inserted_list_items_from_previous_line() {
         assert!(second.text.starts_with("2. ") || second.text.starts_with("1. 1"));
     }
 }
+
+#[test]
+fn reveal_blocks_with_line_breaks_preserves_single_newlines_and_inline_syntax() {
+    let text = "第一点：更新文案。\n第二点：移除 ~~旧文~~。\n第三点：调整顺序。";
+    let blocks = reveal_blocks_with_line_breaks(text, Some(0), None, false, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!("expected single paragraph, got {blocks:?}");
+    };
+    assert_eq!(
+        inline.text,
+        "第一点：更新文案。\n第二点：移除 旧文。\n第三点：调整顺序。"
+    );
+    let third = inline.text.find("第三点").unwrap();
+    assert_eq!(inline.source_of(third), text.find("第三点"));
+
+    // Touching strikethrough reveals markers while keeping surrounding newlines intact.
+    let caret = text.find("旧文").unwrap();
+    let touched = reveal_blocks_with_line_breaks(text, Some(caret), None, false, true);
+    let [Block::Paragraph(inline)] = touched.as_slice() else {
+        panic!("expected single paragraph, got {touched:?}");
+    };
+    assert_eq!(inline.text, text);
+
+    // CRLF and quote continuations keep single breaks too.
+    let crlf = "第一行\r\n第二行";
+    let blocks = reveal_blocks_with_line_breaks(crlf, Some(0), None, false, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!();
+    };
+    assert_eq!(inline.text, "第一行\n第二行");
+    assert_eq!(
+        inline.source_of(inline.text.find("第二行").unwrap()),
+        crlf.find("第二行")
+    );
+
+    let quoted = "第一行\n> 第二行";
+    let blocks = reveal_blocks_with_line_breaks(quoted, Some(0), None, false, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!();
+    };
+    assert_eq!(inline.text, "第一行\n第二行");
+
+    // Disabled flag keeps CommonMark soft-break folding.
+    let folded = reveal_blocks_with_line_breaks("第一行\n第二行", Some(0), None, false, false);
+    let [Block::Paragraph(inline)] = folded.as_slice() else {
+        panic!();
+    };
+    assert_eq!(inline.text, "第一行第二行");
+}

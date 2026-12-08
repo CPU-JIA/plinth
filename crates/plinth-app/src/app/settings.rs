@@ -728,7 +728,7 @@ impl App {
     }
 
     /// 滚动设置页，使指定设置项进入可见范围。
-    fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
+    pub(in crate::app) fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
         let layout = self.settings_layout();
         let (rect, max_scroll) = if layout.page == SettingsPage::Agent && !layout.searching {
             let agent = self.agent_layout(layout.body);
@@ -943,6 +943,7 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
+            Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
@@ -1051,6 +1052,10 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownPreserveLineBreaks => {
+                self.config.markdown_preserve_line_breaks = Some(on);
+                self.advance_markdown();
+            }
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
