@@ -70,6 +70,7 @@ impl App {
             nav.outline,
             nav.tree_menu,
             self.hits.document_title,
+            self.hits.focus_mode,
             self.tabs.new_tab,
             l.terminal_divider,
             l.split_divider,
