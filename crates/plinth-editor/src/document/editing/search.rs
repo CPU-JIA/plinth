@@ -1267,17 +1267,15 @@ fn relaxed(pattern: &str) -> Option<String> {
             | Expr::LookAround(..)
             | Expr::KeepOut
             | Expr::ContinueFromPreviousMatchEnd => out.push_str("(?:)"),
-            // 保留行首、行尾断言（`\A`、`^` 都写成 `^`；整块文本按行匹配，语义恰好对应），
+            // 保留行首、行尾断言（`\A`、`^` 均写成 `^`，`\z`、`$` 均写成 `$`，以便整块文本按行筛选），
             // 其余断言移除。
-            Expr::Assertion(
-                Assertion::StartText
-                | Assertion::EndText
-                | Assertion::StartLine { .. }
-                | Assertion::EndLine { .. },
-            )
-            | Expr::Literal { .. }
-            | Expr::Any { .. }
-            | Expr::Delegate { .. } => {
+            Expr::Assertion(Assertion::StartText | Assertion::StartLine { .. }) => {
+                out.push_str("(?:^)");
+            }
+            Expr::Assertion(Assertion::EndText | Assertion::EndLine { .. }) => {
+                out.push_str("(?:$)");
+            }
+            Expr::Literal { .. } | Expr::Any { .. } | Expr::Delegate { .. } => {
                 out.push_str("(?:");
                 expr.to_str(out, 0);
                 out.push(')');

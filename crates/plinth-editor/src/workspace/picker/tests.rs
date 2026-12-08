@@ -724,7 +724,7 @@ fn too_many_changes_while_busy_become_one_walk() {
     });
     assert!(index.queued.is_empty());
     // 后台还在遍历时系统要求重新扫描（编译时持续写入）：不打断它，同样记为完成后重新遍历。
-    let cancel = index.cancel.clone().unwrap();
+    let cancel = index.cancel.as_ref().unwrap().0.clone();
     index.apply(Changes {
         paths: Vec::new(),
         rescan: true,

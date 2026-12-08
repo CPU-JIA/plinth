@@ -125,6 +125,7 @@ impl Canvas<'_> {
         clip: IRect,
         covered: Option<Covered>,
     ) {
+        let blur = blur.max(f32::EPSILON);
         let spread = blur.ceil() as i32;
         let outer = IRect {
             x0: area.x0 - spread,

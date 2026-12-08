@@ -46,7 +46,10 @@ pub fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
 /// 其他打开该文件的进程都关掉以后由系统删除。
 #[cfg(not(target_arch = "wasm32"))]
 fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let name = path
         .file_name()
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
