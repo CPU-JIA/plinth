@@ -266,14 +266,13 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
     }));
 }
 
-/// 由外部输入上下文与绘制帧构造 `plinth_typeset::Cx`。
-pub(super) fn build_cx<'a, 'f>(
-    input: LayoutInput<'a>,
+/// 由外部输入上下文与绘制帧构造 `plinth_typeset::Cx`（就地借用 `input`，供局部刷新保留 `input`）。
+pub(super) fn build_cx_mut<'a, 'b, 'f>(
+    input: &'a mut LayoutInput<'b>,
     frame: &'a mut Frame<'f>,
     key: Key,
-) -> (Cx<'a, 'f>, Option<plinth_markdown::Block>) {
-    let properties = input.properties;
-    let cx = Cx {
+) -> Cx<'a, 'f> {
+    Cx {
         style: input.style,
         frame,
         base: key.base,
@@ -289,8 +288,56 @@ pub(super) fn build_cx<'a, 'f>(
         image_path: input.image_path,
         missing_image: None,
         wanted: Vec::new(),
-        memo: input.memo,
+        memo: &mut *input.memo,
         toggled: input.toggled,
+        text: String::new(),
+        chars: 0,
+        raw: None,
+        cell: None,
+        preedit: false,
+        line_numbers: key.numbers,
+        tall: key.tall,
+        horizontal_scroll: key.horizontal_scroll,
+        repeat: 0,
+        table_widths: None,
+        toggles: HashMap::new(),
+    }
+}
+
+/// 由外部输入上下文与绘制帧构造 `plinth_typeset::Cx`。
+pub(super) fn build_cx<'a, 'f>(
+    mut input: LayoutInput<'a>,
+    frame: &'a mut Frame<'f>,
+    key: Key,
+) -> (Cx<'a, 'f>, Option<plinth_markdown::Block>) {
+    let properties = input.properties.take();
+    let style = input.style;
+    let token = input.token;
+    let surface = input.surface;
+    let accent = input.accent;
+    let colors = input.colors;
+    let dark = input.dark;
+    let images = input.images;
+    let image_path = input.image_path;
+    let toggled = input.toggled;
+    let cx = Cx {
+        style,
+        frame,
+        base: key.base,
+        line_height: key.line_height,
+        paragraph_gap: key.paragraph_gap,
+        letter_spacing: key.letter_spacing,
+        token,
+        surface,
+        accent,
+        colors,
+        dark,
+        images,
+        image_path,
+        missing_image: None,
+        wanted: Vec::new(),
+        memo: input.memo,
+        toggled,
         text: String::new(),
         chars: 0,
         raw: None,

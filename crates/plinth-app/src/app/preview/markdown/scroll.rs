@@ -278,4 +278,51 @@ impl App {
         self.preview.markdown.scroll_to(y);
         self.preview.markdown.synced = Some(now);
     }
+
+    /// 横向滚动窗口坐标 `(x, y)` 处的可横向滚动表格，返回是否消费了该滚轮事件。
+    pub(in crate::app) fn scroll_markdown_table(&mut self, x: f32, y: f32, dx: f32) -> bool {
+        if self.preview.markdown.scroll_table(x, y, dx) {
+            self.request_redraw();
+            return true;
+        }
+        false
+    }
+
+    /// 在切换显示方式之前调用：返回只看预览时预览顶部对应的原文行号（小数）。
+    ///
+    /// 切换为源代码或分栏后，文字滚动到该行（[`App::scroll_text_to`]）；不是只看预览或尚未
+    /// 排版时为 `None`。切换为只看预览时，记录在排版完成后对齐一次（见
+    /// [`App::align_markdown_once`]）；光标所在的块在预览上开始编辑后才显示原文。
+    pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
+        let doc = self.editor.active()?;
+        let old = doc.preview_mode();
+        self.preview.markdown.session.live.leave_mode();
+        if old == mode || doc.preview_kind() != Some(PreviewKind::Markdown) {
+            return None;
+        }
+        if mode == PreviewMode::Preview {
+            self.preview.markdown.align = Some(doc.id);
+            return None;
+        }
+        let laid = self.preview.markdown.session.layout.as_ref()?;
+        (old == PreviewMode::Preview && self.preview.markdown.doc == Some(doc.id))
+            .then(|| laid.line_of_y(self.preview.markdown.scroll(), doc.text().line_count()))
+    }
+}
+
+/// 返回文字滚动位置的第一个显示行 `doc.scroll_line` 对应的原文行号（小数：自动换行折成
+/// 多段的行按段数等分）。
+fn text_line(doc: &plinth_editor::Document) -> f32 {
+    let row = doc.scroll_line.max(0.0);
+    let (line, part) = doc.line_and_part(row as usize);
+    let rows = doc.rows_of(line).max(1) as f64;
+    line as f32 + ((part as f64 + row.fract()) / rows) as f32
+}
+
+/// [`text_line`] 的逆运算：返回原文第 `line` 行（小数）对应的显示行。
+fn text_row(doc: &plinth_editor::Document, line: f32) -> f64 {
+    let last = doc.text().line_count().saturating_sub(1);
+    let whole = (line.max(0.0) as usize).min(last);
+    let rows = doc.rows_of(whole).max(1) as f64;
+    doc.row_of(whole) as f64 + f64::from((line - whole as f32).clamp(0.0, 1.0)) * rows
 }

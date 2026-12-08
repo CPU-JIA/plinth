@@ -536,4 +536,34 @@ impl App {
             }
         }
     }
+
+    /// 打开或切入空白 Markdown 文档时默认聚焦到可编辑预览并点亮光标。
+    pub(in crate::app) fn auto_focus_empty_markdown(&mut self) {
+        if !self.markdown_live() {
+            return;
+        }
+        let body_start = self.property_body_start().unwrap_or(0);
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.reading.is_some() {
+            return;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let start = body_start.min(rope.len_chars());
+        if !rope.slice(start..).chars().all(char::is_whitespace) {
+            return;
+        }
+        let caret = rope.len_chars().max(start);
+        if let Some(doc) = self.editor.active_mut() {
+            doc.goal_cell = None;
+            doc.collapse_selections();
+            doc.selection = plinth_core::Selection::point(caret);
+        }
+        self.focus = crate::app::Focus::Editor;
+        self.start_live_editing();
+        self.reset_blink();
+    }
 }
