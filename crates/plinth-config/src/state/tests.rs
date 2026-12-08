@@ -174,6 +174,7 @@ fn sample() -> State {
         sign_off_repos: vec![PathBuf::from("/a/项目")],
         pdf_thumbnails_hidden: true,
         markdown_toc_pinned: true,
+        sidebar_outline: true,
         stay_outside_applications: true,
         panel_width: Some(360.0),
         preview_modes: [

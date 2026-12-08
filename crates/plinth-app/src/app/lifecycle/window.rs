@@ -110,7 +110,14 @@ impl App {
                 self.jump_to(line, target.col.unwrap_or(0), 0);
             }
         }
-        if self.editor.workspace.is_none() && self.panels.sidebar.visible {
+        if self.state.sidebar_outline && self.outline_view_available() {
+            if self.panels.sidebar.view == crate::layout::SidebarView::Files {
+                self.restore_sidebar_view();
+            }
+            if self.editor.workspace.is_none() && self.active_is_markdown() {
+                self.set_sidebar(true);
+            }
+        } else if self.editor.workspace.is_none() && self.panels.sidebar.visible {
             self.set_sidebar(false);
         }
         self.raise();

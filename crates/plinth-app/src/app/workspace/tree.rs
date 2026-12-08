@@ -197,6 +197,29 @@ impl App {
         self.update_state(|state| state.panel_width = Some(width));
     }
 
+    /// 当前场景是否允许在侧栏中显示大纲视图。
+    pub(in crate::app) fn outline_view_available(&self) -> bool {
+        self.writing_workspace() && (self.notebook_sidebar() || self.config.outline != Some(false))
+    }
+
+    /// 记录侧栏的默认视图偏好（大纲或目录），供后续新窗口与再次打开文件时沿用。
+    pub(in crate::app) fn remember_sidebar_outline(&mut self, outline: bool) {
+        if self.state.sidebar_outline != outline {
+            self.update_state(|state| state.sidebar_outline = outline);
+        }
+    }
+
+    /// 当前活动文档是否为 Markdown（含后台加载中按扩展名识别的情况）。
+    pub(in crate::app) fn active_is_markdown(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                || doc
+                    .path
+                    .as_deref()
+                    .is_some_and(plinth_preview::markdown::is_markdown)
+        })
+    }
+
     /// 是否处于未打开目录也未打开文档的起始主页。
     pub(crate) fn is_start_home(&self) -> bool {
         self.writing_workspace()
@@ -280,6 +303,13 @@ impl App {
         if session.is_some_and(|session| session.sidebar_hidden) {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.motion = None;
+        }
+        if !self.is_start_home() && self.state.sidebar_outline && self.outline_view_available() {
+            self.restore_sidebar_view();
+            if self.editor.workspace.is_none() && self.active_is_markdown() {
+                self.panels.sidebar.visible = true;
+                self.panels.sidebar.motion = None;
+            }
         }
     }
 
