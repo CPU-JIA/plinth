@@ -67,6 +67,19 @@ fn shift_range(range: &Range<usize>, delta: isize) -> Range<usize> {
     shift_byte(range.start, delta)..shift_byte(range.end, delta)
 }
 
+fn is_toc_block(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(inline) => matches!(
+            inline.text.trim().to_ascii_lowercase().as_str(),
+            "[toc]" | "[[toc]]"
+        ),
+        Block::List(None, items) => {
+            !items.is_empty() && items.iter().all(|item| item.meta.is_none())
+        }
+        _ => false,
+    }
+}
+
 fn block_may_affect_boundary(block: &Block) -> bool {
     matches!(
         block,
@@ -211,7 +224,7 @@ fn plan_local(
     let old_has_heading = doc.blocks[b0..b1]
         .iter()
         .any(|b| matches!(b, Block::Heading(..)));
-    if doc.has_toc && old_has_heading {
+    if doc.has_toc && (old_has_heading || doc.blocks[b0..b1].iter().any(is_toc_block)) {
         return None;
     }
 
@@ -229,7 +242,11 @@ fn plan_local(
     {
         return None;
     }
-    if old_start == 0 && window_text.starts_with("---") {
+    if old_start == 0
+        && window_text
+            .trim_start_matches('\u{feff}')
+            .starts_with("---")
+    {
         return None;
     }
     if !editing_closed_fence && has_global_or_fence_syntax(&window_text) {
@@ -969,6 +986,20 @@ mod tests {
         // 编辑标题（在含 [TOC] 文档中）应安全回退全文解析以刷新目录。
         let at = toc_doc.find("标题一").unwrap() + "标题一".len();
         apply_and_check(toc_doc, at..at, "改名", false);
+
+        // 删除或修改 [TOC] 本身也应安全回退全文解析，同步刷新 has_toc。
+        let at_toc = toc_doc.find("[TOC]").unwrap();
+        apply_and_check(toc_doc, at_toc..at_toc + "[TOC]".len(), "plain", false);
+
+        // 已有 [TOC] 但尚无标题的文档中新增首个标题时，也应回退全文解析生成目录。
+        let empty_toc_doc = "[TOC]\n\nbody text\n";
+        let at_body = empty_toc_doc.find("body text").unwrap();
+        apply_and_check(
+            empty_toc_doc,
+            at_body..at_body + "body text".len(),
+            "# H1",
+            false,
+        );
 
         // 编辑 YAML 头应安全回退全文解析。
         let at = toc_doc.find("传染病").unwrap();

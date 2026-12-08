@@ -496,3 +496,139 @@ fn live_quote_lazy_click_tab_quote_editing_and_inline_triple_backtick_behave_cle
     assert_eq!(parsed.blocks.len(), 2);
     let _ = std::fs::remove_dir_all(&dir_bt);
 }
+
+fn select_span(app: &mut App, needle: &str) {
+    let at = doc_text(app).find(needle).unwrap();
+    let doc = app.editor.active_mut().unwrap();
+    let rope = doc.text().rope().unwrap();
+    let (a, b) = (rope.byte_to_char(at), rope.byte_to_char(at + needle.len()));
+    doc.selection = plinth_core::Selection::new(a, b);
+}
+
+#[test]
+#[inline(never)]
+fn deleting_intro_before_spaced_thematic_breaks_does_not_duplicate_properties_or_body() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let src = "intro\n\n---\n\ntitle: foo\n\n---\n\nbody\n";
+    let (mut app, dir) = live_doc("md-spaced-rule-props", src);
+    select_span(&mut app, "intro\n\n");
+    let bs = Key::Named(NamedKey::Backspace);
+    if !app.markdown_key(&bs, false) {
+        app.run(Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "---\n\ntitle: foo\n\n---\n\nbody\n");
+    let parsed = app.preview.markdown.session.parsed.as_deref().unwrap();
+    assert!(parsed.properties.is_none());
+    assert_eq!(
+        app.preview.markdown.full_text().as_deref(),
+        Some("---\ntitle: foo\nbody\n")
+    );
+    put_caret(&mut app, "body", true);
+    assert_eq!(
+        app.preview.markdown.full_text().as_deref(),
+        Some("title: foo\nbody\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn toc_block_syncs_when_adding_first_heading_or_removing_toc() {
+    use plinth_editor::Command;
+    use plinth_preview::markdown;
+
+    let (mut app, dir) = live_doc("md-toc-sync", "[TOC]\n\nbody text\n");
+    select_span(&mut app, "body text");
+    app.start_live_editing();
+    app.run(Command::Insert("# H1".into()));
+    settle(&mut app);
+    let parsed = app.preview.markdown.session.parsed.as_deref().unwrap();
+    assert_eq!(
+        parsed,
+        &markdown::parse_with_line_breaks(&doc_text(&app), true)
+    );
+    assert!(matches!(
+        parsed.blocks.first(),
+        Some(markdown::Block::List(None, _))
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app2, dir2) = live_doc("md-toc-remove", "[TOC]\n\n# H1\n");
+    select_span(&mut app2, "[TOC]");
+    app2.start_live_editing();
+    app2.run(Command::Insert("plain".into()));
+    settle(&mut app2);
+    let parsed2 = app2.preview.markdown.session.parsed.as_deref().unwrap();
+    assert!(!parsed2.has_toc);
+    assert_eq!(
+        parsed2,
+        &markdown::parse_with_line_breaks(&doc_text(&app2), true)
+    );
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[test]
+#[inline(never)]
+fn triple_click_on_task_or_quote_item_preserves_prefix_when_typing_replacement() {
+    use plinth_editor::Command;
+    use winit::keyboard::Key;
+
+    let src = "- [x] task alpha\n\n> quote beta\n";
+    let (mut app, dir) = live_doc("md-3click-task-prefix", src);
+    let shown = app.preview.markdown.full_text().unwrap();
+    let off = shown[..shown.find("task").unwrap()].chars().count() + 1;
+    let pt = point_of(&app, off);
+    app.on_mouse_move(pt.0, pt.1);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(3));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    for ch in "replaced".chars() {
+        let s = ch.to_string();
+        if !app.markdown_key(&Key::Character(s.as_str().into()), false) {
+            app.run(Command::Insert(s));
+        }
+        settle(&mut app);
+    }
+    assert_eq!(doc_text(&app), "- [x] replaced\n\n> quote beta\n");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app2, dir2) = live_doc("md-3click-quote-prefix", src);
+    let shown2 = app2.preview.markdown.full_text().unwrap();
+    let off2 = shown2[..shown2.find("quote").unwrap()].chars().count() + 1;
+    let pt2 = point_of(&app2, off2);
+    app2.on_mouse_move(pt2.0, pt2.1);
+    app2.on_mouse_down_with_click_count(MouseButton::Left, Some(3));
+    app2.on_mouse_up(MouseButton::Left);
+    settle(&mut app2);
+    for ch in "replaced".chars() {
+        let s = ch.to_string();
+        if !app2.markdown_key(&Key::Character(s.as_str().into()), false) {
+            app2.run(Command::Insert(s));
+        }
+        settle(&mut app2);
+    }
+    assert_eq!(doc_text(&app2), "- [x] task alpha\n\n> replaced\n");
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[test]
+#[inline(never)]
+fn ordered_list_marker_live_edit_does_not_duplicate_margin_marker() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-ordered-live-marker", "1. one\n\nmid\n\n2. two\n");
+    select_span(&mut app, "mid\n\n");
+    let bs = Key::Named(NamedKey::Backspace);
+    if !app.markdown_key(&bs, false) {
+        app.run(Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    assert_eq!(marked(&app), "1. one\n\n|2. two\n");
+    let shown = app.preview.markdown.full_text().unwrap();
+    assert_eq!(shown.matches("2.").count(), 1, "{shown:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
