@@ -169,10 +169,7 @@ impl SettingsPage {
                             Setting::ParagraphSpacing,
                         ],
                     },
-                    group(
-                        t!("settings-section-interface"),
-                        vec![Setting::UiZoom, Setting::StatusBar],
-                    ),
+                    group(t!("settings-section-interface"), vec![Setting::UiZoom]),
                 ]
             }
             SettingsPage::Editor => vec![
