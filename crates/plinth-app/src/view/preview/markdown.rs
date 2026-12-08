@@ -53,7 +53,9 @@ use decorations::{
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &{ app.palette };
     frame.rect(area, p.editor_bg);
-    app.preview.markdown.area = area;
+    let md = &mut app.preview.markdown;
+    md.area = area;
+    let prev_scroll = md.scroll().min(md.max_scroll());
     if app
         .editor
         .active()
@@ -244,13 +246,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), caret)
                         });
                     slide = std::mem::take(&mut app.preview.markdown.slide);
-                    let scroll = app.preview.markdown.scroll();
                     let motion = app.preview.markdown.motion.as_ref();
-                    // 纯文字输入（已有编辑态且版本号确实变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
+                    // 纯文字输入（已有编辑态且版本号或 IME preedit 变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
                     let typing = old
                         .as_ref()
-                        .and_then(Laid::live_revision)
-                        .is_some_and(|rev| Some(rev) != current_rev);
+                        .is_some_and(|l| l.is_typing_update(current_rev, live_key.as_ref()));
                     if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
                         app.preview.markdown.motion = None;
                     } else {
@@ -260,7 +260,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             .map(|l| {
                                 (
                                     l.snapshot_before(
-                                        scroll,
+                                        prev_scroll,
                                         |i| motion.map_or(0.0, |m| m.offset(i)),
                                         current_rev,
                                     ),
@@ -485,8 +485,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .take()
         .expect("刚放进去");
 
-    let max = (app.preview.markdown.height - area.h).max(0.0);
-    let scroll = app.preview.markdown.scroll().min(max);
+    let scroll = app.clamp_markdown_scroll(laid.pending());
     let origin_y = laid.origin_y(area.y, scroll);
     if let Some((before, slide)) = before {
         let muted = p.text_muted;

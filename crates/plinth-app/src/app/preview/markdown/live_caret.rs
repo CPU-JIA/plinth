@@ -43,7 +43,9 @@ impl App {
             if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
                 return None;
             }
-        } else if old.live_revision() != live.map(|k| k.2) {
+        } else if old.live_revision() != live.map(|k| k.2)
+            || old.live_preedit() != live.map(|k| k.4.as_str())
+        {
             return None;
         }
         Some((caret, old.content_y(y)))
