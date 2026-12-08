@@ -547,11 +547,14 @@ impl MenuCommand {
                     Callout => t!("preview-slash-callout"),
                 }
             }
-            MenuCommand::PropertyType(kind) => kind.label(),
+            MenuCommand::PropertyType(kind) => {
+                crate::app::preview::markdown::properties::kind_label(kind)
+            }
             MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
             MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
-            MenuCommand::PropertyAddKind(kind) => kind.label(),
-            MenuCommand::PropertyNestedType(kind) => kind.label(),
+            MenuCommand::PropertyAddKind(kind) | MenuCommand::PropertyNestedType(kind) => {
+                crate::app::preview::markdown::properties::value_kind_label(kind)
+            }
             MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
             MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
             MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),

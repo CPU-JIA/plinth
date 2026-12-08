@@ -4,6 +4,30 @@ use std::collections::VecDeque;
 
 use super::*;
 
+/// 一张图片在应用层的解码与渲染缓存状态。
+pub(crate) enum ImageSlot {
+    /// 正在后台读取。
+    Loading,
+    /// 已读取；`pixels` 是按显示大小绘制的像素，最近绘制的在前（同一张图可能以多种大小出现，
+    /// 例如并排的截图和表格中的缩略图）；`drawing` 是正在后台绘制的大小。
+    Ready {
+        /// 原图的宽度（像素）。
+        width: u32,
+        /// 原图的高度（像素）。
+        height: u32,
+        /// 每个逻辑像素对应的像素数（见 `plinth_preview::image::density`）。
+        density: u32,
+        /// 解码后的图片；不再需要绘制时释放，为 `None`，需要绘制时重新读取。
+        picture: Option<Arc<Picture>>,
+        /// 按显示大小绘制的像素。
+        pixels: Vec<Arc<Pixels>>,
+        /// 正在后台绘制的大小（物理像素）。
+        drawing: Vec<(u32, u32)>,
+    },
+    /// 无法读取（文件不存在或格式不支持）：显示替代文字。
+    Failed,
+}
+
 /// 切换文档时最多保留的本地图片缓存数量与渲染像素总字节上限。
 const RECENT_IMAGE_SLOTS: usize = 12;
 const RECENT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
@@ -267,6 +291,7 @@ impl ImagePool {
     }
 
     /// 返回供排版器查询尺寸的图片表。
+    #[cfg(test)]
     pub(crate) fn as_typeset_map(&self) -> &HashMap<PathBuf, ImageSlot> {
         &self.slots
     }
@@ -689,4 +714,23 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
         return image::load_svg(&text, None, Some(system_glyphs()));
     }
     image::load(path)
+}
+
+impl plinth_typeset::ImageMetrics for ImagePool {
+    fn image_status(&self, path: &Path) -> Option<plinth_typeset::ImageStatus> {
+        self.slots.get(path).map(|slot| match slot {
+            ImageSlot::Loading => plinth_typeset::ImageStatus::Loading,
+            ImageSlot::Ready {
+                width,
+                height,
+                density,
+                ..
+            } => plinth_typeset::ImageStatus::Ready {
+                width: *width,
+                height: *height,
+                density: *density,
+            },
+            ImageSlot::Failed => plinth_typeset::ImageStatus::Failed,
+        })
+    }
 }

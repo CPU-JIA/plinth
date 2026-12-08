@@ -47,7 +47,10 @@ pub const NESTED_ADD_ITEM: &str = "\u{1}property:naddi:";
 pub const NESTED_DEL: &str = "\u{1}property:ndel:";
 
 pub mod control;
+mod panel;
 pub mod path;
+
+pub use panel::{DateFormatter, PanelLabels, panel, panel_with_labels};
 
 /// Presentation and validation of a note property, independent of its YAML value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,19 +113,18 @@ impl Kind {
         }
     }
 
-    /// Localized menu label for the type.
-    pub fn label(self) -> &'static str {
-        use plinth_i18n::t;
+    /// Default English label for the property type.
+    pub fn default_label(self) -> &'static str {
         match self {
-            Self::Text => t!("properties-text"),
-            Self::Number => t!("properties-number"),
-            Self::Checkbox => t!("properties-checkbox"),
-            Self::Date => t!("properties-date"),
-            Self::Url => t!("properties-url"),
-            Self::Link => t!("properties-link"),
-            Self::List => t!("properties-list"),
-            Self::Select => t!("properties-select"),
-            Self::MultiSelect => t!("properties-multi-select"),
+            Self::Text => "Text",
+            Self::Number => "Number",
+            Self::Checkbox => "Checkbox",
+            Self::Date => "Date",
+            Self::Url => "URL",
+            Self::Link => "Link",
+            Self::List => "Text list",
+            Self::Select => "Select",
+            Self::MultiSelect => "Multi-select",
         }
     }
 
@@ -481,7 +483,7 @@ pub fn header(source: &str) -> Header {
                 Value::Sequence(items) if supported(value) => {
                     items.iter().map(scalar).collect::<Vec<_>>().join(" · ")
                 }
-                _ if !supported(value) => plinth_i18n::t!("properties-unsupported-value").into(),
+                _ if !supported(value) => String::new(),
                 _ => input.clone(),
             };
             Field {
@@ -923,126 +925,6 @@ pub fn patch(
     candidate.replace_range(span.clone(), &replacement);
     (mapping(&candidate)? == expected)
         .then_some((body.start + span.start..body.start + span.end, replacement))
-}
-
-/// Build the collapsible, source-independent display block for the writing view.
-pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
-    use plinth_i18n::t;
-    let mut summary = Inline::default();
-    summary.links.push(PANEL.into());
-    summary.push(
-        t!("properties-title"),
-        Style {
-            flags: Style::STRONG,
-            link: 0,
-        },
-    );
-    summary.links.extend(fields.iter().map(|f| f.name.clone()));
-    let label = |text: &str| {
-        let mut inline = Inline::default();
-        inline.push(text, Style::default());
-        inline
-    };
-    let rows = fields
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            let mut name = Inline::default();
-            name.push(&f.name, Style::default());
-            // The layout recognizes PANEL and consumes these as metadata, not hyperlinks.
-            let kind_token = if f.editable {
-                if matches!(f.value, YamlNode::Null) && f.kind == Kind::Text {
-                    "null"
-                } else {
-                    f.kind.id()
-                }
-            } else {
-                match &f.value {
-                    YamlNode::Map { .. } => KIND_MAP,
-                    YamlNode::Seq { .. } => KIND_SEQ,
-                    _ => f.kind.id(),
-                }
-            };
-            name.links.push(kind_token.to_owned());
-            let display = match f.kind {
-                Kind::Date => date_parts(&f.input)
-                    .map(|(year, month, day)| {
-                        t!(
-                            "properties-date-display",
-                            year = format!("{year:04}"),
-                            month = format!("{month:02}"),
-                            day = format!("{day:02}")
-                        )
-                    })
-                    .or_else(|| {
-                        datetime_parts(&f.input).map(|((year, month, day), suffix)| {
-                            let d = t!(
-                                "properties-date-display",
-                                year = format!("{year:04}"),
-                                month = format!("{month:02}"),
-                                day = format!("{day:02}")
-                            );
-                            format!("{d}{suffix}")
-                        })
-                    }),
-                _ => None,
-            };
-            let display = display.as_deref().unwrap_or(&f.display);
-            let mut value = Inline::default();
-            if f.editable {
-                value.links.push(i.to_string());
-                if f.kind.is_choice()
-                    && let Some((_, labels)) = input_value(f.kind, &f.input)
-                {
-                    value.links.extend(labels);
-                } else if f.kind == Kind::List
-                    && let Some(labels) = list_items(&f.input)
-                {
-                    value.links.extend(labels);
-                }
-            } else {
-                value.links.push(format!("{YAML_NODE}{}", f.value.encode()));
-                value.links.push(i.to_string());
-            }
-            value.push(display, Style::default());
-            vec![name, value]
-        })
-        .collect::<Vec<_>>();
-    let blocks = if let Some(text) = source {
-        let mut toggle = label(t!("properties-source-done"));
-        toggle.links.push(String::new());
-        toggle.links.push(t!("properties-source-cancel").into());
-        toggle.links.push(t!("properties-empty-value").into());
-        toggle.links.push(t!("properties-tab-fields").into());
-        toggle.links.push(t!("properties-tab-yaml").into());
-        vec![
-            Block::Code {
-                lang: "yaml".into(),
-                text,
-                map: Default::default(),
-                fence: None,
-            },
-            Block::Paragraph(toggle),
-        ]
-    } else {
-        let mut toggle = label(t!("properties-view-source"));
-        toggle.links.push(String::new());
-        toggle.links.push(t!("properties-empty-value").into());
-        toggle.links.push(t!("properties-add").into());
-        toggle.links.push(t!("properties-add-item").into());
-        toggle.links.push(t!("properties-tab-fields").into());
-        toggle.links.push(t!("properties-tab-yaml").into());
-        vec![
-            Block::Table(vec![super::Align::None; 2], rows, false),
-            Block::Paragraph(label(t!("properties-add"))),
-            Block::Paragraph(toggle),
-        ]
-    };
-    Block::Details {
-        open,
-        summary,
-        blocks,
-    }
 }
 
 /// Read the string items of a list field.

@@ -126,7 +126,7 @@ fn render(
             accent: p.accent,
             colors: Colors::from_theme(variant),
             dark: p.dark,
-            images: &HashMap::new(),
+            images: &(),
             image_path: &|_| None,
             missing_image: Some("Image"),
             wanted: Vec::new(),

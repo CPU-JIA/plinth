@@ -2413,7 +2413,6 @@ dependencies = [
  "html5ever",
  "markup5ever_rcdom",
  "memchr",
- "plinth-i18n",
  "pulldown-cmark",
  "serde_yaml",
 ]
@@ -2517,7 +2516,6 @@ dependencies = [
  "plinth-emoji",
  "plinth-i18n",
  "plinth-markdown",
- "plinth-preview",
  "plinth-render",
  "plinth-syntax",
  "plinth-theme",
