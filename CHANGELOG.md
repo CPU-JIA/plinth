@@ -1,3 +1,13 @@
+## 0.0.6 · 2026-12-08
+
+- Refined live Markdown writing: added a virtual trailing blank line entered immediately on click without dirtying the file, focus-mode dimming on blank lines, full-width resizable tables, LaTeX delimiter and table math protection, preserved list blank lines, and jitter-free IME typing with clamped scroll.
+- Upgraded the workspace and sidebar: added rich hover preview cards for files with excerpts, modified timestamps, and word counts; clamped the file tree to the sidebar width without horizontal scrolling; redesigned the writing status bar with a persistent top-bar Settings button; and updated the focus mode icon.
+- Improved daily writing workflows: auto-save is enabled by default with persistent tabs, new notes are created in the active folder, dropped images embed via the workspace attachments folder, custom themes support letter spacing, and right-docked terminals automatically fall back to the bottom when the window is narrow.
+- Added Linux Wayland rounded window corners and outer border, default `.md` file associations in Windows installers, Windows Scoop support, and the L0 extension system (`plinth-ext`).
+- Improved CJK scrolling performance and hardened `plinth-cli` (workspace confinement, EOL/BOM preservation), PTY/ConPTY handling, document preview parsers, and backup safety.
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.6)
+
 ## 0.0.5 · 2026-12-06
 
 - Move, select, and convert Markdown blocks from the gutter. Moves preserve line endings and untouched code blocks. Edit YAML properties with nested lists and objects, and transfer fields through YAML code blocks.
