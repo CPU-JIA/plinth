@@ -122,27 +122,12 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if !doc.selection.is_empty() {
-            return false;
-        }
-        let caret = doc.selection.head.min(rope.len_chars());
-        let line = rope.char_to_line(caret);
-        let is_blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
-        if !is_blank(line) {
-            return false;
-        }
-        line + 1 < rope.len_lines() || (line > 0 && is_blank(line - 1)) || rope.len_chars() == 0
+        plinth_richtext::caret_on_blank_line(rope, doc.selection)
     }
 
     /// 计算文末虚拟空行的光标绘制与滚动位置 `(x, y, h)`（相对预览内容顶部，含上留白）。
     pub(crate) fn virtual_tail_caret_point(laid: &super::laid::Laid) -> (f32, f32, f32) {
-        let (_, body_height) = plinth_richtext::line_box(0.0, laid.key.base);
-        let y = if laid.height > 0.0 {
-            laid.body_bottom() + laid.key.base * laid.key.paragraph_gap
-        } else {
-            laid.origin_y(0.0, 0.0)
-        };
-        (0.0, y, body_height)
+        plinth_richtext::virtual_tail_caret_point(laid)
     }
 
     /// 单击正文下方时在文末进入虚拟空行态；未写入前不修改原文，也不污染脏状态。
