@@ -162,3 +162,35 @@ fn reveal_blocks_splits_newly_inserted_list_items_from_previous_line() {
         assert!(second.text.starts_with("2. ") || second.text.starts_with("1. 1"));
     }
 }
+
+#[test]
+fn reveal_keeps_lazy_setext_lines_inside_quote_as_paragraph() {
+    let text = "> foo\n===";
+    let Block::Paragraph(inline) = reveal(text, Some(3), None, true) else {
+        panic!("lazy === inside quote must stay a paragraph");
+    };
+    assert_eq!(inline.text, "foo ===");
+    assert_eq!(inline.source_of(0), Some(2));
+    assert_eq!(
+        inline.source_of(inline.text.find("===").unwrap()),
+        text.find("===")
+    );
+
+    // `> foo\n---` breaks out of the quote in CommonMark; reveal must keep it a paragraph, not H2.
+    let Block::Paragraph(dash_inline) = reveal("> foo\n---", Some(3), None, true) else {
+        panic!("lazy --- inside quote must not become Heading(2)");
+    };
+    assert_eq!(dash_inline.text, "foo\n---");
+
+    let bold = "> **foo**\n===";
+    let Block::Paragraph(inline) = reveal(bold, Some(5), None, true) else {
+        panic!("bold lazy underline inside quote must stay a paragraph");
+    };
+    assert_eq!(inline.text, "**foo** ===");
+
+    // Explicit `> ===` inside a quote still stays a Setext heading.
+    assert!(matches!(
+        reveal("> foo\n> ===", Some(3), None, true),
+        Block::Heading(1, _)
+    ));
+}
