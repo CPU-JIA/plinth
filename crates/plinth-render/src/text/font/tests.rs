@@ -768,15 +768,14 @@ fn system_fallback_negative_cache_throttles_misses_and_dedups_files() {
     }
 
     // Loading a real font via `system_fallback_with` caches both its slot and `FontFile`.
+    let mut fresh_fonts = Fonts::load(&[], &[], &[], &[], 400).unwrap();
     let valid_file = FontFile::first(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../testdata/fonts/Inter-Regular.ttf"),
     );
-    let before_slots = fonts.system_fallbacks.len();
-    let loaded = fonts.system_fallback_with('A', |_| vec![unopenable.clone(), valid_file.clone()]);
-    if !fonts.fallback_loaded_files.contains(&valid_file) {
-        assert!(loaded.is_some());
-        assert_eq!(fonts.system_fallbacks.len(), before_slots + 1);
-        assert!(fonts.fallback_loaded_files.contains(&valid_file));
-    }
+    let loaded =
+        fresh_fonts.system_fallback_with('A', |_| vec![unopenable.clone(), valid_file.clone()]);
+    assert!(loaded.is_some());
+    assert_eq!(fresh_fonts.system_fallbacks.len(), 1);
+    assert!(fresh_fonts.fallback_loaded_files.contains(&valid_file));
 }
