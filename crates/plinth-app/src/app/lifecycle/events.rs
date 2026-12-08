@@ -93,8 +93,12 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
-            use winit::platform::wayland::WindowAttributesExtWayland;
+            use winit::platform::wayland::{ActiveEventLoopExtWayland, WindowAttributesExtWayland};
             attributes = attributes.with_name("plinth", "plinth");
+            // Wayland 下只有窗口声明支持透明且走 `Argb8888` 缓冲时，合成器才不会截断透明外圆角。
+            if event_loop.is_wayland() && self.window.controls {
+                attributes = attributes.with_transparent(true);
+            }
             // 激活令牌：Wayland 上新窗口凭该令牌切换到前台，X11 上凭该令牌结束启动通知。
             if let Some(token) = self.opening.activation.take() {
                 attributes = attributes.with_activation_token(token);
@@ -218,6 +222,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.frame.renderer = Some(renderer);
         self.measure_fonts();
         self.window.handle = Some(window.clone());
+        self.sync_window_corners();
         #[cfg(windows)]
         {
             self.touch.window_input = crate::windows::WindowInput::new(&window);
@@ -347,8 +352,9 @@ impl ApplicationHandler<UserEvent> for App {
                     renderer.resize();
                 }
 
-                // 先摆放窗口控制按钮，布局按其本次的位置计算。
+                // 先摆放窗口控制按钮，并同步窗口圆角，布局按本次状态计算。
                 self.place_traffic_lights();
+                self.sync_window_corners();
                 self.relayout();
                 self.clamp_scroll();
                 // 拖动边缘或双击标题栏缩放时，窗口大小每改变一帧，winit 同步发出该事件，新的窗口

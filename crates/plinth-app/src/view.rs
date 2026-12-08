@@ -349,29 +349,76 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 /// `editor` 为假时不修整编辑区：终端面板正盖在它上面，它的圆角已在面板之前修整过。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     let l = &app.layout;
-    let p = &app.palette;
 
     if l.sidebar.right() > 0.0 {
-        frame.round_corners(l.sidebar, RADIUS_ISLAND, p.frame_bg);
+        round_island(app, frame, l.sidebar);
     }
     if editor {
         round_editor_corners(app, frame);
     }
     if l.terminal.h > 0.0 {
-        frame.round_corners(l.terminal, RADIUS_ISLAND, p.frame_bg);
+        round_island(app, frame, l.terminal);
     }
 }
 
 /// 修整编辑区卡片（顶栏那一行连同下面的编辑区）的四角，见 [`draw_island_corners`]。
 fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
-    let editor = Rect::new(
-        l.top_bar.x,
-        l.top_bar.y,
-        l.top_bar.w,
-        l.editor.bottom() - l.top_bar.y,
-    );
-    frame.round_corners(editor, RADIUS_ISLAND, app.palette.frame_bg);
+    let editor = if app.panes.card.is_some() {
+        app.panes.area
+    } else {
+        Rect::new(
+            l.top_bar.x,
+            l.top_bar.y,
+            l.top_bar.w,
+            l.editor.bottom() - l.top_bar.y,
+        )
+    };
+    round_island(app, frame, editor);
+}
+
+/// 按 [`App::island_corners`] 给出的四角半径修整卡片 `rect` 的圆角；四个角半径不全相同时分
+/// 四个象限分别裁切，避免圆角较大的外角把相邻内角一并裁大。
+fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
+    let [tl, tr, br, bl] = app.island_corners(rect);
+    let bg = app.palette.frame_bg;
+    if tl == tr && tr == br && br == bl {
+        frame.round_corners(rect, tl, bg);
+        return;
+    }
+    let hw = rect.w * 0.5;
+    let hh = rect.h * 0.5;
+    let quads = [
+        (tl, Rect::new(rect.x, rect.y, hw, hh)),
+        (tr, Rect::new(rect.x + hw, rect.y, rect.w - hw, hh)),
+        (
+            br,
+            Rect::new(rect.x + hw, rect.y + hh, rect.w - hw, rect.h - hh),
+        ),
+        (bl, Rect::new(rect.x, rect.y + hh, hw, rect.h - hh)),
+    ];
+    for (r, quad) in quads {
+        if r > 0.5 {
+            frame.within(quad, |frame| frame.round_corners(rect, r, bg));
+        }
+    }
+}
+
+/// 为客户端自绘标题栏的 Linux 窗口裁出透明外圆角并绘制 1 px 外描边。
+///
+/// 须在整帧主体与所有浮层（含设置快照/动画）绘制完成之后最后执行，确保外缘和圆角不受
+/// 遮盖，也不会被缓存进主区快照。
+pub(crate) fn draw_window_frame(app: &App, frame: &mut Frame<'_>) {
+    let Some((radius, transparent_corners)) = app.window_frame_chrome() else {
+        return;
+    };
+    let border = if app.palette.dark {
+        Color::hex(0xffffff).alpha(if app.window.focused { 0.12 } else { 0.08 })
+    } else {
+        Color::hex(0x000000).alpha(if app.window.focused { 0.14 } else { 0.09 })
+    };
+    let zoom = app.zoom();
+    frame.window_frame(radius / zoom, 1.0 / zoom, border, transparent_corners);
 }
 
 /// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。

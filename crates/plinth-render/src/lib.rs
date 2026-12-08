@@ -584,6 +584,15 @@ impl Renderer {
         self.has_hardware_carets
     }
 
+    /// 当前窗口呈现路径是否支持逐像素透明通道（例如 Linux Wayland 下的 `Argb8888`）。
+    pub fn supports_window_alpha(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Target::Window(_, presenter) = &self.target {
+            return presenter.supports_window_alpha();
+        }
+        false
+    }
+
     /// 切换硬件光标层的显隐（macOS 窗口呈现器下直接切换 `CALayer.hidden`，无需重画画面）。
     pub fn set_hardware_caret_visible(&mut self, visible: bool) {
         self.caret_visible = visible;
