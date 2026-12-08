@@ -890,7 +890,11 @@ impl Parser {
             left: left.into(),
             right: right.into(),
             gap: !aligned,
-            display: aligned || matches!(name, "gather" | "gathered" | "equation" | "dcases"),
+            display: aligned
+                || matches!(
+                    name,
+                    "gather" | "gathered" | "equation" | "multline" | "dcases"
+                ),
         })
     }
 }

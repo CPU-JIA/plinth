@@ -18,6 +18,8 @@ fn has_global_or_fence_syntax(text: &str) -> bool {
         || text.contains("```")
         || text.contains("~~~")
         || text.contains("$$")
+        || text.contains("\\[")
+        || text.contains("\\begin{")
         || text.contains('<')
         || text.contains("]:")
         || text.contains("[toc]")
