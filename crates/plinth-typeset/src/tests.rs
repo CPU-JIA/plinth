@@ -84,14 +84,10 @@ fn lay_themed(
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
 ) -> Vec<(Out, f32)> {
-    lay_with_options(markdown, width, letter_spacing, style, &HashMap::new())
+    lay_with_options(markdown, width, letter_spacing, style, &())
 }
 
-fn lay_with_images(
-    markdown: &str,
-    width: f32,
-    images: &HashMap<PathBuf, ImageSlot>,
-) -> Vec<(Out, f32)> {
+fn lay_with_images(markdown: &str, width: f32, images: &dyn ImageMetrics) -> Vec<(Out, f32)> {
     lay_with_options(
         markdown,
         width,
@@ -106,7 +102,7 @@ fn lay_with_options(
     width: f32,
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
-    images: &HashMap<PathBuf, ImageSlot>,
+    images: &dyn ImageMetrics,
 ) -> Vec<(Out, f32)> {
     let parsed = plinth_markdown::parse(markdown);
     let mut laid = Vec::new();
@@ -121,7 +117,7 @@ fn lay_with_options(
 }
 
 fn draw_typeset(
-    images: &HashMap<PathBuf, ImageSlot>,
+    images: &dyn ImageMetrics,
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
     draw: impl FnOnce(&mut Cx<'_, '_>, Env),
@@ -257,7 +253,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
     let parsed = plinth_markdown::parse(md_src);
     let mut renderer =
         Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
-    let (images, toggled) = (HashMap::new(), HashSet::new());
+    let (images, toggled) = ((), HashSet::new());
     let mut memo = Memo::default();
 
     // Caret in first empty cell, on delimiter line, and on outer pipe all render Item::Table.
@@ -359,7 +355,7 @@ fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
     const CUSTOM: [f32; 3] = [360.0, 360.0, 360.0];
     let mut custom_out = Out::default();
     draw_typeset(
-        &HashMap::new(),
+        &(),
         0.0,
         &plinth_theme::TypesetStyle::default(),
         |cx, env| {
@@ -917,12 +913,11 @@ fn extended_headings_lists_tables_and_inline_code_apply_styles() {
         list_marker: Some(accent),
         ..DocColors::default()
     };
-    let images = HashMap::new();
     let parsed = plinth_markdown::parse(
         "# Centered\n\n## Ribbon\n\n- one\n- two\n\n`code`\n\n| H | V |\n|---|---|\n| 1 | 2 |\n",
     );
     let mut laid = Vec::new();
-    draw_typeset(&images, 0.0, &style, |cx, env| {
+    draw_typeset(&(), 0.0, &style, |cx, env| {
         cx.colors = colors;
         for block in &parsed.blocks {
             let mut out = Out::default();
@@ -971,14 +966,11 @@ fn extended_headings_lists_tables_and_inline_code_apply_styles() {
     assert!(laid[4].items.iter().any(|i| matches!(i, Item::Path { .. })));
 }
 
-fn ready_image(width: u32, height: u32) -> ImageSlot {
-    ImageSlot::Ready {
+fn ready_image(width: u32, height: u32) -> ImageStatus {
+    ImageStatus::Ready {
         width,
         height,
         density: 1,
-        picture: None,
-        pixels: Vec::new(),
-        drawing: Vec::new(),
     }
 }
 
@@ -1205,18 +1197,12 @@ fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
     let fields_panel = properties::panel(&fields, None, true);
     let source_panel = properties::panel(&fields, Some("title: Acme".into()), true);
 
-    let images = HashMap::new();
     let mut out = Out::default();
     let mut src_out = Out::default();
-    draw_typeset(
-        &images,
-        0.0,
-        &plinth_theme::TypesetStyle::BUILTIN,
-        |cx, env| {
-            cx.block(&fields_panel, 0.0, 0.0, 600.0, env, &mut out);
-            cx.block(&source_panel, 0.0, 0.0, 600.0, env, &mut src_out);
-        },
-    );
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.block(&fields_panel, 0.0, 0.0, 600.0, env, &mut out);
+        cx.block(&source_panel, 0.0, 0.0, 600.0, env, &mut src_out);
+    });
     let rendered_texts: Vec<&str> = out
         .items
         .iter()

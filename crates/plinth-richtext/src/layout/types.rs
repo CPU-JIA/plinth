@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use plinth_render::{Color, Frame};
 use plinth_syntax::TokenKind;
-use plinth_typeset::{Colors, Cx, ImageSlot, LaidBlock, Memo, Raw};
+use plinth_typeset::{Colors, Cx, ImageMetrics, LaidBlock, Memo, Raw};
 
 use crate::decorations::DecorationSet;
 use crate::mapping::LiveLeaf;
@@ -151,7 +151,7 @@ pub struct LayoutInput<'a> {
     /// 代码块语法高亮配色回调。
     pub token: &'a dyn Fn(TokenKind) -> Color,
     /// 图片池（只读引用，按规范化路径查询已加载图片）。
-    pub images: &'a HashMap<PathBuf, ImageSlot>,
+    pub images: &'a dyn ImageMetrics,
     /// 将文档中的图片相对/绝对地址解析为本地路径的函数。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// 跨块复用的排版测字缓存。

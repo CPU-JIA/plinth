@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::math::MathBox;
 use super::{Cx, Flow, Item, Para, Span};
-use crate::ImageSlot;
+use crate::ImageStatus;
 
 /// 行内文字拆出的一个单位（一个字、图片、行内代码两边的留白）。
 /// 查找 emoji 序列的起点时向前看的字符数上限（个）：Unicode 推荐的 emoji 序列最长 10 个
@@ -182,15 +182,14 @@ impl Cx<'_, '_> {
             _ => &image.url,
         };
         let path = (self.image_path)(url)?;
-        let (width, height) = match self.images.get(&path) {
-            Some(ImageSlot::Ready {
+        let (width, height) = match self.images.image_status(&path) {
+            Some(ImageStatus::Ready {
                 width,
                 height,
                 density,
-                ..
-            }) => (*width / (*density).max(1), *height / (*density).max(1)),
-            Some(ImageSlot::Failed) => return None,
-            Some(ImageSlot::Loading) => return Some((path, 0.0, 0.0)),
+            }) => (width / density.max(1), height / density.max(1)),
+            Some(ImageStatus::Failed) => return None,
+            Some(ImageStatus::Loading) => return Some((path, 0.0, 0.0)),
             None => {
                 self.wanted.push((path.clone(), url.clone()));
                 return Some((path, 0.0, 0.0));

@@ -6,36 +6,47 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plinth_markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
-use plinth_preview::image::{Picture, Pixels};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
-/// 一张图片的状态。
-pub enum ImageSlot {
+/// 排版阶段所需的单张图片加载状态与尺寸元数据，不携带像素或解码对象。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageStatus {
     /// 正在后台读取。
     Loading,
-    /// 已读取；`pixels` 是按显示大小绘制的像素，最近绘制的在前（同一张图可能以多种大小出现，
-    /// 例如并排的截图和表格中的缩略图）；`drawing` 是正在后台绘制的大小。
+    /// 已读取，具备原图像素尺寸和每逻辑像素对应的像素数（例如 `@2x` 图为 `2`）。
     Ready {
         /// 原图的宽度（像素）。
         width: u32,
         /// 原图的高度（像素）。
         height: u32,
-        /// 每个逻辑像素对应的像素数（见 `plinth_preview::image::density`）。
+        /// 每个逻辑像素对应的像素数（至少为 `1`）。
         density: u32,
-        /// 解码后的图片；不再需要绘制时释放，为 `None`，需要绘制时重新读取。
-        picture: Option<Arc<Picture>>,
-        /// 按显示大小绘制的像素。
-        pixels: Vec<Arc<Pixels>>,
-        /// 正在后台绘制的大小（物理像素）。
-        drawing: Vec<(u32, u32)>,
     },
     /// 无法读取（文件不存在或格式不支持）：显示替代文字。
     Failed,
+}
+
+/// 向排版器提供图片加载状态与尺寸的只读查询接口。
+pub trait ImageMetrics {
+    /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
+    fn image_status(&self, path: &Path) -> Option<ImageStatus>;
+}
+
+impl ImageMetrics for () {
+    fn image_status(&self, _path: &Path) -> Option<ImageStatus> {
+        None
+    }
+}
+
+impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
+    fn image_status(&self, path: &Path) -> Option<ImageStatus> {
+        self.get(path).copied()
+    }
 }
 
 mod block;
@@ -570,7 +581,7 @@ pub struct Cx<'a, 'f> {
     /// 是否深色主题。
     pub dark: bool,
     /// 已读好的图片，按路径查。
-    pub images: &'a HashMap<PathBuf, ImageSlot>,
+    pub images: &'a dyn ImageMetrics,
     /// 返回图片地址对应的本地文件；不显示该图片时返回 `None`。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// Explicit fallback to show when an expected offline image file cannot be rendered.

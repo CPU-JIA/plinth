@@ -81,7 +81,8 @@ enum Done {
     ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
 }
 
-pub(crate) use plinth_typeset::ImageSlot;
+#[cfg(test)]
+pub(crate) use images::ImageSlot;
 
 /// 可编辑的预览在界面线程上解析的时间预算：60 Hz 下一帧（约 16.7 ms）的四分之一。
 ///

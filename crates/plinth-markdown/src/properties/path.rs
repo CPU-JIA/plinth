@@ -6,7 +6,6 @@
 
 use std::ops::Range;
 
-use plinth_i18n::t;
 use serde_yaml::{Mapping, Value};
 
 use super::{
@@ -51,15 +50,15 @@ impl ValueKind {
         Self::Object,
     ];
 
-    /// Localized menu label.
-    pub fn label(self) -> &'static str {
+    /// Default English menu label.
+    pub fn default_label(self) -> &'static str {
         match self {
-            Self::String => t!("properties-text"),
-            Self::Number => t!("properties-number"),
-            Self::Boolean => t!("properties-boolean"),
-            Self::Null => t!("properties-null"),
-            Self::Array => t!("properties-array"),
-            Self::Object => t!("properties-object"),
+            Self::String => "Text",
+            Self::Number => "Number",
+            Self::Boolean => "Boolean",
+            Self::Null => "Null",
+            Self::Array => "Array",
+            Self::Object => "Object",
         }
     }
 
