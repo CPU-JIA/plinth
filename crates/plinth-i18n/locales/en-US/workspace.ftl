@@ -366,6 +366,24 @@ workspace-status-words =
        *[other] { $count } words
     }
 workspace-status-words-selected = { $selected } / { $count } words
+workspace-status-lines =
+    { $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }
+workspace-status-read-time = ~{ $minutes } min read
+workspace-status-stats-copied = Copied document stats
+workspace-status-library-notes =
+    { $count ->
+        [one] { $count } note
+       *[other] { $count } notes
+    }
+workspace-status-library-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
+workspace-status-no-document = No document open
 workspace-status-selections = { $count ->
         [one] { $count } selection
        *[other] { $count } selections

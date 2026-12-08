@@ -1,9 +1,8 @@
-//! 状态栏右侧可点击的项：缩进、行尾、编码、语言、工作树、分支、终端开关和设置。
+//! 状态栏右侧可点击的项：写作统计、只读开关、缩进、行尾、编码、语言、更新和设置。
 //!
-//! 点击缩进、行尾、编码、语言、工作树、分支时，在该项处弹出系统菜单；文档的几项由
-//! [`App::run_status_command`] 执行。
+//! 点击缩进、行尾、编码、语言或只读开关时，在该项处弹出系统菜单；点击写作统计时复制完整统计。
 
-use plinth_core::{Indent, LineEnding};
+use plinth_core::{Indent, LineEnding, Lines};
 use plinth_editor::encoding::CHOICES;
 use plinth_editor::{DocumentId, Encoding, EncodingRead, PreviewMode};
 use plinth_i18n::t;
@@ -24,8 +23,8 @@ pub enum StatusItem {
     Encoding,
     /// 文档的语言：手动改用别的语言（没保存过的文件选了语言才能格式化），或按文件名重新识别。
     Language,
-    /// 终端面板的开关（终端模块开着时在设置按钮左边）。
-    Terminal,
+    /// 文档统计信息（字数 / 字符数）：悬停查看完整摘要，点击复制统计。
+    Stats,
     /// 设置按钮（始终在最右边）：点了打开设置。
     Settings,
     /// 后台检查找到了新版本：点了打开更新窗口。
@@ -47,13 +46,13 @@ pub fn indent_label(indent: Indent, tab_width: usize) -> String {
 }
 
 impl App {
-    /// 响应状态栏上 `item` 的点击：在该项处弹出菜单；终端开关直接开关面板，设置按钮直接打开设置。
+    /// 响应状态栏上 `item` 的点击：在该项处弹出菜单；统计项复制完整统计，设置按钮直接打开设置。
     ///
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
-        if item == StatusItem::Terminal {
-            return self.click_terminal_button();
+        if item == StatusItem::Stats {
+            return self.copy_document_stats();
         }
         if item == StatusItem::Settings {
             return self.open_settings();
@@ -79,10 +78,7 @@ impl App {
             (StatusItem::Language, Some(id)) => MenuTarget::Language(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
-                StatusItem::Terminal
-                | StatusItem::Settings
-                | StatusItem::Update
-                | StatusItem::Notices,
+                StatusItem::Stats | StatusItem::Settings | StatusItem::Update | StatusItem::Notices,
                 _,
             ) => return,
         };
@@ -91,6 +87,34 @@ impl App {
             target,
             (rect.x - MENU_TITLE_INSET, rect.y),
         );
+    }
+
+    /// 返回当前打开 Markdown 文档的写作统计摘要（字数、行数、预计阅读时间），不可统计时返回 `None`。
+    pub(crate) fn document_stats_summary(&self) -> Option<String> {
+        let doc = self.editor.active().filter(|d| {
+            !self.library_shown()
+                && d.edits_text()
+                && !d.is_pending()
+                && d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+        })?;
+        let (total, _) = self.word_count()?;
+        let lines = doc.text().line_count();
+        let minutes = total.div_ceil(300).max(1);
+        Some(
+            [
+                t!("workspace-status-words", count = total),
+                t!("workspace-status-lines", count = lines),
+                t!("workspace-status-read-time", minutes = minutes),
+            ]
+            .join(" · "),
+        )
+    }
+
+    fn copy_document_stats(&mut self) {
+        if let Some(summary) = self.document_stats_summary() {
+            self.set_clipboard(summary, false);
+            self.flash(t!("workspace-status-stats-copied"));
+        }
     }
 
     /// 执行状态栏菜单中选中的 `command`；`id` 不再是当前文档时忽略。
