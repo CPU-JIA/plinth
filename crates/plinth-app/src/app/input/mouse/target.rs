@@ -677,12 +677,6 @@ impl App {
             {
                 return Some((Scrollbar::Tree, grab(y, thumb.y, thumb.h)));
             }
-            if y >= tree.bottom() - SCROLLBAR_HIT
-                && let Some(thumb) =
-                    hscrollbar_thumb(tree, self.panels.tree.scroll_x, self.panels.tree.content_w)
-            {
-                return Some((Scrollbar::TreeHorizontal, grab(x, thumb.x, thumb.w)));
-            }
             return None;
         }
 

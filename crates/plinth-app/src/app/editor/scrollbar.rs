@@ -33,8 +33,6 @@ pub(crate) enum ScrollArea {
     DiffRightHorizontal,
     /// 文件树的竖直滚动条。
     Tree,
-    /// 文件树的水平滚动条。
-    TreeHorizontal,
     /// 全局搜索的结果列表。
     Panel,
     /// Quick-open results.
@@ -65,13 +63,12 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 19] = [
+    const ALL: [ScrollArea; 18] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
         ScrollArea::DiffRightHorizontal,
         ScrollArea::Tree,
-        ScrollArea::TreeHorizontal,
         ScrollArea::Panel,
         ScrollArea::Picker,
         ScrollArea::Outline,
@@ -95,7 +92,6 @@ impl ScrollArea {
             ScrollArea::DiffLeftHorizontal => Some(Scrollbar::DiffLeftHorizontal),
             ScrollArea::DiffRightHorizontal => Some(Scrollbar::DiffRightHorizontal),
             ScrollArea::Tree => Some(Scrollbar::Tree),
-            ScrollArea::TreeHorizontal => Some(Scrollbar::TreeHorizontal),
             ScrollArea::Panel => Some(Scrollbar::Panel),
             ScrollArea::Picker => Some(Scrollbar::Picker),
             ScrollArea::Outline => Some(Scrollbar::Outline),
@@ -118,7 +114,6 @@ impl ScrollArea {
             ScrollArea::EditorHorizontal
                 | ScrollArea::DiffLeftHorizontal
                 | ScrollArea::DiffRightHorizontal
-                | ScrollArea::TreeHorizontal
                 | ScrollArea::MarkdownTable
                 | ScrollArea::TableHorizontal
         )

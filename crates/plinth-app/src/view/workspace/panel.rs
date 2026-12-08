@@ -14,7 +14,10 @@ use crate::layout::{
     SearchButton, SidebarView, row_actions,
 };
 
+mod file_preview;
 mod overflow;
+
+pub(in crate::view) use file_preview::file_preview_tooltip;
 
 use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_width};
 pub(in crate::view) use overflow::{
@@ -1155,15 +1158,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     if let Hover::TreeRow(row) = app.pointer.hover {
         let entry = app.editor.workspace.as_ref()?.rows().get(row)?;
         let info = entry.metadata()?;
+        if info.is_file() {
+            return None;
+        }
         let mut details = entry.name.clone();
         let modified = crate::app::workspace::flat_list::format_relative_time(
             info.modified
                 .and_then(|stamp| u64::try_from(stamp.secs).ok()),
         );
-        if info.is_file() {
-            details.push('\n');
-            details.push_str(&plinth_editor::size_text(info.len));
-        }
         if !modified.is_empty() {
             details.push('\n');
             details.push_str(&modified);

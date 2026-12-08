@@ -501,8 +501,6 @@ pub enum Scrollbar {
     DiffRightHorizontal,
     /// 文件树的竖直滚动条。
     Tree,
-    /// 文件树的水平滚动条。
-    TreeHorizontal,
     /// 全局搜索结果列表的竖直滚动条。
     Panel,
     /// Quick-open results.

@@ -250,23 +250,12 @@ impl App {
                 }
             }
             Drag::Scrollbar {
-                bar: bar @ (Scrollbar::Tree | Scrollbar::TreeHorizontal),
+                bar: Scrollbar::Tree,
                 grab,
             } => {
                 let tree = self.layout.tree;
 
-                if bar == Scrollbar::TreeHorizontal {
-                    let max = self.tree_max_scroll_x();
-
-                    if let Some(thumb) = hscrollbar_thumb(
-                        tree,
-                        self.panels.tree.scroll_x,
-                        self.panels.tree.content_w,
-                    ) {
-                        self.panels.tree.scroll_x =
-                            scroll_for_thumb(tree.x, tree.w, thumb.w, x, grab, max);
-                    }
-                } else if self.sidebar_flat_list() {
+                if self.sidebar_flat_list() {
                     let content = self.panels.sidebar.flat_notes.content_height();
                     if let Some(thumb) =
                         scrollbar_thumb(tree, self.panels.sidebar.flat_notes.scroll, content)
