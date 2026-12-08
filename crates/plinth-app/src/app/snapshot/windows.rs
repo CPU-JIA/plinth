@@ -713,3 +713,87 @@ fn moving_a_tab_between_windows_preserves_its_unsaved_text_and_undo_history() {
     assert_eq!(text(destination), "unsaved draft");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
+    use winit::window::ResizeDirection;
+
+    let dir = sample_folder("window-corners");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.window.controls = true;
+    app.relayout();
+    assert!(app.layout.sidebar.x >= 0.0 && app.layout.sidebar.right() > 0.0);
+
+    // 默认没有窗口外圆角时，所有卡片四角保持 `RADIUS_ISLAND`。
+    assert_eq!(app.window.corner_radii, [0.0; 4]);
+    let sidebar = app.layout.sidebar;
+    assert_eq!(app.island_corners(sidebar), [RADIUS_ISLAND; 4]);
+
+    // 启用 12 px 外圆角后：贴近窗口外缘的角收敛为同心角 `12 - 6 = 6`，内角保持 `RADIUS_ISLAND`。
+    app.window.corner_radii = [12.0; 4];
+    let sidebar_corners = app.island_corners(sidebar);
+    assert_eq!(sidebar_corners[0], 6.0);
+    assert_eq!(sidebar_corners[1], RADIUS_ISLAND);
+    assert_eq!(sidebar_corners[2], RADIUS_ISLAND);
+    assert_eq!(sidebar_corners[3], 6.0);
+
+    let editor_card = Rect::new(
+        app.layout.top_bar.x,
+        app.layout.top_bar.y,
+        app.layout.top_bar.w,
+        app.layout.editor.bottom() - app.layout.top_bar.y,
+    );
+    let editor_corners = app.island_corners(editor_card);
+    assert_eq!(editor_corners[0], RADIUS_ISLAND);
+    assert_eq!(editor_corners[1], 6.0);
+    assert_eq!(editor_corners[2], 6.0);
+    assert_eq!(editor_corners[3], RADIUS_ISLAND);
+
+    // 界面缩放到 150% 时，外圆角按系统逻辑像素保持不变，内侧同心角按缩放后像素落到下限 4.0。
+    app.config.ui_zoom = Some(150);
+    assert_eq!(app.island_corners(sidebar)[0], 4.0);
+    app.config.ui_zoom = None;
+
+    // 12 px 外圆角下，四角对角拖动区适度放大（(5, 5) 可命中），且不遮挡右上角关闭按钮。
+    let w = app.layout.window.w;
+    assert_eq!(
+        app.resize_edge_at(5.0, 5.0),
+        Some(ResizeDirection::NorthWest)
+    );
+    assert_eq!(
+        app.resize_edge_at(w - 5.0, 5.0),
+        Some(ResizeDirection::NorthEast)
+    );
+    assert_eq!(app.resize_edge_at(5.0, 24.0), None);
+    let (close_rect, _) = app.window_control_rects()[2];
+    assert_eq!(
+        app.resize_edge_at(
+            close_rect.x + close_rect.w / 2.0,
+            close_rect.y + close_rect.h / 2.0
+        ),
+        None
+    );
+
+    // 离屏绘制整帧并叠加 `draw_window_frame`：四角透明、预乘正确、四边外框与底色形成对比。
+    app.select_theme(false);
+    let mut renderer = app.frame.renderer.take().unwrap();
+    app.declare_base(&mut renderer);
+    renderer.draw(|frame| {
+        view::draw(&mut app, frame);
+        view::draw_window_frame(&app, frame);
+    });
+    let image = renderer.image().unwrap();
+    let iw = image.width as usize;
+    let ih = image.height as usize;
+    assert_eq!(image.pixels[0], 0);
+    assert_eq!(image.pixels[iw - 1], 0);
+    assert_eq!(image.pixels[(ih - 1) * iw], 0);
+    assert_eq!(image.pixels[ih * iw - 1], 0);
+    let top_mid = image.pixels[iw / 2];
+    let interior = image.pixels[2 * iw + iw / 2];
+    assert_eq!(top_mid >> 24, 0xff);
+    assert_ne!(top_mid, interior);
+    app.frame.renderer = Some(renderer);
+    let _ = std::fs::remove_dir_all(&dir);
+}

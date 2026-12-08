@@ -379,6 +379,28 @@ impl<'a> Frame<'a> {
             .round_corners(area, radius * self.scale, color.argb(), clip);
     }
 
+    /// 为整帧应用窗口外框效果：按 `radius`（逻辑像素）裁出透明圆角（`transparent_corners`
+    /// 为真时），并沿窗口四边内侧绘制宽 `border_width`（逻辑像素，非零时至少 1 物理像素）的描边。
+    pub fn window_frame(
+        &mut self,
+        radius: f32,
+        border_width: f32,
+        border: Color,
+        transparent_corners: bool,
+    ) {
+        let border_px = if border_width > 0.0 {
+            (border_width * self.scale).max(1.0)
+        } else {
+            0.0
+        };
+        self.canvas.window_frame(
+            radius * self.scale,
+            border_px,
+            border.argb(),
+            transparent_corners,
+        );
+    }
+
     /// 用宽 `width`（逻辑像素）的笔绘制一组线段、圆周和圆弧，用于绘制图标。
     ///
     /// 图标大小的一组形状只在第一次绘制时逐像素计算覆盖率并存为蒙版，之后按颜色叠加（见

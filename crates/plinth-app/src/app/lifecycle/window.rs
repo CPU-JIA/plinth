@@ -819,10 +819,18 @@ impl App {
         }
         let scrolled = self.begin_scroll_frame();
         let present = if timed {
-            crate::frame_log::in_draw_phase(|| renderer.draw_timed(|frame| view::draw(self, frame)))
+            crate::frame_log::in_draw_phase(|| {
+                renderer.draw_timed(|frame| {
+                    view::draw(self, frame);
+                    view::draw_window_frame(self, frame);
+                })
+            })
         } else {
             renderer
-                .draw(|frame| view::draw(self, frame))
+                .draw(|frame| {
+                    view::draw(self, frame);
+                    view::draw_window_frame(self, frame);
+                })
                 .then_some(Duration::ZERO)
         };
         self.end_scroll_frame(scrolled);
@@ -1003,7 +1011,7 @@ pub struct WindowState {
     pub(in crate::app) always_on_top: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
-    pub(in crate::app) focused: bool,
+    pub(crate) focused: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
     /// macOS 上关闭窗口不退出应用，点击程序坞中的图标时重新显示窗口。
@@ -1014,6 +1022,8 @@ pub struct WindowState {
     pub(crate) frame: Option<plinth_config::WindowFrame>,
     /// 下一次记录 `frame` 的时刻（见 `App::window_frame_tick`）；没有待记录的变化时为 `None`。
     pub(in crate::app) frame_due: Option<Instant>,
+    /// 窗口四角的圆角半径（系统逻辑像素，顺序为左上、右上、右下、左下）。
+    pub(in crate::app) corner_radii: [f32; 4],
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
     pub(in crate::app) occluded: bool,
 }
@@ -1028,6 +1038,7 @@ impl Default for WindowState {
             hidden: false,
             frame: None,
             frame_due: None,
+            corner_radii: [0.0; 4],
             occluded: false,
         }
     }

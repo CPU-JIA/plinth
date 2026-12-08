@@ -2472,6 +2472,8 @@ dependencies = [
  "unicode-bidi",
  "unicode-normalization",
  "unicode-segmentation",
+ "wayland-backend",
+ "wayland-client",
  "web-time",
  "windows-sys 0.59.0",
  "winit",
