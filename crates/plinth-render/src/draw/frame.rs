@@ -236,7 +236,7 @@ impl<'a> Frame<'a> {
         self.canvas.rgba(area, rgba, opacity, clip);
     }
 
-    /// 把一张非预乘的 RGBA 图像缩放到 `rect`（逻辑像素）绘制，取最近的像素，不做插值。
+    /// 把一张非预乘的 RGBA 图像缩放到 `rect`（逻辑像素）绘制。缩小时按透明度插值，放大时取最近的像素。
     ///
     /// 用于暂时显示尺寸不符的图像（例如缩放过渡期间）。超出 `clip` 的部分不绘制；`rgba` 不足
     /// `width * height * 4` 字节时不绘制。

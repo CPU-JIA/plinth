@@ -127,6 +127,8 @@ pub struct Key {
     pub numbers: bool,
     /// 预览视口高度，用于长图/公式比例控制。
     pub tall: f32,
+    /// Whether wide elements can scroll independently in this view.
+    pub horizontal_scroll: bool,
 }
 
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
@@ -294,6 +296,7 @@ pub(super) fn build_cx<'a, 'f>(
         preedit: false,
         line_numbers: key.numbers,
         tall: key.tall,
+        horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
         table_widths: None,
         toggles: HashMap::new(),

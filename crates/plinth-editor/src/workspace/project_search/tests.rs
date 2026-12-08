@@ -778,6 +778,7 @@ fn splits_lines_like_the_rope() {
 #[test]
 fn batches_merge_in_the_same_order_as_all_at_once() {
     let file = |relative: &str, matches: usize| FileResult {
+        open_document: None,
         path: PathBuf::from(relative),
         relative: relative.to_owned(),
         matches: vec![

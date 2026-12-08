@@ -271,6 +271,7 @@ pub struct FileIndex {
     /// 后台更新时先取得可变引用再修改，改好后整张表替换。
     files: Arc<Files>,
     narrowing: Narrowing,
+    excludes: super::excludes::Excludes,
     /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历时置位）。
     cancel: Option<Arc<AtomicBool>>,
     /// 后台送回已建好、已更新的文件表的通道；表没有变化时送回 `None`。
@@ -495,6 +496,28 @@ impl FileIndex {
         self.narrowing = Narrowing::default();
     }
 
+    /// Updates which indexed paths are offered when searching or reopening recent files.
+    pub fn set_excludes(&mut self, patterns: &[String]) {
+        if self.excludes.set(patterns) {
+            self.forget_query();
+        }
+    }
+
+    fn allowed(&self, index: usize) -> bool {
+        if self.excludes.patterns.is_empty() {
+            return true;
+        }
+        let Some(file) = self.files.get(index) else {
+            return false;
+        };
+        let relative = self
+            .extra
+            .iter()
+            .find_map(|(label, _)| file.path.strip_prefix(label)?.strip_prefix('/'))
+            .unwrap_or(file.path);
+        !self.excludes.matches(Path::new(relative), false)
+    }
+
     /// 按查询打分排序，返回最多 [`MAX_RESULTS`] 条，每条是文件表下标。
     ///
     /// 查询为空时按路径顺序返回前 [`MAX_RESULTS`] 条：刚打开面板、还没输入时显示整齐的文件列表。
@@ -504,7 +527,10 @@ impl FileIndex {
         if query.is_empty() {
             self.narrowing = Narrowing::default();
             // 只取前 `MAX_RESULTS` 条：文件表最多有 `MAX_FILES` 个文件，不必先全部列出再截取。
-            return (0..self.files.len().min(MAX_RESULTS)).collect();
+            return (0..self.files.len())
+                .filter(|&index| self.allowed(index))
+                .take(MAX_RESULTS)
+                .collect();
         }
 
         let needle: Vec<char> = query.chars().collect();
@@ -512,6 +538,9 @@ impl FileIndex {
         let candidates = (!narrowing.needle.is_empty() && needle.starts_with(&narrowing.needle))
             .then_some(narrowing.hits.as_slice());
         let mut scored = score_all(&self.files, &needle, candidates);
+        if !self.excludes.patterns.is_empty() {
+            scored.retain(|&(_, index)| self.allowed(index as usize));
+        }
         self.narrowing = Narrowing {
             hits: scored.iter().map(|&(_, i)| i).collect(),
             needle,
@@ -556,7 +585,7 @@ impl FileIndex {
             Some(relative) => relative,
             None => relative_path(path.strip_prefix(self.root.as_ref()?).ok()?)?,
         };
-        self.files.position(&relative)
+        self.files.position(&relative).filter(|&i| self.allowed(i))
     }
 
     /// 返回文件表中第 `index` 个文件（[`FileIndex::search`] 返回的就是这种下标）；越界时

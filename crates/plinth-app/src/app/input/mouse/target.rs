@@ -352,6 +352,18 @@ impl App {
         }
         // 快速打开面板位于编辑区和侧栏之上。
         if self.overlays.picker.open && (l.picker.contains(x, y) || self.property_input_at(x, y)) {
+            if let Some((list, content)) = self.picker_scrollbar()
+                && list.contains(x, y)
+                && x >= list.right() - SCROLLBAR_HIT
+                && let Some(thumb) = scrollbar_thumb(list, self.overlays.picker.scroll, content)
+            {
+                let grab = if (thumb.y..thumb.bottom()).contains(&y) {
+                    y - thumb.y
+                } else {
+                    thumb.h / 2.0
+                };
+                return Target::Scrollbar(Scrollbar::Picker, grab);
+            }
             return Target::Picker;
         }
         if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {

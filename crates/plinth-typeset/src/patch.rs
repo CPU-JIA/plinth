@@ -616,7 +616,9 @@ impl Cx<'_, '_> {
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)
         });
-        let new_widths = crate::table::column_widths(&min, &max, width, p.has_images, None);
+        let readable_size = if self.horizontal_scroll { base } else { 0.0 };
+        let new_widths =
+            crate::table::column_widths(&min, &max, width, readable_size, p.has_images, None);
         let new_total: f32 = new_widths.iter().sum::<f32>() + 1.0;
 
         // 判断列宽变化是否属于安全的单列宽度微调：仅编辑列 `lc` 宽度变化、表格未溢出、

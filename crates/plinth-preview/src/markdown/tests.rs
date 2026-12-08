@@ -952,3 +952,46 @@ fn intra_list_blank_lines_record_offsets_and_item_counts() {
         &[sub2_line_start - 1, sub2_line_start]
     );
 }
+
+#[test]
+fn quoted_greater_than_does_not_end_a_markdown_html_tag() {
+    let doc = parse("<div>\n<img alt='A > B' src=\"photo.png\" /> after\n</div>\n");
+    let [Block::Paragraph(inline)] = doc.blocks.as_slice() else {
+        panic!("expected one paragraph containing the image");
+    };
+    assert_eq!(inline.text, format!("{IMAGE_MARK} after"));
+    assert_eq!(inline.images[0].url, "photo.png");
+}
+
+#[test]
+fn table_math_pipes_keep_the_cells_and_their_source_boundaries() {
+    let body = "| $|x|$ | Note |";
+    let source = format!("| Formula | Note |\n| --- | --- |\n{body}\n");
+    let doc = parse(&source);
+    let [Block::Table(_, rows, _)] = doc.blocks.as_slice() else {
+        panic!("expected a two-column table");
+    };
+    assert_eq!(rows[1][0].text, "|x|");
+    assert_eq!(rows[1][1].text, "Note");
+    assert!(rows[1][0].runs.iter().any(|run| run.style.has(Style::MATH)));
+    let cells = super::cells::cells(body);
+    assert_eq!(&body[cells[0].content.clone()], "$|x|$");
+    assert_eq!(&body[cells[1].content.clone()], "Note");
+    assert_eq!(cells.len(), 2);
+}
+
+#[test]
+fn standalone_display_math_keeps_block_markers_as_math_source() {
+    let text = "# Before\n\n$$\na\n=\nb\n- c\n+ d\n$$\n\n- After\n";
+    let doc = parse(text);
+    assert!(
+        matches!(
+            doc.blocks.as_slice(),
+            [Block::Heading(..), Block::Math(body, _), Block::List(..)]
+                if body.contains("a\n=\nb\n- c\n+ d")
+        ),
+        "{:?}",
+        doc.blocks
+    );
+    assert_eq!(&text[doc.ranges[1].clone()], "$$\na\n=\nb\n- c\n+ d\n$$");
+}

@@ -75,6 +75,8 @@ impl App {
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_hide_dot_entries(notebook && !self.panels.sidebar.show_hidden_files);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
+            ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
+            ws.set_excludes(&self.config.files_exclude);
         }
         self.panels.sidebar.navigation = Navigation::default();
         if !self.writing_workspace() {

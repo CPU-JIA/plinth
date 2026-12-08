@@ -396,6 +396,19 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         status_hits.push((pill, item));
     }
 
+    if app.notice.unread > 0 {
+        let item = StatusItem::Notices;
+        let label = app.notice.unread.to_string();
+        let width = (frame.measure(FontKind::Ui, app.fonts.ui_small, &label) + 12.0).max(20.0);
+        let badge = Rect::new(right - width, bar.y + 5.0, width, bar.h - 10.0);
+        right -= width + STATUS_GAP;
+        let hovered = app.pointer.hover == Hover::Status(item);
+        let backdrop = if hovered { p.selected } else { p.hover };
+        frame.rect_clipped(badge, backdrop, badge.h / 2.0, bar);
+        ui_text_small(frame, app, badge.x + 6.0, badge, &label, p.text, bar);
+        status_hits.push((badge, item));
+    }
+
     // 终端模块开着时左边是终端面板的开关：悬停时与其他可点击项一样铺按钮底色，面板开着时
     // 图标亮、收着时灰。面板收着、后台有命令结束了时右上角一个小点（失败了是红的），和标签上的
     // 一样。

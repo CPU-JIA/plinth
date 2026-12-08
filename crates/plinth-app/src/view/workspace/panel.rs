@@ -1152,6 +1152,24 @@ fn draw_match_row(
 
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
+    if let Hover::TreeRow(row) = app.pointer.hover {
+        let entry = app.editor.workspace.as_ref()?.rows().get(row)?;
+        let info = entry.metadata()?;
+        let mut details = entry.name.clone();
+        let modified = crate::app::workspace::flat_list::format_relative_time(
+            info.modified
+                .and_then(|stamp| u64::try_from(stamp.secs).ok()),
+        );
+        if info.is_file() {
+            details.push('\n');
+            details.push_str(&plinth_editor::size_text(info.len));
+        }
+        if !modified.is_empty() {
+            details.push('\n');
+            details.push_str(&modified);
+        }
+        return Some((app.tree_row_geometry(row).0, details));
+    }
     use crate::app::DiffTarget;
     use crate::keymap::Action;
     use crate::layout::with_key;

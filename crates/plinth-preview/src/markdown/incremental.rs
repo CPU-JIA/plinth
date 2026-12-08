@@ -8,7 +8,9 @@
 
 use std::ops::Range;
 
-use super::{Block, LeafRange, Markdown, parse};
+#[cfg(test)]
+use super::parse;
+use super::{Block, LeafRange, Markdown};
 
 /// 检查一段切片是否包含可能跨越局部窗口边界或影响全局结构的语法。
 fn has_global_or_fence_syntax(text: &str) -> bool {
@@ -241,7 +243,7 @@ fn plan_local(
         return None;
     }
 
-    let local = parse(&window_text);
+    let local = super::parse_with_line_breaks(&window_text, doc.preserve_line_breaks);
     if local.blocks.is_empty()
         || local.properties.is_some()
         || local.has_link_defs
@@ -504,7 +506,7 @@ pub fn reparse_list_items_local(
         {
             return None;
         }
-        let local = parse(&raw);
+        let local = super::parse_with_line_breaks(&raw, doc.preserve_line_breaks);
         let [Block::List(_, items)] = local.blocks.as_slice() else {
             return None;
         };
@@ -707,7 +709,7 @@ pub fn reparse_local_bounded(
 }
 
 /// 尝试仅局部重解析本次单一连续编辑区间（`old_edit` -> `new_edit`），返回与全文
-/// [`parse`] 逐字段一致的新 [`Markdown`]；若编辑可能影响跨块或全局结构则返回 `None`。
+/// [`super::parse`] 逐字段一致的新 [`Markdown`]；若编辑可能影响跨块或全局结构则返回 `None`。
 ///
 /// - `old_edit`：编辑前在旧文档中的字节范围。
 /// - `new_edit`：编辑后在新文档中的字节范围（要求 `old_edit.start == new_edit.start`）。

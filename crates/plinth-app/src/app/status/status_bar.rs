@@ -30,6 +30,8 @@ pub enum StatusItem {
     Settings,
     /// 后台检查找到了新版本：点了打开更新窗口。
     Update,
+    /// Opens the notification history.
+    Notices,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
 }
@@ -56,6 +58,9 @@ impl App {
         if item == StatusItem::Settings {
             return self.open_settings();
         }
+        if item == StatusItem::Notices {
+            return self.open_notice_history();
+        }
         if item == StatusItem::Update {
             #[cfg(target_os = "macos")]
             crate::macos::check_for_updates(true);
@@ -73,7 +78,13 @@ impl App {
             (StatusItem::Encoding, Some(id)) => MenuTarget::Encoding(id),
             (StatusItem::Language, Some(id)) => MenuTarget::Language(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
-            (StatusItem::Terminal | StatusItem::Settings | StatusItem::Update, _) => return,
+            (
+                StatusItem::Terminal
+                | StatusItem::Settings
+                | StatusItem::Update
+                | StatusItem::Notices,
+                _,
+            ) => return,
         };
         self.open_button_menu(
             MenuButton::Status(item),
@@ -323,7 +334,7 @@ impl App {
     /// 点了状态栏上的更新提示（macOS 以外的平台）：新版本已经准备好时重新启动，正在下载时不
     /// 处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，Arch 包和 Scoop 装的提示用各自的命令更新。
     #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    fn click_update(&mut self) {
+    pub(in crate::app) fn click_update(&mut self) {
         use crate::plinth::UpdateState;
         use crate::updates::Delivery;
         let state = self.link.shared.update_state.borrow().clone();

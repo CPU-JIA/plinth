@@ -14,6 +14,7 @@ use pulldown_cmark::{
 
 pub(crate) use crate::markdown_options as options;
 
+mod math_source;
 mod types;
 use types::backlink;
 pub use types::{
@@ -31,14 +32,28 @@ const MAX_NESTING: usize = 100;
 /// 编辑器核心 · Markdown 解析入口：从原文构建块、行内样式和源码位置映射。
 /// 映射供点击、选区和结构编辑回到原文使用；解析结果不作为保存时的文本来源。
 pub fn parse(text: &str) -> Markdown {
+    parse_with_line_breaks(text, false)
+}
+
+/// Parse Markdown with optional visible breaks at ordinary newlines.
+pub fn parse_with_line_breaks(text: &str, preserve_line_breaks: bool) -> Markdown {
     let mut builder = Builder {
         source: text,
+        preserve_line_breaks,
         ..Builder::default()
     };
     for (event, range) in crate::note_links::events(text, options()) {
         builder.step(event, range);
     }
     builder.finish(text)
+}
+
+/// Return the source byte and state of each real Markdown task checkbox.
+pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
+    source_events(text, options()).filter_map(|(event, range)| match event {
+        Event::TaskListMarker(checked) => Some((range.start, checked)),
+        _ => None,
+    })
 }
 
 enum SourceEvents<'a> {
@@ -83,30 +98,63 @@ pub(crate) fn source_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    let Some(chunks) = transient::split_transient_chunks(text) else {
-        return SourceEvents::Direct {
-            iter: Box::new(Parser::new_ext(text, options).into_offset_iter()),
-            text,
-        };
-    };
-    let mut events = Vec::new();
-    for chunk in chunks {
-        match chunk {
-            transient::Chunk::Parse(slice_range) => {
-                let base = slice_range.start;
-                for (event, r) in Parser::new_ext(&text[slice_range], options).into_offset_iter() {
-                    let abs = (base + r.start)..(base + r.end);
-                    events.push((filter_dollar_digit(event, &abs, text), abs));
+    if let Some(chunks) = transient::split_transient_chunks(text) {
+        let mut events = Vec::new();
+        for chunk in chunks {
+            match chunk {
+                transient::Chunk::Parse(range) => events.extend(parse_events(text, range, options)),
+                transient::Chunk::Literal(range) => {
+                    events.push((Event::Start(Tag::Paragraph), range.clone()));
+                    events.push((Event::Text(text[range.clone()].into()), range.clone()));
+                    events.push((Event::End(TagEnd::Paragraph), range));
                 }
             }
-            transient::Chunk::Literal(r) => {
-                events.push((Event::Start(Tag::Paragraph), r.clone()));
-                events.push((Event::Text(text[r.clone()].into()), r.clone()));
-                events.push((Event::End(TagEnd::Paragraph), r));
-            }
         }
+        return SourceEvents::Buffered(events.into_iter());
     }
-    SourceEvents::Buffered(events.into_iter())
+    if let Some(protected) = math_source::protect(text, options) {
+        return SourceEvents::Buffered(protected_events(text, 0, options, &protected).into_iter());
+    }
+    SourceEvents::Direct {
+        iter: Box::new(Parser::new_ext(text, options).into_offset_iter()),
+        text,
+    }
+}
+
+fn parse_events(
+    text: &str,
+    range: Range<usize>,
+    options: Options,
+) -> Vec<(Event<'_>, Range<usize>)> {
+    let base = range.start;
+    if let Some(protected) = math_source::protect(&text[range.clone()], options) {
+        return protected_events(text, base, options, &protected);
+    }
+    Parser::new_ext(&text[range], options)
+        .into_offset_iter()
+        .map(|(event, range)| {
+            let range = (base + range.start)..(base + range.end);
+            (filter_dollar_digit(event, &range, text), range)
+        })
+        .collect()
+}
+
+fn protected_events<'a>(
+    text: &'a str,
+    base: usize,
+    options: Options,
+    protected: &math_source::Protected,
+) -> Vec<(Event<'a>, Range<usize>)> {
+    Parser::new_ext(&protected.text, options)
+        .into_offset_iter()
+        .map(|(event, range)| {
+            let range = (base + range.start)..(base + range.end);
+            (
+                filter_dollar_digit(protected.restore(event), &range, text),
+                range,
+            )
+        })
+        .collect()
 }
 
 /// Source extent, info string, and code content of one fenced block.
@@ -174,6 +222,7 @@ enum Container {
 /// 解析过程中逐步收集块和行内文字的状态。
 #[derive(Debug, Default)]
 struct Builder<'s> {
+    preserve_line_breaks: bool,
     /// 原文。
     source: &'s str,
     /// 当前事件在原文中的范围（`start..end`），以及在其中已经对照到哪里（见 [`locate`]）。
@@ -698,6 +747,9 @@ impl Builder<'_> {
                 self.text(&format!("[{n}]"), Style::NOTE);
                 self.styles.pop();
             }
+            Event::SoftBreak if self.preserve_line_breaks && self.image.is_none() => {
+                self.text("\n", 0);
+            }
             Event::SoftBreak if self.inline.is_some() && self.image.is_none() => {
                 self.soft = true;
                 self.soft_at = self.start;
@@ -1095,6 +1147,7 @@ impl Builder<'_> {
             ranges: self.ranges,
             leaves,
             len: source.len(),
+            preserve_line_breaks: self.preserve_line_breaks,
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,
             has_toc,

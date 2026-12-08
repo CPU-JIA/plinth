@@ -108,13 +108,47 @@ pub fn create_temporary(
     name: &str,
     private: bool,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
+    temporary_file(dir, name, private, &mut std::fs::OpenOptions::new(), false)
+}
+
+/// Return a private, seekable scratch file removed by the OS after the last handle closes.
+///
+/// # Errors
+/// Returns an I/O error if a private temporary file cannot be created.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn scratch_file() -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        options.custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    }
+    let (_, file) = temporary_file(
+        &std::env::temp_dir(),
+        "buffer",
+        true,
+        &mut options,
+        cfg!(unix),
+    )?;
+    Ok(file)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn temporary_file(
+    dir: &Path,
+    name: &str,
+    private: bool,
+    options: &mut std::fs::OpenOptions,
+    unlink: bool,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::hash::{BuildHasher, RandomState};
     use std::io::ErrorKind;
 
     /// 临时文件名里 `name` 最多占的字节数：255 减去前后加上的 29 字节。
     const NAME_BYTES: usize = 255 - 29;
 
-    let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     if private {
@@ -136,7 +170,12 @@ pub fn create_temporary(
         let suffix = random.hash_one((std::process::id(), attempt));
         let temp = dir.join(format!(".{name}.plinth-{suffix:016x}.tmp"));
         match options.open(&temp) {
-            Ok(file) => return Ok((temp, file)),
+            Ok(file) => {
+                if unlink {
+                    std::fs::remove_file(&temp)?;
+                }
+                return Ok((temp, file));
+            }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => last = Some(e),
             Err(e) => return Err(e),
         }
