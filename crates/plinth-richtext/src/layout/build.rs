@@ -290,7 +290,13 @@ impl Laid {
             blocks.push((hash, laid));
         }
         if editable && !blocks.is_empty() {
-            let already = blocks.last().map_or(0.0, |(_, b)| b.editing_blank_height());
+            let last_block = ranges
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| !r.is_empty())
+                .max_by_key(|(_, r)| r.end)
+                .map_or(blocks.len() - 1, |(i, _)| i);
+            let already = blocks[last_block].1.editing_blank_height();
             let extra = after.len().saturating_sub(2) as f32 * blank_row;
             if already == 0.0 && blank_after {
                 blanks.push(after, rope, y, extra, GapOwner::Trailing);
