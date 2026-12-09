@@ -583,8 +583,17 @@ impl App {
                 ]);
                 menu
             }
-            MenuTarget::TableHandle { block, kind, .. } => {
-                table_handle_menu(*kind, self.table_has_custom_widths(*block))
+            MenuTarget::TableHandle {
+                doc,
+                revision,
+                block,
+                kind,
+                ..
+            } => {
+                let readonly = self.editor.active().is_none_or(|d| {
+                    d.id != *doc || d.revision != *revision || d.readonly_reason().is_some()
+                });
+                table_handle_menu(*kind, self.table_has_custom_widths(*block), readonly)
             }
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
@@ -1075,56 +1084,61 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
     ]
 }
 
-fn table_handle_menu(kind: TableMenuKind, has_custom_widths: bool) -> Vec<MenuEntry> {
+fn table_handle_menu(
+    kind: TableMenuKind,
+    has_custom_widths: bool,
+    readonly: bool,
+) -> Vec<MenuEntry> {
     let item = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled);
+    let edit = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled && !readonly);
     match kind {
         TableMenuKind::Table => vec![
             item("copy-table", true),
             item("select-table", true),
             item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
-            item("delete", true),
+            edit("delete", true),
         ],
         TableMenuKind::Column { col, cols, .. } => vec![
-            item("sort-asc", true),
-            item("sort-desc", true),
+            edit("sort-asc", true),
+            edit("sort-desc", true),
             MenuEntry::Separator,
             item("copy-column", true),
-            item("cut-column", cols > 1),
+            edit("cut-column", cols > 1),
             MenuEntry::Separator,
-            item("column-left", true),
-            item("column", true),
+            edit("column-left", true),
+            edit("column", true),
             MenuEntry::Separator,
-            item("move-col-left", col > 0),
-            item("move-col-right", col + 1 < cols),
+            edit("move-col-left", col > 0),
+            edit("move-col-right", col + 1 < cols),
             MenuEntry::Separator,
             MenuEntry::Submenu(
                 t!("menu-table-align").into(),
                 vec![
-                    item("left", true),
-                    item("center", true),
-                    item("right", true),
+                    edit("left", true),
+                    edit("center", true),
+                    edit("right", true),
                 ],
             ),
             item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
-            item("delete-column", cols > 1),
+            edit("delete-column", cols > 1),
         ],
         TableMenuKind::Row { row, rows } => vec![
-            item("row-above", row > 0),
-            item("row", true),
+            edit("row-above", row > 0),
+            edit("row", true),
             MenuEntry::Separator,
-            item("move-row-up", row > 1),
-            item("move-row-down", row > 0 && row + 1 < rows),
+            edit("move-row-up", row > 1),
+            edit("move-row-down", row > 0 && row + 1 < rows),
             MenuEntry::Separator,
             item("copy-row", true),
-            item("cut-row", row > 0 && rows > 2),
+            edit("cut-row", row > 0 && rows > 2),
             MenuEntry::Separator,
-            item("delete-row", row > 0 && rows > 2),
+            edit("delete-row", row > 0 && rows > 2),
             MenuEntry::Separator,
             item("copy-table", true),
             item("select-table", true),
-            item("delete", true),
+            edit("delete", true),
         ],
     }
 }

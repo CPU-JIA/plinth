@@ -357,10 +357,11 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     paint(&mut app);
 
     let doc_id = app.editor.active().unwrap().id;
+    let doc_rev = app.editor.active().unwrap().revision;
     let table = app.hits.markdown_tables[0].clone();
     app.preview.markdown.table_selection = Some(crate::app::preview::markdown::TableSelection {
         doc: doc_id,
-        revision: app.editor.active().unwrap().revision,
+        revision: doc_rev,
         block: table.block,
         range: table.range.clone(),
         anchor: (0, 0),
@@ -368,6 +369,8 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     });
     app.overlays.context_menu = Some(ContextMenu {
         target: MenuTarget::TableHandle {
+            doc: doc_id,
+            revision: doc_rev,
             block: table.block,
             range: table.range,
             kind: TableMenuKind::Table,
@@ -961,4 +964,202 @@ fn clearing_first_blockquote_line_preserves_row_height() {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+#[inline(never)]
+fn empty_suggest_filter_releases_trigger_overlay_and_restores_on_match() {
+    use plinth_richtext::overlay::ActiveOverlay;
+
+    let (mut app, dir) = live_doc("ch04-w1-empty-filter", "selectme\n\n");
+    put_caret(&mut app, "selectme\n\n", true);
+    app.start_live_editing();
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("/".into()));
+    app.track_suggest();
+    assert!(!app.preview.markdown.suggest.hits.is_empty());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::Trigger(_)
+    ));
+
+    // Narrow to zero matches: popup disappears and ActiveOverlay::Trigger must release cleanly.
+    app.run(plinth_editor::Command::Insert("zzzz".into()));
+    app.track_suggest();
+    paint(&mut app);
+    assert!(app.preview.markdown.suggest.hits.is_empty());
+    assert!(app.preview.markdown.suggest.token.is_none());
+    assert!(app.hits.suggest_card.is_none());
+    assert!(app.preview.markdown.session.overlays.is_none());
+    assert_eq!(app.preview.markdown.session.overlays.borrowed_keys(), None);
+
+    // Deleting back to a matching prefix re-acquires Trigger.
+    for _ in 0..4 {
+        app.run(plinth_editor::Command::Backspace { word: false });
+    }
+    app.track_suggest();
+    assert!(!app.preview.markdown.suggest.hits.is_empty());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::Trigger(_)
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn stale_or_readonly_table_handle_rejects_mutations() {
+    use crate::app::input::context_menu::{
+        ContextMenu, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
+    };
+
+    let md = "intro\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+    let (mut app, dir) = live_doc("ch04-w3-stale-table", md);
+    paint(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    let (doc_id, stale_rev) = (doc.id, doc.revision);
+    let table = app.hits.markdown_tables[0].clone();
+    app.overlays.context_menu = Some(ContextMenu {
+        target: MenuTarget::TableHandle {
+            doc: doc_id,
+            revision: stale_rev,
+            block: table.block,
+            range: table.range.clone(),
+            kind: TableMenuKind::Table,
+        },
+        entries: vec![MenuEntry::Item(MenuCommand::Table("delete"), true)],
+        popup: None,
+    });
+
+    // Mutate document so handle revision becomes stale, then try running the deferred menu command.
+    put_caret(&mut app, "intro", true);
+    app.run(plinth_editor::Command::Insert("X".into()));
+    settle(&mut app);
+    let before = doc_text(&app);
+    app.run_menu_command(MenuCommand::Table("delete"));
+    assert_eq!(doc_text(&app), before);
+
+    // Readonly guards: mutating table handle ops must not alter text or overwrite clipboard.
+    app.set_clipboard("KEEP_CLIP".into(), false);
+    app.editor.active_mut().unwrap().readonly = true;
+    let table_now = app.hits.markdown_tables[0].clone();
+    assert!(!app.run_table_handle_op(table_now.range, 1, 0, "cut-row"));
+    assert_eq!(app.clipboard_text().as_deref(), Some("KEEP_CLIP"));
+    assert_eq!(doc_text(&app), before);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn cancel_block_drag_dismisses_block_selection_overlay() {
+    use plinth_richtext::overlay::ActiveOverlay;
+    use winit::event::MouseButton;
+
+    let (mut app, dir) = live_doc("ch04-w5-cancel-drag", "First\n\nSecond\n");
+    paint(&mut app);
+    let hit = app.preview.markdown.blocks.hits[1].clone();
+    let sx = hit.handle.x + hit.handle.w * 0.5;
+    let sy = hit.handle.y + hit.handle.h * 0.5;
+    app.on_mouse_move(sx, sy);
+    paint(&mut app);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(sx, hit.rect.y - 8.0);
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::BlockSelection(_)
+    ));
+
+    assert!(app.cancel_block_drag());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::None
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn slash_hint_hidden_when_unfocused_readonly_or_overlay_active() {
+    use plinth_richtext::overlay::ActiveOverlay;
+
+    let (mut app, dir) = live_doc("ch04-w4-slash-hint", "");
+    assert!(app.slash_hint_visible());
+
+    app.window.focused = false;
+    assert!(!app.slash_hint_visible());
+    app.window.focused = true;
+    assert!(app.slash_hint_visible());
+
+    app.editor.active_mut().unwrap().readonly = true;
+    assert!(!app.slash_hint_visible());
+    app.editor.active_mut().unwrap().readonly = false;
+    assert!(app.slash_hint_visible());
+
+    let doc_id = app.editor.active().unwrap().id;
+    app.preview
+        .markdown
+        .session
+        .overlays
+        .activate(ActiveOverlay::BlockSelection(doc_id));
+    assert!(!app.slash_hint_visible());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[inline(never)]
+fn slash_inserted_blocks_undo_cleanly_and_keep_height_on_delete() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("ch04-w6-slash-undo-height", "");
+    app.start_live_editing();
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("/2".into()));
+    app.track_suggest();
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "## ");
+
+    // Single-step Undo restores the pre-command `/2` text, and Redo restores `## `.
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), "/2");
+    app.run(plinth_editor::Command::Redo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "## ");
+
+    // Typing then clearing heading text keeps H2 height stable.
+    app.run(plinth_editor::Command::Insert("Title".into()));
+    settle(&mut app);
+    let src_with_text = app.live_caret_source().unwrap();
+    let (_, _, h_heading) = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(src_with_text)
+        .unwrap();
+    for _ in 0..5 {
+        app.run(plinth_editor::Command::Backspace { word: false });
+        settle(&mut app);
+    }
+    let src_empty_heading = app.live_caret_source().unwrap();
+    let (_, _, h_empty) = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(src_empty_heading)
+        .unwrap();
+    assert!((h_heading - h_empty).abs() < 0.5);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

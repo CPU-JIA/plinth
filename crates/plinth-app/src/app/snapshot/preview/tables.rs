@@ -599,9 +599,13 @@ fn stale_native_menu_without_popup_clears_on_click_and_restores_hover() {
 
     let (mut app, dir) = live_doc("md-stale-native-menu", "| a | b |\n|---|---|\n| c | d |\n");
     paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    let (doc_id, revision) = (doc.id, doc.revision);
     let hit = app.hits.markdown_tables[0].clone();
     app.overlays.context_menu = Some(ContextMenu {
         target: MenuTarget::TableHandle {
+            doc: doc_id,
+            revision,
             block: hit.block,
             range: hit.range.clone(),
             kind: TableMenuKind::Table,

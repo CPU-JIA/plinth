@@ -259,11 +259,22 @@ impl App {
                 self.ensure_note_links();
             }
         }
-        let md = &mut self.preview.markdown;
-        md.suggest.token = Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
         let basis = (query, self.overlays.picker.index.len());
         let old = self.preview.markdown.suggest.basis.as_ref();
         if old == Some(&basis) {
+            let md = &mut self.preview.markdown;
+            if md.suggest.hits.is_empty() {
+                md.suggest.token = None;
+                if matches!(md.session.overlays.active, ActiveOverlay::Trigger(_)) {
+                    md.session
+                        .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+                }
+                self.hits.suggest_card = None;
+                self.hits.suggest_token = None;
+            } else {
+                md.suggest.token =
+                    Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
+            }
             return;
         }
         // 输入变了时回到第一项：重新排过的列表里原来那一行是另一个文件。
@@ -311,6 +322,18 @@ impl App {
             suggest.first = 0;
         }
         (suggest.hits, suggest.basis) = (hits, Some(basis));
+        let md = &mut self.preview.markdown;
+        if md.suggest.hits.is_empty() {
+            md.suggest.token = None;
+            if matches!(md.session.overlays.active, ActiveOverlay::Trigger(_)) {
+                md.session
+                    .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+            }
+            self.hits.suggest_card = None;
+            self.hits.suggest_token = None;
+        } else {
+            md.suggest.token = Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
+        }
     }
 
     /// 返回匹配 `query` 的代码块语言（含 Mermaid 与纯文本）；`query` 为空时把纯文本放首位
