@@ -1430,3 +1430,31 @@ fn desktop_app_menu_alt_tap_and_guards() {
     );
     assert!(app.popup().is_none());
 }
+
+#[test]
+fn context_menu_near_window_bottom_flips_above_click_point() {
+    let dir = sample_folder("ctx-bottom-flip");
+    for i in 0..30 {
+        std::fs::write(dir.join(format!("note-{i:02}.md")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+
+    let y = app.layout.tree.bottom() - 20.0;
+    let at = (app.layout.tree.x + 40.0, y);
+    right_click(&mut app, at);
+    paint(&mut app);
+
+    let level0 = &app.popup().unwrap().levels[0];
+    assert!(
+        level0.rect.bottom() <= y + 0.5,
+        "{:?} at y={y}",
+        level0.rect
+    );
+    assert!(
+        level0.rect.h >= level0.content - 0.5,
+        "menu should not collapse: {:?}",
+        level0.rect
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

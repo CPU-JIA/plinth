@@ -196,6 +196,19 @@ pub struct MenuPlace {
     pub min_width: f64,
 }
 
+/// 菜单离屏幕可见区域上下边缘预留的安全距离（AppKit 点），避免贴边触发系统折叠滚动。
+const MENU_EDGE_MARGIN: f64 = 16.0;
+
+/// 计算菜单在翻转视图坐标系（`+y` 向下）中的顶边 `y`：
+/// 下方空间不足以完整放下菜单且上方空间更宽裕时，翻转到触发点上方展开（并限制不超出上方可用空间）。
+pub(super) fn flip_popup_y(at_y: f64, menu_height: f64, space_below: f64, space_above: f64) -> f64 {
+    if menu_height > space_below && space_above > space_below {
+        at_y - menu_height.min(space_above)
+    } else {
+        at_y
+    }
+}
+
 /// 在窗口上按 `place` 弹出系统菜单，`items` 中的 `None` 表示分隔线。
 ///
 /// 菜单关闭后才返回，选中的项通过 [`super::on_menu_command`] 注册的回调送出；返回是否选中了菜单项。
@@ -214,9 +227,14 @@ pub fn popup_menu(window: &Window, items: &[Option<MenuItem<'_>>], place: MenuPl
         let positioning = checked.as_deref().filter(|_| place.at_checked);
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
+        let size: CGSize = msg_send![&*menu, size];
         if place.right_aligned {
-            let size: CGSize = msg_send![&*menu, size];
             at.0 -= size.width;
+        }
+        if positioning.is_none()
+            && let Some((space_below, space_above)) = popup_vertical_space(window, at)
+        {
+            at.1 = flip_popup_y(at.1, size.height, space_below, space_above);
         }
         pop_up(window, &menu, positioning, at)
     }
@@ -515,6 +533,37 @@ pub(super) unsafe fn add_separator(menu: &AnyObject) {
         if let Some(separator) = separator.as_ref() {
             let () = msg_send![menu, addItem: separator];
         }
+    }
+}
+
+/// 计算菜单触发点 `at`（翻转视图逻辑坐标）相对所在屏幕可见区域底部与顶部的可用空间。
+///
+/// # Safety
+///
+/// 必须在主线程调用。`window` 须仍有效；内部使用的 `NSView`/`NSWindow`/`NSScreen` 选择子均为只读查询。
+unsafe fn popup_vertical_space(window: &Window, at: (f64, f64)) -> Option<(f64, f64)> {
+    let view = ns_view(window)?;
+    // SAFETY: `view` 来自仍然存活的窗口；`window`/`screen`/`mainScreen`/`visibleFrame` 与坐标转换
+    // 选择子均由 `AppKit` 在主线程安全执行，且空指针在解引用前已检查。
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![view, window];
+        let ns_win = ns_window.as_ref()?;
+        let mut screen: *mut AnyObject = msg_send![ns_win, screen];
+        if screen.is_null() {
+            screen = msg_send![class!(NSScreen), mainScreen];
+        }
+        let screen_ref = screen.as_ref()?;
+        let in_win: CGPoint = msg_send![
+            view,
+            convertPoint: CGPoint::new(at.0, at.1),
+            toView: std::ptr::null::<AnyObject>()
+        ];
+        let on_screen: CGPoint = msg_send![ns_win, convertPointToScreen: in_win];
+        let visible: CGRect = msg_send![screen_ref, visibleFrame];
+        let space_below = (on_screen.y - visible.origin.y - MENU_EDGE_MARGIN).max(0.0);
+        let space_above =
+            (visible.origin.y + visible.size.height - on_screen.y - MENU_EDGE_MARGIN).max(0.0);
+        Some((space_below, space_above))
     }
 }
 
