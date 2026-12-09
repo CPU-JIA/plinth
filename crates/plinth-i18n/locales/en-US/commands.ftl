@@ -306,5 +306,4 @@ cmd-recent-files = Recent Files in Workspace
 cmd-markdown-toggle-task = Markdown: Toggle Task Checkboxes
 cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
 
-cmd-notice-history = Notification History
 cmd-move-tab-to-window = Move Tab to New Window

@@ -32,7 +32,6 @@ impl Action {
             MoveTabToWindow => "Move Tab to New Window",
             ReloadAll => "Reload All Files from Disk",
             AlwaysOnTop => "Toggle Always on Top",
-            NoticeHistory => "Notification History",
             ImportAuto => "Import from File or Archive",
             ImportNotion => "Import Notion Export",
             ImportFeishu => "Import Feishu Package",

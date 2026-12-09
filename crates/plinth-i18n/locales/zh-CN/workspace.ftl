@@ -301,7 +301,6 @@ workspace-status-words = { $count } 字
 workspace-status-words-selected = { $selected } / { $count } 字
 workspace-status-lines = { $count } 行
 workspace-status-read-time = 约 { $minutes } 分钟阅读
-workspace-status-stats-copied = 已复制文档统计
 workspace-status-library-notes = { $count } 篇笔记
 workspace-status-library-folders = { $count } 个文件夹
 workspace-status-no-document = 未打开文档
@@ -454,10 +453,3 @@ workspace-prompt-copied = 已复制 { $count } 个文本文件
 workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达到复制上限
 
 workspace-tree-modified-order = 按修改时间从新到旧
-
-workspace-notice-source-workspace = 工作区
-workspace-notice-source-editor = 编辑器
-workspace-notice-source-preview = 预览
-workspace-notice-source-terminal = 终端
-workspace-notice-source-settings = 设置
-workspace-notice-history-empty = 暂无通知
