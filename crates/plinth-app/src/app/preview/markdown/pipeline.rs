@@ -175,6 +175,8 @@ impl App {
                             (markdown::parse(&b.markdown), b.media, contents)
                         })
                     }
+                    plinth_editor::Unsupported::DocxXml => plinth_preview::docxml::load(&path)
+                        .map(|c| (markdown::parse(&c.markdown), c.media, None)),
                     _ => plinth_preview::docx::load(&path)
                         .map(|c| (markdown::parse(&c.markdown), c.media, None)),
                 };

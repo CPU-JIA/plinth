@@ -306,6 +306,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                         | Unsupported::Image
                         | Unsupported::Workbook
                         | Unsupported::Docx
+                        | Unsupported::DocxXml
                         | Unsupported::Epub
                         | Unsupported::Pdf => &[
                             (Retry, t!("editor-retry")),
