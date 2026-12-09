@@ -122,26 +122,35 @@ jobs:
           version=$(node "$RUNNER_TEMP/sync-website.mjs" --wasm-bindgen-version --lockfile "$GITHUB_WORKSPACE/Cargo.lock")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Restore wasm-bindgen CLI cache
+      - name: Restore web build tools cache
         if: steps.guard.outputs.ready == 'true'
         id: wasm-bindgen-cache
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/wasm-tools
-          key: wasm-bindgen-cli-linux-${{ steps.wasm-tools.outputs.version }}
+          key: web-wasm-tools-linux-${{ steps.wasm-tools.outputs.version }}-binaryen-133
 
       - name: Install web build tools
         if: steps.guard.outputs.ready == 'true'
         env:
           WASM_BINDGEN_VERSION: ${{ steps.wasm-tools.outputs.version }}
           WASM_BINDGEN_CACHE_HIT: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
+          BINARYEN_VERSION: version_133
+          BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
         run: |
-          sudo apt-get update
-          sudo apt-get install -y binaryen
           if [ "$WASM_BINDGEN_CACHE_HIT" != "true" ]; then
+            archive="$RUNNER_TEMP/binaryen.tar.gz"
+            curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" -o "$archive"
+            printf '%s  %s\n' "$BINARYEN_SHA256" "$archive" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/wasm-tools/binaryen"
+            tar -xzf "$archive" -C "$RUNNER_TEMP/wasm-tools/binaryen" --strip-components=1
+            rm -f "$archive"
             cargo install --locked wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --root "$RUNNER_TEMP/wasm-tools"
           fi
           echo "$RUNNER_TEMP/wasm-tools/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/wasm-tools/binaryen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/wasm-tools/bin/wasm-bindgen" --version
+          "$RUNNER_TEMP/wasm-tools/binaryen/bin/wasm-opt" --version
 
       - uses: actions/checkout@v7
         if: steps.guard.outputs.ready == 'true'
