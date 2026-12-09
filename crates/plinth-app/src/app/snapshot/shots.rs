@@ -324,7 +324,7 @@ fn snapshot_palette_and_definitions() {
 
         // ⇧⌘P：列出命令，右侧显示快捷键。
         app.open_palette();
-        app.overlays.picker.input.set_text(">格式");
+        app.overlays.picker.input.set_text(">保存");
         app.picker_refresh();
         shoot(&mut app, &format!("palette-{tag}"));
         app.close_picker();

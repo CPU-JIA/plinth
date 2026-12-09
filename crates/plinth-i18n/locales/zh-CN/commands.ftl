@@ -151,9 +151,6 @@ cmd-next-bookmark = 下一个书签
 cmd-previous-bookmark = 上一个书签
 cmd-list-bookmarks = 列出书签
 cmd-clear-bookmarks = 清除所有书签
-cmd-format = 格式化文档
-cmd-format-selection = 格式化所选内容
-cmd-fix = 修复问题
 cmd-find = 查找
 cmd-replace = 替换
 cmd-find-next = 查找下一个
@@ -249,7 +246,6 @@ cmd-markdown-source-mode = Markdown：切换源码模式
 
 cmd-no-selected-file = 未选中文件
 cmd-no-file-for-tab = 当前标签页未关联文件
-cmd-no-selection = 未选中任何内容
 cmd-chord-unassigned = { $keys } 未分配任何命令
 cmd-chord-pending = 已按下 { $key }，请按第二个键…
 cmd-one-off-no-new-window = 临时窗口无法新建窗口

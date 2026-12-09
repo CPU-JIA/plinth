@@ -8,12 +8,6 @@ use crate::app::animation::NOTICE_REENTER;
 /// 点击提示条按钮后执行的操作。
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoticeAction {
-    /// 「查看输出」：在只读标签中打开格式化工具的完整输出。
-    ShowOutput(String),
-    /// 「安装方法」：在只读标签中打开各个格式化工具的安装说明。
-    ///
-    /// `dir` 是文件所在的目录。
-    Install { tools: Vec<String>, dir: PathBuf },
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
     /// 「查看更新日志」：在阅读标签中打开上次运行的版本（没有记录时为 `None`）之后的各版。
@@ -55,8 +49,6 @@ impl NoticeAction {
     /// 按钮上显示的文字。
     pub fn label(&self) -> &'static str {
         match self {
-            NoticeAction::ShowOutput(_) => t!("workspace-notice-show-output"),
-            NoticeAction::Install { .. } => t!("workspace-notice-install"),
             NoticeAction::CancelCopy => t!("workspace-notice-cancel"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
         }
@@ -192,14 +184,6 @@ impl App {
         };
         self.clear_notice();
         match action {
-            NoticeAction::ShowOutput(text) => {
-                self.editor
-                    .show_output(t!("workspace-format-output-title"), &text);
-                self.focus = Focus::Editor;
-                self.relayout();
-                self.ensure_caret_visible();
-            }
-            NoticeAction::Install { tools, dir } => self.show_install_guide(&tools, &dir),
             NoticeAction::CancelCopy => self.cancel_copies(),
             NoticeAction::ReleaseNotes(previous) => {
                 self.open_release_notes(crate::release_notes::Scope::Since(previous));

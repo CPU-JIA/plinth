@@ -38,7 +38,6 @@ pub use editor::conflict::{ConflictAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
-pub use editor::format::{FormatState, ToolAnswer};
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
@@ -53,7 +52,7 @@ pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
 use lifecycle::appearance::{forced_theme, unusable_font};
 pub(crate) use lifecycle::backup::{Restored, restore_at_launch, restore_tabs};
-pub use lifecycle::closing::{CloseRequest, SaveChoice, SavePrompt};
+pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
@@ -185,10 +184,6 @@ pub enum UserEvent {
     Move(Vec<PathBuf>, PathBuf, bool),
     /// 「要在哪里打开」提示框中做了选择：目录、是否在新窗口打开、是否勾选了「不再询问」。
     OpenFolderIn(PathBuf, bool, bool),
-    /// 后台格式化已有结果。
-    Formatted,
-    /// 提示框中回答了是否允许运行项目自带的格式化工具。
-    ToolChoice(ToolAnswer),
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`plinth -`）。
@@ -842,9 +837,6 @@ pub struct App {
 
     /// 设置浮层：当前页、分类和各输入框。
     pub settings: SettingsState,
-
-    /// 保存时格式化和修复的状态。
-    pub format: FormatState,
 
     // 右键菜单、关闭和退出
     /// 删除文件使用的函数：正常运行时移到废纸篓，测试中替换为直接删除，避免写入用户的废纸篓。

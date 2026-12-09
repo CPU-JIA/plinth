@@ -151,9 +151,6 @@ cmd-next-bookmark = Next Bookmark
 cmd-previous-bookmark = Previous Bookmark
 cmd-list-bookmarks = List Bookmarks
 cmd-clear-bookmarks = Clear All Bookmarks
-cmd-format = Format Document
-cmd-format-selection = Format Selection
-cmd-fix = Fix Problems
 cmd-find = Find
 cmd-replace = Replace
 cmd-find-next = Find Next
@@ -249,7 +246,6 @@ cmd-markdown-source-mode = Markdown: Toggle Source Mode
 
 cmd-no-selected-file = No file selected
 cmd-no-file-for-tab = The current tab has no file
-cmd-no-selection = Nothing selected
 cmd-chord-unassigned = { $keys } isn’t assigned to any command
 cmd-chord-pending = { $key } was pressed. Press the second key…
 cmd-one-off-no-new-window = Can’t open a new window from a temporary window
