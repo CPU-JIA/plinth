@@ -46,7 +46,11 @@ impl App {
         &mut self,
         hold_since: Option<web_time::Instant>,
     ) {
-        if self.settings.standalone || self.settings.open || self.library_shown() {
+        if self.settings.standalone || self.settings.open {
+            return;
+        }
+        if self.library_shown() {
+            self.preview.markdown.auto_focus_seen = None;
             return;
         }
         if self.editor.active().is_none_or(|d| d.is_pending()) {
@@ -57,6 +61,7 @@ impl App {
             return;
         };
         if self.markdown_shown_area().is_none() {
+            self.preview.markdown.auto_focus_seen = None;
             return;
         }
         let md = &self.preview.markdown;
