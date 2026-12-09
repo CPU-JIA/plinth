@@ -132,6 +132,23 @@ impl MarkdownPreview {
 }
 
 impl App {
+    /// 计算全文 Markdown 预览中跳转目标的纵向滚动偏移（逻辑像素）。
+    ///
+    /// 返回值减去了文档顶部内边距 `pad` 并下限夹紧到 `0.0`：文档顶部的第一个标题停在 `0.0`，
+    /// 后续标题滚动到视口顶部下方留有 `pad` 高度的位置，避免标题贴边显示。
+    fn markdown_heading_scroll_target(
+        &self,
+        byte: Option<usize>,
+        line: usize,
+        line_count: usize,
+    ) -> Option<f32> {
+        let laid = self.preview.markdown.session.layout.as_ref()?;
+        let y = byte
+            .and_then(|b| laid.source_top(b))
+            .unwrap_or_else(|| laid.y_of_line(line as f32, line_count));
+        Some(laid.content_y(y).max(0.0))
+    }
+
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
         let md = &mut self.preview.markdown;
@@ -142,6 +159,94 @@ impl App {
             Some(y) => self.scroll_markdown_to(y),
             None => self.flash(t!("preview-markdown-heading-not-found")),
         }
+    }
+
+    /// 退出实时语法展开或首次排版完成后，执行大纲/符号面板发起的 Markdown 标题平滑跳转。
+    pub(crate) fn scroll_to_pending_source_jump(&mut self) {
+        let Some((id, byte, line)) = self
+            .preview
+            .markdown
+            .pending_source_jump
+            .take_if(|(id, _, _)| self.preview.markdown.doc == Some(*id))
+        else {
+            return;
+        };
+        let Some(doc) = self.editor.active().filter(|doc| doc.id == id) else {
+            return;
+        };
+        let line_count = doc.text().line_count();
+        if let Some(target) = self.markdown_heading_scroll_target(byte, line, line_count) {
+            self.glide_pane_to_with(
+                ScrollTarget::Markdown,
+                target,
+                crate::app::animation::OUTLINE_GLIDE,
+                1.0,
+            );
+        }
+    }
+
+    /// 在全文 Markdown 预览中跳转到大纲/符号位置：选中符号名称、收起实时源码语法展开，
+    /// 并平滑滚动到目标标题上方（保留顶部留白，文首一级标题保留完整上边距）。
+    pub(in crate::app) fn jump_to_markdown_heading(&mut self, line: usize, col: usize, len: usize) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let doc_id = doc.id;
+        let revision = doc.revision;
+        let line_count = doc.text().line_count();
+        let start = doc.text().line_col_to_pos(line, col);
+        let end = start + len;
+        let byte = doc
+            .text()
+            .rope()
+            .map(|r| r.char_to_byte(start.min(r.len_chars())));
+        let head_byte = doc
+            .text()
+            .rope()
+            .map(|r| r.char_to_byte(end.min(r.len_chars())));
+
+        self.track_navigation();
+        if let Some(doc) = self.editor.active_mut() {
+            doc.selection = plinth_core::Selection::new(start, end);
+            doc.goal_cell = None;
+        }
+        let was_live_editing = self.live_editing();
+        self.preview.markdown.session.live.leave_mode();
+        let _ = self
+            .preview
+            .markdown
+            .session
+            .live
+            .advance_followed(head_byte.map(|b| (doc_id, b, revision)));
+        self.preview.markdown.pending_anchor = None;
+
+        let layout_ready = !was_live_editing
+            && self.preview.markdown.doc == Some(doc_id)
+            && self.preview.markdown.pending.is_none()
+            && self
+                .preview
+                .markdown
+                .session
+                .layout
+                .as_ref()
+                .is_some_and(|l| !l.pending());
+        if layout_ready
+            && let Some(target) = self.markdown_heading_scroll_target(byte, line, line_count)
+        {
+            self.preview.markdown.pending_source_jump = None;
+            self.glide_pane_to_with(
+                ScrollTarget::Markdown,
+                target,
+                crate::app::animation::OUTLINE_GLIDE,
+                1.0,
+            );
+        } else {
+            self.settle_glide_of(ScrollTarget::Markdown);
+            self.preview.markdown.pending_source_jump = Some((doc_id, byte, line));
+        }
+
+        self.reset_blink();
+        self.request_redraw();
     }
 
     /// 可横向滚动的表格 `key`（见 [`TableBar::key`]）当前的横向滚动位置（逻辑像素）。
@@ -191,7 +296,12 @@ impl App {
                 self.scroll_markdown_to(top);
                 return;
             }
-            self.glide_pane_to(ScrollTarget::Markdown, top);
+            self.glide_pane_to_with(
+                ScrollTarget::Markdown,
+                top,
+                crate::app::animation::OUTLINE_GLIDE,
+                1.0,
+            );
             return;
         }
         self.glide_pane_to(

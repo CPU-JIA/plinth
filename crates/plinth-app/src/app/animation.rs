@@ -18,6 +18,8 @@ pub(super) const TREE_ANIMATION: Duration = Duration::from_millis(160);
 ///
 /// 取自调参：该时长足以看清滚动方向，连续翻页时也不会明显滞后于按键。
 pub(super) const SCROLL_GLIDE: Duration = Duration::from_millis(125);
+/// 大纲及文档内标题跳转的平滑滚动时长，略长于 [`SCROLL_GLIDE`]，使远距离跳转的过渡更柔和。
+pub(super) const OUTLINE_GLIDE: Duration = Duration::from_millis(220);
 /// 差异跳转到一处改动时该段改动的高亮时长。
 ///
 /// 长于 [`SCROLL_GLIDE`]：滚动结束后高亮仍持续约 475 ms，跳转距离很近时同样能看清落点。
