@@ -98,14 +98,14 @@ impl App {
             )
         {
             let had_active = active.as_ref().is_some_and(|s| s.block == hit.block);
-            self.preview.markdown.table_selection = Some(next);
+            self.set_table_selection_overlay(next);
             if !had_active && let Some(doc) = self.editor.active_mut() {
                 let p = doc.selection.anchor;
                 doc.selection = Selection::point(p);
             }
             return;
         }
-        self.preview.markdown.table_selection = None;
+        self.clear_table_selection_overlay();
         self.preview.markdown.session.live.clear_virtual_tail();
         let tail = count == 1
             && clicked_cell.is_none()
@@ -262,7 +262,7 @@ impl App {
             && let Some((hit, r1, c1)) = self.table_cell_in(block, x, y)
         {
             if (r1, c1) != (r0, c0) {
-                self.preview.markdown.table_selection = Some(super::TableSelection {
+                self.set_table_selection_overlay(super::TableSelection {
                     doc: doc_id,
                     revision: doc_rev,
                     block,
@@ -277,7 +277,7 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            self.preview.markdown.table_selection = None;
+            self.clear_table_selection_overlay();
             self.preview.markdown.session.live.clear_virtual_tail();
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;

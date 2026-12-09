@@ -177,7 +177,7 @@ impl App {
                     doc.collapse_selections();
                     doc.selection = plinth_core::Selection::point(pos);
                 }
-                self.preview.markdown.table_selection = Some(super::TableSelection {
+                self.set_table_selection_overlay(super::TableSelection {
                     doc: doc_id,
                     revision: doc_rev,
                     block: hit.block,
@@ -188,9 +188,6 @@ impl App {
                         hit.cols.len().saturating_sub(1),
                     ),
                 });
-                self.preview.markdown.session.overlays.activate(
-                    plinth_richtext::overlay::ActiveOverlay::TableSelection(doc_id),
-                );
                 self.focus = Focus::Editor;
                 self.start_live_editing();
                 self.reset_blink();
@@ -347,7 +344,7 @@ impl App {
                         .min(rope.len_bytes())
                 });
             let doc_id = doc.id;
-            self.preview.markdown.table_selection = Some(super::TableSelection {
+            self.set_table_selection_overlay(super::TableSelection {
                 doc: doc_id,
                 revision: doc.revision,
                 block,
@@ -355,9 +352,6 @@ impl App {
                 anchor: (*rows.start(), *cols.start()),
                 focus: (*rows.end(), *cols.end()),
             });
-            self.preview.markdown.session.overlays.activate(
-                plinth_richtext::overlay::ActiveOverlay::TableSelection(doc_id),
-            );
         }
         self.reset_blink();
         self.request_redraw();

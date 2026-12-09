@@ -148,9 +148,9 @@ impl App {
         if self.overlays.picker.open {
             self.close_picker();
         }
+        self.clear_table_selection_overlay();
+        self.clear_block_selection_overlay();
         let md = &mut self.preview.markdown;
-        md.table_selection = None;
-        md.blocks.clear_selection();
         md.toolbar = None;
         md.toolbar_left = None;
     }
