@@ -548,7 +548,7 @@ impl App {
             return;
         }
         self.preview.markdown.auto_focus_seen = seen;
-        if !live {
+        if !live || self.focus != crate::app::Focus::Editor {
             return;
         }
         let body_start = self.property_body_start().unwrap_or(0);

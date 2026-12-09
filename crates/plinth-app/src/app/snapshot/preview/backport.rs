@@ -1281,3 +1281,39 @@ fn unmapped_reload_sanitizes_decorations_and_search_hash_tracks_middle_matches()
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn empty_markdown_re_focuses_after_source_or_other_file_and_respects_non_editor_focus() {
+    use crate::app::Focus;
+    use plinth_editor::PreviewMode;
+
+    let (mut app, dir) = live_doc("md-autofocus-edges", "");
+    std::fs::write(dir.join("code.rs"), "fn main() {}\n").unwrap();
+    let md_path = dir.join("LIVE.md");
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(app.live_caret_shown());
+
+    // Switching to Source mode and back clears `auto_focus_seen` so live caret returns.
+    app.set_preview_mode(PreviewMode::Source);
+    app.prepare_previews_after_switch(None);
+    assert_eq!(app.preview.markdown.auto_focus_seen, None);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.prepare_previews_after_switch(None);
+    assert!(app.live_caret_shown());
+
+    // Switching to a non-Markdown file and back to the empty note re-triggers auto-focus.
+    app.open_path(&dir.join("code.rs"));
+    app.prepare_previews_after_switch(None);
+    assert_eq!(app.preview.markdown.auto_focus_seen, None);
+    app.open_path(&md_path);
+    app.prepare_previews_after_switch(None);
+    assert!(app.live_caret_shown());
+
+    // If focus is explicitly outside the editor when auto_focus runs, do not steal it.
+    app.focus = Focus::Tree;
+    app.preview.markdown.auto_focus_seen = None;
+    app.prepare_previews_after_switch(None);
+    assert_eq!(app.focus, Focus::Tree);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
