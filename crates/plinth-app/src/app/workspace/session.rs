@@ -173,6 +173,16 @@ impl App {
             self.restore_group(session.as_ref());
         }
         self.watch_extra_folders();
+        let library_tabs: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.reading == Some(plinth_editor::Reading::Library))
+            .map(|doc| doc.id)
+            .collect();
+        if !library_tabs.is_empty() {
+            self.close_documents(&library_tabs);
+        }
         let restored = restore_tabs(
             &mut self.editor,
             session.as_ref(),
@@ -194,6 +204,7 @@ impl App {
             self.focus = Focus::Editor;
             self.note_recent_file();
         }
+        self.ensure_default_home_tab();
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
         if self.panels.sidebar.view == SidebarView::Outline {
             self.sync_outline(Instant::now());
@@ -236,6 +247,16 @@ impl App {
                     state.last = None;
                 }
             });
+        }
+        let library_tabs: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.reading == Some(plinth_editor::Reading::Library))
+            .map(|doc| doc.id)
+            .collect();
+        if !library_tabs.is_empty() {
+            self.close_documents(&library_tabs);
         }
         self.editor.workspace = None;
         self.refresh_project_attribution();

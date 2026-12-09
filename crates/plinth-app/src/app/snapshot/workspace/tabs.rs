@@ -1203,8 +1203,9 @@ fn start_and_home_pages_have_no_top_divider_line_without_tabs() {
     assert!(app.editor.tabs().is_empty());
     assert_no_top_strip_or_divider(&app, app.layout.window.w * 0.5);
 
-    // Home page with sidebar open and zero tabs: still flush editor_bg at y=0..12.
+    // Home page with sidebar open and zero tabs (after closing the default Home tab): still flush editor_bg at y=0..12.
     app.open_path(&dir);
+    app.close_tab(0);
     paint(&mut app);
     assert!(app.editor.tabs().is_empty());
     assert!(app.layout.sidebar.w > 0.0);

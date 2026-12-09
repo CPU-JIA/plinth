@@ -246,6 +246,7 @@ pub fn run() {
         }
         // 从命令行打开的目录同样记入「最近打开」。
         app.remember_workspace();
+        app.ensure_default_home_tab();
     }
 
     plinth.add(key, app);

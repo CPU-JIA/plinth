@@ -436,6 +436,18 @@ impl App {
         .intersect(self.layout.sidebar)
     }
 
+    /// 写作工作区中还没有打开任何标签时，默认打开一个「主页」标签（`Reading::Library`）。
+    pub(crate) fn ensure_default_home_tab(&mut self) {
+        if !self.writing_workspace()
+            || self.library_root().is_none()
+            || !self.editor.documents.is_empty()
+        {
+            return;
+        }
+        self.editor
+            .show_reading(t!("workspace-library-home"), Reading::Library);
+    }
+
     /// 回到笔记库根目录。写作窗口先保存并关闭当前笔记。
     pub(in crate::app) fn browse_library(&mut self) {
         let Some(root) = self.library_root().map(Path::to_path_buf) else {
@@ -451,7 +463,7 @@ impl App {
         }
         let was_shown = self.library_shown();
         self.set_library_folder(folder, was_shown);
-        if !self.library_shown() {
+        if !self.library_shown() || (self.writing_workspace() && self.editor.active().is_none()) {
             let tab = self
                 .editor
                 .tabs()

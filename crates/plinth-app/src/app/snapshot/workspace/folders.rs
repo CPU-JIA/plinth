@@ -140,7 +140,11 @@ fn writing_workspace_drop_switches_folder_and_renders_file() {
     paint(&mut app);
     assert_eq!(app.editor.root(), Some(first.as_path()));
     assert_eq!(app.state.notebook_workspaces, std::slice::from_ref(&first));
-    assert!(app.editor.active().is_none());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.reading.as_ref()),
+        Some(&plinth_editor::Reading::Library)
+    );
+    assert!(app.library_shown());
 
     // 3. 已有工作区时拖入外部 Markdown 文件到侧栏文件树：打开并渲染，不复制到工作区。
     let tree = app.layout.tree;
