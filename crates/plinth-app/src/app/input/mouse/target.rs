@@ -271,8 +271,8 @@ impl App {
         if let Some((block, col)) = self.table_col_resize_at(x, y) {
             return Target::TableColResize(block, col);
         }
-        // 可编辑的预览中单击文字用于放置光标，便于编辑链接文本；按住 `⌘`（其他平台为 `Ctrl`）
-        // 点击才打开外部或文件链接。预览控件和页内 `#锚点` 链接（含 `[TOC]` 目录项）直接单击生效。
+        // 可编辑的预览中单击正文链接（含 `#锚点` 与 `[[#标题]]`）用于放置光标编辑文字，按住
+        // `⌘`（其他平台为 `Ctrl`）点击才打开或跳转。预览控件与 `[TOC]` 目录项保持直接单击生效。
         if let Some(link) = self.markdown_link_at(x, y)
             && (!self.markdown_live()
                 || self.markdown_link_is_control(link)
