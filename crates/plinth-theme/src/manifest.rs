@@ -138,6 +138,14 @@ fn validate_text(value: &str, field: &str, max_chars: usize, required: bool) -> 
     Ok(())
 }
 
+pub(crate) fn is_safe_font_family(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= MAX_FONT_NAME_CHARS
+        && !value.chars().any(|c| {
+            is_unsafe_text_char(c) || matches!(c, '<' | '>' | '"' | '\\' | ';' | '{' | '}')
+        })
+}
+
 fn validate_font_family(value: &str, field: &str) -> Result<()> {
     if value.trim().is_empty() {
         return Err(invalid(field, "font family must have a name"));
@@ -148,10 +156,7 @@ fn validate_font_family(value: &str, field: &str) -> Result<()> {
             &format!("exceeds {MAX_FONT_NAME_CHARS} characters"),
         ));
     }
-    if value
-        .chars()
-        .any(|c| is_unsafe_text_char(c) || matches!(c, '<' | '>' | '"' | '\\' | ';' | '{' | '}'))
-    {
+    if !is_safe_font_family(value) {
         return Err(invalid(field, "font family contains prohibited characters"));
     }
     Ok(())

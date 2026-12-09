@@ -808,29 +808,6 @@ fn normalize_font_key(name: &str) -> String {
         .collect()
 }
 
-fn is_safe_font_name(name: &str) -> bool {
-    !name.trim().is_empty()
-        && name.chars().count() <= 128
-        && !name.chars().any(|c| {
-            c.is_control()
-                || matches!(
-                    c,
-                    '\u{061C}'
-                        | '\u{200E}'
-                        | '\u{200F}'
-                        | '\u{202A}'..='\u{202E}'
-                        | '\u{2066}'..='\u{2069}'
-                        | '<'
-                        | '>'
-                        | '"'
-                        | '\\'
-                        | ';'
-                        | '{'
-                        | '}'
-                )
-        })
-}
-
 fn toml_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -860,7 +837,7 @@ fn pick_installed(candidates: &[&str], installed: &[&str]) -> Vec<String> {
         let key = normalize_font_key(candidate);
         if let Some(exact) = installed
             .iter()
-            .find(|f| normalize_font_key(f) == key && is_safe_font_name(f))
+            .find(|f| normalize_font_key(f) == key && crate::manifest::is_safe_font_family(f))
         {
             if !out.iter().any(|existing: &String| existing == exact) {
                 out.push((*exact).to_owned());
