@@ -427,7 +427,6 @@ workspace-notebook-time-minutes = { $count } 分钟前
 workspace-notebook-time-hours = { $count } 小时前
 workspace-notebook-time-yesterday = 昨天
 workspace-notebook-time-days = { $count } 天前
-workspace-file-preview-date = { $year }年{ $month }月{ $day }日 { $hour }:{ $minute }
 
 properties-copy-yaml = 复制为 YAML 代码块
 properties-paste-yaml = 粘贴 YAML 代码块

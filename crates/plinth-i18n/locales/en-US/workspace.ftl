@@ -529,7 +529,6 @@ workspace-notebook-time-minutes = { $count }m ago
 workspace-notebook-time-hours = { $count }h ago
 workspace-notebook-time-yesterday = Yesterday
 workspace-notebook-time-days = { $count } days ago
-workspace-file-preview-date = { $year }/{ $month }/{ $day } { $hour }:{ $minute }
 
 properties-copy-yaml = Copy as YAML code block
 properties-paste-yaml = Paste YAML code block
