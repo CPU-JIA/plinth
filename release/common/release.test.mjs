@@ -7,7 +7,7 @@ import test from "node:test";
 import { checkRelease } from "./check-release.mjs";
 import { channelBase, channelOf, msiVersion } from "./config.mjs";
 import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
-import { shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
+import { formatReleaseChangelog, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
 import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
@@ -94,12 +94,18 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
 });
 
-test("checkRelease validates version, prerelease format, and changelogs", () => {
+test("checkRelease validates version, prerelease format, and categorized changelogs", () => {
   const dir = mkdtempSync(join(tmpdir(), "plinth-release-check-"));
   try {
     writeFileSync(join(dir, "VERSION"), "0.1.0-beta.1\n");
-    writeFileSync(join(dir, "CHANGELOG.md"), "## 0.1.0-beta.1 · 2026-12-05\n\n- Beta 1.\n");
-    writeFileSync(join(dir, "CHANGELOG.zh-CN.md"), "## 0.1.0-beta.1 · 2026-12-05\n\n- 测试版 1。\n");
+    writeFileSync(
+      join(dir, "CHANGELOG.md"),
+      "## 0.1.0-beta.1 · 2026-12-05\n\n### ✨ Feature\n\n- Beta 1.\n",
+    );
+    writeFileSync(
+      join(dir, "CHANGELOG.zh-CN.md"),
+      "## 0.1.0-beta.1 · 2026-12-05\n\n### ✨ 新功能\n\n- 测试版 1。\n",
+    );
 
     const ok = checkRelease({ directory: dir });
     assert.equal(ok.version, "0.1.0-beta.1");
@@ -118,8 +124,58 @@ test("checkRelease validates version, prerelease format, and changelogs", () => 
       () => checkRelease({ directory: dir, version: "0.1.0", requireChangelog: true }),
       /CHANGELOG\.md is missing heading/,
     );
+
+    writeFileSync(join(dir, "CHANGELOG.md"), "## 0.1.0-beta.1 · 2026-12-05\n\n- Uncategorized.\n");
+    assert.throws(
+      () => checkRelease({ directory: dir }),
+      /must include at least one category heading/,
+    );
+
+    writeFileSync(
+      join(dir, "CHANGELOG.md"),
+      "## 0.1.0-beta.1 · 2026-12-05\n\n### What's new\n\n- Wrong heading.\n",
+    );
+    assert.throws(
+      () => checkRelease({ directory: dir }),
+      /unrecognized category/,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("formatReleaseChangelog and releaseNotes compose GitHub release bodies cleanly", () => {
+  const sample = [
+    "## 0.2.0 · 2026-12-10",
+    "",
+    "### ✨ Feature",
+    "",
+    "- Add grouped release notes ([#148](https://github.com/DEEIX-AI/plinth/issues/148))",
+    "",
+    "[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.2.0)",
+    "",
+    "## 0.1.0 · 2026-12-01",
+    "",
+    "### 🐛 Fixed",
+    "",
+    "- Earlier item",
+  ].join("\n");
+
+  const section = formatReleaseChangelog(sample, "0.2.0");
+  assert.match(section, /^### ✨ Feature/);
+  assert.doesNotMatch(section, /Release downloads and installation notes/);
+  assert.doesNotMatch(section, /Earlier item/);
+
+  const body = releaseNotes("0.2.0", { changelog: sample });
+  assert.ok(body.indexOf("### ✨ Feature") < body.indexOf("### ⏬ Download"));
+  assert.match(body, /Plinth-0\.2\.0-macos-arm64\.dmg/);
+  assert.match(body, /SHA256SUMS/);
+  assert.match(body, /https:\/\/github\.com\/DEEIX-AI\/plinth\/blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
+});
+
+test("all historical versions in checked-in changelogs pass categorized validation", () => {
+  for (const version of ["0.0.1", "0.0.2", "0.0.3", "0.0.4", "0.0.5", "0.0.6"]) {
+    checkRelease({ directory: root, version });
   }
 });
 
