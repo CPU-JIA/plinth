@@ -425,10 +425,11 @@ fn renaming_a_merged_folder_changes_only_that_level() {
     let main = root.join("src/main");
 
     app.start_rename(&main);
-    let entry = app.panels.name_input.as_mut().unwrap();
-    assert_eq!(entry.field.text(), "main");
-    entry.field.set_text("core");
-    app.submit_name_input();
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    assert_eq!(dialog.name.text(), "main");
+    dialog.name.set_text("core");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.is_none());
     assert!(root.join("src/core/java/a").is_dir());
     assert_eq!(
         app.editor.workspace.as_ref().unwrap().rows()[row].label(),

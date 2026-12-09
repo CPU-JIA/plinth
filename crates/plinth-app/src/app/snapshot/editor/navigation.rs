@@ -678,11 +678,12 @@ fn shortcuts_come_from_the_keymap() {
         app.focus = Focus::Tree;
         assert!(press(&mut app, &[], KeyCode::Enter));
         assert!(
-            app.panels
-                .name_input
-                .as_ref()
-                .is_some_and(|n| n.rename.is_some())
+            app.overlays.form_dialog.as_ref().is_some_and(|d| matches!(
+                d.kind,
+                crate::app::dialog::FormKind::RenameEntry { .. }
+            ))
         );
+        assert_eq!(app.focus, Focus::Dialog);
     }
 
     std::fs::remove_dir_all(&dir).unwrap();

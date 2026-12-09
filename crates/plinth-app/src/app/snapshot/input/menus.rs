@@ -350,6 +350,11 @@ fn notebook_new_file_suggests_the_next_unused_name_without_creating_it() {
 
 #[test]
 fn rename_in_the_tree_moves_open_documents() {
+    use crate::app::dialog::FormKind;
+    use plinth_editor::EntryKind;
+    use plinth_i18n::t;
+    use winit::keyboard::{Key, NamedKey};
+
     let dir = search_folder("ctx-rename");
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("src/main.rs"));
@@ -359,69 +364,168 @@ fn rename_in_the_tree_moves_open_documents() {
     app.run(Command::Insert("// x\n".into()));
     assert!(app.editor.active().unwrap().is_dirty());
 
-    // 右键文件 → 重命名：该行原地变成输入框，选中扩展名之前的部分，不插入新行。
+    // 右键文件 → 重命名：打开改名对话框，填入原来的名字，选中扩展名之前的部分。
     let main = row_of(&app, "main.rs");
     let rows_before = app.editor.workspace.as_ref().unwrap().rows().len();
     let at = tree_row_center(&app, main);
     right_click(&mut app, at);
     app.run_menu_command(MenuCommand::Rename);
-    let entry = app.panels.name_input.as_ref().unwrap();
-    assert_eq!(entry.index, main);
-    assert_eq!(entry.field.selected_text(), "main");
-    assert_eq!(app.focus, Focus::Prompt);
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(app.focus, Focus::Dialog);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
     assert_eq!(
-        app.name_input_rect().unwrap().y,
-        tree_row_center(&app, main).1 - TREE_ROW / 2.0
+        dialog.kind,
+        FormKind::RenameEntry {
+            path: root.join("src/main.rs"),
+            kind: EntryKind::File,
+        }
     );
+    assert_eq!(
+        dialog.kind.view().title,
+        t!("workspace-tree-rename-file-title")
+    );
+    assert_eq!(dialog.name.text(), "main.rs");
+    assert_eq!(dialog.name.selected_text(), "main");
     paint(&mut app);
-    // 重命名期间下方的行位置不变：点击下一行的位置，命中的仍是下一行。
-    assert_eq!(
-        app.tree_row_at(tree_row_center(&app, main + 1).1),
-        Some(main + 1)
-    );
+    // 重命名期间文件树本身不变。
     assert_eq!(
         app.editor.workspace.as_ref().unwrap().rows().len(),
         rows_before
     );
 
-    // 名称已存在：输入框保持打开，并显示原因。
-    app.edit_field(|f| f.insert("config"));
-    app.submit_prompt();
+    // 空白或纯空格名称：主按钮不可用，提交不会关闭对话框或改动文件。
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("   ")
+    });
+    assert!(
+        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    assert!(app.overlays.form_dialog.is_some());
+    assert!(root.join("src/main.rs").is_file());
+
+    // 非法名称：对话框保持打开，并显示原因。
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("a/b.rs")
+    });
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
     assert_eq!(
-        app.panels.name_input.as_ref().unwrap().error.as_deref(),
-        Some("已存在同名项")
+        app.overlays.form_dialog.as_ref().unwrap().error.as_deref(),
+        Some(t!("workspace-tree-invalid-name"))
     );
 
-    // 换用新名称：磁盘文件改名，标签的路径同步更新，未保存的修改仍然保留。
+    // 继续编辑输入框：上一次的错误提示随之清除。
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("config.rs")
+    });
+    assert_eq!(app.overlays.form_dialog.as_ref().unwrap().error, None);
+
+    // 名称已存在：对话框保持打开，并显示原因。
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().error.as_deref(),
+        Some(t!("workspace-tree-name-taken"))
+    );
+
+    // 换用新名称：回车提交，磁盘文件改名，标签路径同步更新，未保存的修改仍然保留。
     app.edit_field(|f| {
         f.select_all();
         f.insert("app.rs")
     });
-    app.submit_prompt();
-    assert!(app.panels.name_input.is_none());
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    assert!(app.overlays.form_dialog.is_none());
     assert!(root.join("src/app.rs").is_file() && !root.join("src/main.rs").exists());
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(root.join("src/app.rs").as_path()));
     assert!(doc.is_dirty());
     assert_eq!(app.focus, Focus::Tree);
 
-    // 目录改名：其中已打开文件的路径同步更新；用快捷键触发的重命名走同一流程。
+    // 目录改名：对话框标题为「重命名文件夹」，默认选中完整名称；点击主按钮确认，已打开文件路径同步更新。
     let src = row_of(&app, "src");
     app.editor.workspace.as_mut().unwrap().selected = Some(src);
     app.focus = Focus::Tree;
     app.start_rename(&root.join("src"));
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(
+        dialog.kind,
+        FormKind::RenameEntry {
+            path: root.join("src"),
+            kind: EntryKind::Dir,
+        }
+    );
+    assert_eq!(
+        dialog.kind.view().title,
+        t!("workspace-tree-rename-folder-title")
+    );
+    assert_eq!(dialog.name.selected_text(), "src");
     app.edit_field(|f| {
         f.select_all();
         f.insert("lib")
     });
-    app.submit_prompt();
+    paint(&mut app);
+    let confirm = app.dialog_layout().confirm;
+    app.click_form_dialog(confirm.x + confirm.w / 2.0, confirm.y + confirm.h / 2.0);
+    assert!(app.overlays.form_dialog.is_none());
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(root.join("lib/app.rs").as_path()));
+    assert_eq!(app.focus, Focus::Tree);
 
-    // Esc 放弃：不做任何修改。
+    // 名称未变直接提交：正常关闭对话框，不报错也不改动磁盘。
     app.start_rename(&root.join("Cargo.toml"));
-    app.close_name_input();
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    assert!(app.overlays.form_dialog.is_none());
     assert!(root.join("Cargo.toml").is_file());
+
+    // Esc / 取消按钮 / 点击卡片外部放弃：不做任何修改并还原焦点。
+    app.start_rename(&root.join("Cargo.toml"));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("Other.toml")
+    });
+    assert!(app.dialog_key(&Key::Named(NamedKey::Escape), "", false));
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(root.join("Cargo.toml").is_file() && !root.join("Other.toml").exists());
+
+    app.start_rename(&root.join("Cargo.toml"));
+    paint(&mut app);
+    let cancel = app.dialog_layout().cancel;
+    app.click_form_dialog(cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0);
+    assert!(app.overlays.form_dialog.is_none());
+
+    app.start_rename(&root.join("Cargo.toml"));
+    paint(&mut app);
+    app.click_form_dialog(2.0, 2.0);
+    assert!(app.overlays.form_dialog.is_none());
+
+    // 焦点在编辑区且文件所在目录已折叠时：仍能打开改名对话框，改名后焦点回到编辑区。
+    let lib = row_of(&app, "lib");
+    app.editor.workspace.as_mut().unwrap().toggle(lib);
+    assert_eq!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .row_of(&root.join("lib/app.rs")),
+        None
+    );
+    app.focus = Focus::Editor;
+    assert!(app.run_action(crate::keymap::Action::RenameFile));
+    assert_eq!(app.focus, Focus::Dialog);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("entry.rs")
+    });
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(root.join("lib/entry.rs").as_path())
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
