@@ -1,3 +1,36 @@
+## 0.0.7 · 2026-12-09
+
+### ✨ 新功能
+
+- 新增 Tailwind 风格排版档位预设（字体大小、行高、字间距、内容宽度、段落间距），默认跟随主题并支持行内自定义数值；设置窗口界面缩放固定隔离为 100%（[#146](https://github.com/DEEIX-AI/plinth/pull/146)）
+- 重设计标签栏为贴边文件夹式连通活动标签，支持 Obsidian 风格空白新建标签（`+`）、活动标签原地切换文件及写作工作区完整分屏（[#138](https://github.com/DEEIX-AI/plinth/pull/138), [#140](https://github.com/DEEIX-AI/plinth/pull/140), [#146](https://github.com/DEEIX-AI/plinth/pull/146)）
+- 打开工作区默认以顶栏「主页」标签呈现主页视图，关闭最后一个文档标签时自动回到主页标签（[#156](https://github.com/DEEIX-AI/plinth/issues/156)）
+- 直接打开或拖入 Markdown 文件时自动展开侧边栏并切至大纲模式，若文件属于已记录的工作区则自动定位到该工作区（[#64](https://github.com/DEEIX-AI/plinth/issues/64)）
+- 在 macOS 上新增原生桌面应用菜单栏（[#81](https://github.com/DEEIX-AI/plinth/pull/81)）
+- 文件与文件夹重命名改用模态弹窗，并按工作区持久化侧边栏大纲状态（[#74](https://github.com/DEEIX-AI/plinth/pull/74), [#132](https://github.com/DEEIX-AI/plinth/pull/132)）
+- 状态栏直接展示实时 Markdown 字数与字符统计并移除通知历史面板（[#142](https://github.com/DEEIX-AI/plinth/pull/142)）
+
+### ⚡ 优化与性能
+
+- 聚焦默认核心写作界面，将延期至 0.1.0 之后的模块（终端、AI Agent/归因、扩展、外部导入/Pandoc 与同步配置）收拢至 `experimental-modules` 编译开关之后（[#161](https://github.com/DEEIX-AI/plinth/issues/161)）
+- 移除遗留的 IDE 跳转定义、查找引用、外部代码格式化/修复模块以及文件树悬停预览卡片（[#144](https://github.com/DEEIX-AI/plinth/pull/144), [#163](https://github.com/DEEIX-AI/plinth/issues/163)）
+- 优化文本塑形与字体回退缓存、装饰层渲染以及 Markdown 图片尺寸探测与批处理性能（[#75](https://github.com/DEEIX-AI/plinth/pull/75), [#83](https://github.com/DEEIX-AI/plinth/pull/83), [#88](https://github.com/DEEIX-AI/plinth/pull/88)）
+- 大纲标题跳转支持平滑滚动并保留顶部留白，侧边栏底部工作区触发器悬停改为贴边直角（[#150](https://github.com/DEEIX-AI/plinth/issues/150), [#151](https://github.com/DEEIX-AI/plinth/issues/151)）
+- 规范 Issue-First 协作流程、分类更新日志格式以及稳定版发布时的官网自动同步流程（[#141](https://github.com/DEEIX-AI/plinth/pull/141), [#148](https://github.com/DEEIX-AI/plinth/issues/148)）
+
+### 🐛 问题修复
+
+- 修复超宽 Markdown 表格列宽撑爆截断问题，并支持表格全宽横向滚动（[#54](https://github.com/DEEIX-AI/plinth/issues/54)）
+- 修复 Linux Wayland 下已打开或最小化的设置窗口无法置顶激活恢复的问题（[#137](https://github.com/DEEIX-AI/plinth/issues/137)）
+- 移除启动页与无标签主页顶部的多余分割线，并在底部空间不足时将右键菜单向上翻转弹出（[#139](https://github.com/DEEIX-AI/plinth/pull/139), [#153](https://github.com/DEEIX-AI/plinth/issues/153)）
+- 修复空白笔记抢占侧栏新建文件及其他非编辑区控件焦点的问题（[#133](https://github.com/DEEIX-AI/plinth/issues/133), [#136](https://github.com/DEEIX-AI/plinth/pull/136)）
+- Markdown 预览默认保留单行换行，并修复实时编辑中的选区、光标同步、列表/任务前缀、提示框/引用/标题空行、行内代码围栏、`[TOC]` 刷新、脚注及正文锚点点击问题（[#78](https://github.com/DEEIX-AI/plinth/pull/78), [#94](https://github.com/DEEIX-AI/plinth/pull/94), [#95](https://github.com/DEEIX-AI/plinth/pull/95), [#102](https://github.com/DEEIX-AI/plinth/pull/102), [#111](https://github.com/DEEIX-AI/plinth/pull/111), [#117](https://github.com/DEEIX-AI/plinth/pull/117), [#121](https://github.com/DEEIX-AI/plinth/pull/121), [#126](https://github.com/DEEIX-AI/plinth/pull/126), [#129](https://github.com/DEEIX-AI/plinth/pull/129), [#131](https://github.com/DEEIX-AI/plinth/pull/131), [#145](https://github.com/DEEIX-AI/plinth/pull/145)）
+- 修复行内 `data:image/` 渲染、外部图片文件更新刷新、未命名文档链接解析及会话生命周期实时更新（[#87](https://github.com/DEEIX-AI/plinth/pull/87), [#105](https://github.com/DEEIX-AI/plinth/issues/105), [#106](https://github.com/DEEIX-AI/plinth/issues/106), [#107](https://github.com/DEEIX-AI/plinth/issues/107)）
+- 修复 Windows 专注模式命中测试、图片查看器上拖拽侧边栏及浮层命令路由问题（[#77](https://github.com/DEEIX-AI/plinth/pull/77), [#84](https://github.com/DEEIX-AI/plinth/pull/84), [#85](https://github.com/DEEIX-AI/plinth/pull/85)）
+- 加固自定义主题与 HTML 导出转义边界、导入 SSRF/curl 安全校验以及端到端加密 CSPRNG 随机数生成（[#79](https://github.com/DEEIX-AI/plinth/pull/79), [#82](https://github.com/DEEIX-AI/plinth/pull/82), [#147](https://github.com/DEEIX-AI/plinth/pull/147)）
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.7)
+
 ## 0.0.6 · 2026-12-08
 
 ### ✨ 新功能
