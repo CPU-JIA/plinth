@@ -687,6 +687,7 @@ impl App {
                 earliest(&mut wake, tooltip_at);
             }
         }
+        earliest(&mut wake, self.block_handle_hover_tick(now));
 
         // 后台线程唤醒界面的事件经过节流，被丢弃的最后一批结果要等到下一个有匹配的文件或搜索
         // 结束才会送达。因此搜索进行中按 `GLOBAL_POLL` 的间隔主动收取结果，

@@ -611,22 +611,11 @@ impl App {
         }
     }
 
-    fn block_conversion_popup(&self) -> bool {
-        matches!(
-            self.overlays.context_menu.as_ref().map(|menu| &menu.target),
-            Some(MenuTarget::BlockHandle { .. })
-        )
-    }
-
     /// 鼠标移到 `(x, y)`；窗口内的菜单打开时返回 `true`，此时只有菜单响应悬停。
     pub(in crate::app) fn popup_mouse_move(&mut self, x: f32, y: f32) -> bool {
-        let block_conversion = self.block_conversion_popup();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
-        if block_conversion && popup.hit(x, y).is_none() {
-            return false;
-        }
         let before_len = popup.levels.len();
         let before_hover: Vec<(Option<usize>, Option<usize>)> =
             popup.levels.iter().map(|l| (l.parent, l.hover)).collect();
@@ -661,18 +650,11 @@ impl App {
     /// 交给下面；右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。
     pub(in crate::app) fn popup_mouse_down(&mut self, button: MouseButton) -> bool {
         let (x, y) = self.pointer.mouse;
-        let block_conversion = self.block_conversion_popup();
-        let shift = self.pointer.modifiers.shift_key();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
-        if ((button == MouseButton::Right || block_conversion) && popup.hit(x, y).is_none())
-            || (block_conversion && button == MouseButton::Left && shift)
-        {
+        if button == MouseButton::Right && popup.hit(x, y).is_none() {
             self.dismiss_popup();
-            if block_conversion {
-                self.update_block_hover(x, y);
-            }
             return false;
         }
         let outcome = match popup.hit(x, y) {
@@ -748,16 +730,6 @@ impl App {
         let shortcut = mods.control_key()
             || mods.super_key()
             || (!cfg!(target_os = "macos") && mods.alt_key());
-        if self.block_conversion_popup()
-            && (shortcut
-                || !matches!(
-                    key,
-                    Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::Enter)
-                ))
-        {
-            self.dismiss_popup();
-            return false;
-        }
         let Some(popup) = self.popup_mut() else {
             return false;
         };

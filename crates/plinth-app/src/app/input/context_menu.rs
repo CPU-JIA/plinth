@@ -346,7 +346,6 @@ pub enum MenuCommand {
     PastePlain,
     CopyMarkdown,
     EditProperty,
-    BlockConvert(plinth_richtext::commands::BlockConversion),
     PropertyExportYaml,
     PropertyImportYaml,
     PropertyType(plinth_preview::markdown::properties::Kind),
@@ -577,23 +576,6 @@ impl MenuCommand {
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::EditProperty => t!("properties-edit"),
-            MenuCommand::BlockConvert(kind) => {
-                use plinth_richtext::commands::BlockConversion::*;
-                match kind {
-                    Paragraph => t!("preview-convert-paragraph"),
-                    Heading(1) => t!("preview-slash-heading-1"),
-                    Heading(2) => t!("preview-slash-heading-2"),
-                    Heading(3) => t!("preview-slash-heading-3"),
-                    Heading(4) => t!("preview-convert-heading-4"),
-                    Heading(5) => t!("preview-convert-heading-5"),
-                    Heading(_) => t!("preview-convert-heading-6"),
-                    Bullet => t!("preview-slash-bullet"),
-                    Ordered => t!("preview-slash-ordered"),
-                    Task => t!("preview-slash-task"),
-                    Quote => t!("preview-slash-quote"),
-                    Callout => t!("preview-slash-callout"),
-                }
-            }
             MenuCommand::PropertyType(kind) => {
                 crate::app::preview::markdown::properties::kind_label(kind)
             }
@@ -766,12 +748,6 @@ pub enum MenuTarget {
     Markdown,
     /// An image opened in its own tab.
     Picture(PathBuf),
-    /// 实时块手柄转换菜单，绑定打开时的文档版本。
-    BlockHandle {
-        doc: DocumentId,
-        revision: u64,
-        unit: plinth_preview::markdown::blocks::BlockUnit,
-    },
     /// 实时表格边缘控件弹出的菜单，绑定打开时的文档与版本号。
     TableHandle {
         doc: DocumentId,

@@ -302,9 +302,7 @@ impl App {
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
         let markdown_control = matches!(
             target,
-            MenuTarget::BlockHandle { .. }
-                | MenuTarget::NoteProperty(_)
-                | MenuTarget::TableHandle { .. }
+            MenuTarget::NoteProperty(_) | MenuTarget::TableHandle { .. }
         );
         let entries = match &target {
             #[cfg(not(target_arch = "wasm32"))]
@@ -461,7 +459,6 @@ impl App {
                 }
                 menu
             }
-            MenuTarget::BlockHandle { unit, .. } => self.block_conversion_menu(unit),
             MenuTarget::NoteProperty(menu) => {
                 if !menu.nested_path.is_empty() {
                     self.nested_property_menu(menu)
@@ -789,10 +786,7 @@ impl App {
         if markdown_control {
             self.activate_markdown_control(
                 plinth_richtext::overlay::ControlOverlay::Menu,
-                matches!(
-                    target,
-                    MenuTarget::BlockHandle { .. } | MenuTarget::TableHandle { .. }
-                ),
+                matches!(target, MenuTarget::TableHandle { .. }),
             );
         }
 
@@ -807,14 +801,7 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if app_menu
-            || workspace_menu
-            || matches!(
-                self.overlays.context_menu.as_ref().map(|menu| &menu.target),
-                Some(MenuTarget::BlockHandle { .. })
-            )
-            || !cfg!(target_os = "macos")
-            || self.window.handle.is_none()
+        if app_menu || workspace_menu || !cfg!(target_os = "macos") || self.window.handle.is_none()
         {
             let mut rows = self.popup_rows(&entries, context, &mut 0);
             if app_menu {
