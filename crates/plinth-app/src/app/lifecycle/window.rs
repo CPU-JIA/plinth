@@ -83,10 +83,32 @@ impl App {
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
+        if !targets.iter().any(|t| self.is_folder(&t.path))
+            && let Some(first_file) = targets.first().map(|t| t.path.as_path())
+        {
+            let canon = plinth_config::files::canonicalize(first_file)
+                .unwrap_or_else(|_| first_file.to_path_buf());
+            if self
+                .editor
+                .root()
+                .is_none_or(|root| !canon.starts_with(root))
+                && let Some(ws_root) = self.state.recorded_workspace_for(first_file)
+                && self.writing_workspace()
+                && self
+                    .link
+                    .shared
+                    .window_with(&ws_root, self.link.key)
+                    .is_none()
+            {
+                self.switch_folder(&ws_root);
+            }
+        }
+        let mut opened_file = false;
         for target in targets {
             if self.is_folder(&target.path) {
                 continue;
             }
+            opened_file = true;
             self.open_path(&target.path);
             if self.writing_workspace() && target.line.is_none() {
                 self.when_loaded(|app| {
@@ -103,7 +125,10 @@ impl App {
                 self.jump_to(line, target.col.unwrap_or(0), 0);
             }
         }
-        if self.state.sidebar_outline && self.outline_view_available() {
+        if opened_file && self.active_is_markdown() && self.outline_view_available() {
+            self.open_sidebar_outline_for_markdown();
+            self.panels.sidebar.motion = None;
+        } else if self.state.sidebar_outline && self.outline_view_available() {
             if self.panels.sidebar.view == crate::layout::SidebarView::Files {
                 self.restore_sidebar_view();
             }

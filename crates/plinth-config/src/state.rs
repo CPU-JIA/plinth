@@ -666,6 +666,30 @@ impl State {
         self.sessions.iter().find(|s| s.folder == folder)
     }
 
+    /// Find the deepest existing recorded workspace directory containing `path`.
+    pub fn recorded_workspace_for(&self, path: &Path) -> Option<PathBuf> {
+        let target = crate::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut best: Option<(usize, PathBuf)> = None;
+        for candidate in self.notebook_workspaces.iter().chain(self.recent.iter()) {
+            if !candidate.is_dir() {
+                continue;
+            }
+            let root =
+                crate::files::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+            if target == root || !target.starts_with(&root) {
+                continue;
+            }
+            let depth = root.components().count();
+            if best
+                .as_ref()
+                .is_none_or(|(best_depth, _)| depth > *best_depth)
+            {
+                best = Some((depth, root));
+            }
+        }
+        best.map(|(_, root)| root)
+    }
+
     /// Remember a folder as an independent workspace. A still older saved session
     /// may be the only record of its attached folders, so offer those once as well.
     pub fn register_notebook(&mut self, root: &Path) {

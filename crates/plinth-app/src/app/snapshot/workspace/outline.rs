@@ -538,3 +538,114 @@ fn sidebar_outline_preference_persists_across_markdown_files_and_folders() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn quick_open_and_drop_markdown_auto_open_sidebar_outline_without_changing_pref() {
+    let dir = sample_folder("quick-open-markdown-outline");
+    let solo_md = dir.join("quick.md");
+    let dropped_md = dir.join("drop.md");
+    let plain_txt = dir.join("plain.txt");
+    std::fs::write(&solo_md, "# Quick Title\n\n## Subheading\n").unwrap();
+    std::fs::write(&dropped_md, "# Drop Title\n\n## Drop Section\n").unwrap();
+    std::fs::write(&plain_txt, "just text\n").unwrap();
+
+    // 1. Standalone Markdown opened via external `open_files` enters Outline even when `state.sidebar_outline == false`.
+    let mut external = blank_app(false);
+    external.panels.sidebar.legacy_chrome = false;
+    assert!(!external.state.sidebar_outline);
+    external.open_files(&[crate::cli::Target {
+        path: solo_md.clone(),
+        line: None,
+        col: None,
+    }]);
+    external.editor.load_active();
+    external.poll_loads();
+    paint(&mut external);
+    assert!(external.sidebar_open());
+    assert_eq!(external.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(row_names(&external), vec!["Quick Title", "Subheading"]);
+    assert!(!external.state.sidebar_outline);
+
+    // 2. Non-Markdown file opened via `open_files` on a standalone window keeps the sidebar closed.
+    let mut non_md = blank_app(false);
+    non_md.panels.sidebar.legacy_chrome = false;
+    non_md.open_files(&[crate::cli::Target {
+        path: plain_txt.clone(),
+        line: None,
+        col: None,
+    }]);
+    non_md.editor.load_active();
+    non_md.poll_loads();
+    paint(&mut non_md);
+    assert!(!non_md.sidebar_open());
+
+    // 3. Dropping a Markdown file onto the editor opens sidebar Outline; dropping .txt does not.
+    let mut dropped = blank_app(false);
+    dropped.panels.sidebar.legacy_chrome = false;
+    dropped.drop_plain(&plain_txt, None);
+    assert!(!dropped.sidebar_open());
+    dropped.drop_plain(&dropped_md, None);
+    dropped.editor.load_active();
+    dropped.poll_loads();
+    paint(&mut dropped);
+    assert!(dropped.sidebar_open());
+    assert_eq!(dropped.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(row_names(&dropped), vec!["Drop Title", "Drop Section"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cold_launch_recorded_workspace_opens_workspace_and_outline_for_markdown() {
+    use plinth_config::{Session, State};
+    use plinth_editor::Editor;
+
+    let dir = sample_folder("cold-launch-recorded-ws");
+    let vault = dir.join("Vault");
+    let sub = vault.join("notes");
+    std::fs::create_dir_all(&sub).unwrap();
+    let target = sub.join("chapter.md");
+    std::fs::write(&target, "# Chapter One\n\n## Beat\n").unwrap();
+
+    let mut state = State::default();
+    state.register_notebook(&vault);
+    state.set_session(Session {
+        folder: vault.clone(),
+        sidebar_hidden: true,
+        ..Session::default()
+    });
+
+    let args = crate::cli::parse([target.clone().into_os_string()]).unwrap();
+    let mut editor = Editor::default();
+    let (problems, _restored) = crate::open_launch_targets(&mut editor, &args, &state, None);
+    assert!(problems.is_empty(), "{problems:?}");
+
+    let canon_vault = plinth_config::files::canonicalize(&vault).unwrap();
+    let canon_target = plinth_config::files::canonicalize(&target).unwrap();
+    assert_eq!(editor.root(), Some(canon_vault.as_path()));
+    assert_eq!(
+        editor.active().and_then(|d| d.path.as_deref()),
+        Some(canon_target.as_path())
+    );
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.editor = editor;
+    app.state = state;
+    app.panels.sidebar.quick_open_outline = true;
+    app.restore_sidebar_for_window();
+    paint(&mut app);
+    assert!(app.sidebar_open());
+    assert_eq!(app.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(
+        app.panels
+            .outline
+            .items
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Chapter One", "Beat"]
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

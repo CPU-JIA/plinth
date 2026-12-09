@@ -419,6 +419,33 @@ impl App {
         self.sync_outline(Instant::now());
     }
 
+    /// 快速或外部打开 Markdown 文件时自动展开侧栏并切到大纲视图，不改写全局侧栏偏好。
+    pub(crate) fn open_sidebar_outline_for_markdown(&mut self) {
+        if !self.active_is_markdown() || !self.outline_view_available() {
+            return;
+        }
+        if self.panels.sidebar.view != SidebarView::Outline {
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+        }
+        self.set_sidebar_view(SidebarView::Outline);
+        self.panels.sidebar.auto_hidden = false;
+        self.set_sidebar(true);
+        self.focus = Focus::Editor;
+        self.sync_outline(Instant::now());
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 冷启动带文件参数时激活大纲视图，并在创建窗口后覆盖会话的侧栏折叠状态。
+    pub(crate) fn enable_quick_open_outline(&mut self) {
+        if self.active_is_markdown() && self.outline_view_available() {
+            self.panels.sidebar.quick_open_outline = true;
+            self.open_sidebar_outline_for_markdown();
+            self.panels.sidebar.motion = None;
+        }
+    }
+
     /// 按当前文档更新符号，返回下次需要检查的时刻。
     ///
     /// 文档切换后立即提取；同一文档的版本号变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取。大纲

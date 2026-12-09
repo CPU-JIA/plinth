@@ -1251,15 +1251,17 @@ fn notebook_flat_list_click_does_not_jump_scroll() {
 #[test]
 fn single_file_open_and_drop_keep_empty_sidebar_closed() {
     let dir = sample_folder("single-file-sidebar");
+    let plain = dir.join("notes.txt");
     let note = dir.join("solo.md");
-    std::fs::write(&note, "# Solo\n\nhello\n").unwrap();
+    std::fs::write(&plain, "plain text\n").unwrap();
+    std::fs::write(&note, "# Solo\n\n## Sub\n\nhello\n").unwrap();
 
-    let mut launched_with_file = blank_app(false);
-    launched_with_file.panels.sidebar.legacy_chrome = false;
-    launched_with_file.open_path(&note);
-    launched_with_file.restore_sidebar_for_window();
-    assert!(!launched_with_file.sidebar_open());
-    assert!(launched_with_file.sidebar_button_shown());
+    let mut launched_with_plain = blank_app(false);
+    launched_with_plain.panels.sidebar.legacy_chrome = false;
+    launched_with_plain.open_path(&plain);
+    launched_with_plain.restore_sidebar_for_window();
+    assert!(!launched_with_plain.sidebar_open());
+    assert!(launched_with_plain.sidebar_button_shown());
 
     let mut empty = blank_app(false);
     empty.panels.sidebar.legacy_chrome = false;
@@ -1269,8 +1271,18 @@ fn single_file_open_and_drop_keep_empty_sidebar_closed() {
     empty.toggle_sidebar();
     assert!(!empty.sidebar_open());
 
-    empty.drop_plain(&note, None);
+    // Dropping a non-Markdown file into an empty window keeps the sidebar closed.
+    empty.drop_plain(&plain, None);
     assert!(!empty.sidebar_open());
+    assert!(empty.sidebar_button_shown());
+
+    // Dropping a standalone Markdown file automatically opens the sidebar in Outline mode.
+    empty.drop_plain(&note, None);
+    empty.editor.load_active();
+    empty.poll_loads();
+    paint(&mut empty);
+    assert!(empty.sidebar_open());
+    assert_eq!(empty.panels.sidebar.view, SidebarView::Outline);
     assert!(empty.sidebar_button_shown());
 
     let (mut workspace, root) = note_app("close-folder-start-home");
