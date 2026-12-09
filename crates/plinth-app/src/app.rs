@@ -490,7 +490,6 @@ impl Hover {
         matches!(
             self,
             Hover::TreeTool(_)
-                | Hover::TreeRow(_)
                 | Hover::TerminalHeader(
                     terminal::HeaderHit::Position
                         | terminal::HeaderHit::Maximize
