@@ -123,8 +123,11 @@ fn clicking_an_anchor_link_scrolls_to_the_heading() {
         .position(|(_, url)| url == "#安装")
         .expect("有转到「安装」的链接");
     let (rect, _) = app.hits.markdown_links[index].clone();
-    // 可编辑的预览中 `#锚点` 链接单击直接跳转。
+    // 可编辑的预览中 `#锚点` 正文链接普通单击进入编辑，按住 `⌘`/`Ctrl` 单击跳转。
     super::click(&mut app, (rect.x + 2.0, rect.y + 2.0));
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert!(app.live_editing());
+    command_click(&mut app, (rect.x + 2.0, rect.y + 2.0));
     let top = app.preview.markdown.anchor_top("安装").unwrap();
     assert!(top > 0.0);
     // 标题滚动到顶部；其后的内容不足一屏时滚动到底为止。

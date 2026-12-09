@@ -147,6 +147,18 @@ pub(super) fn draw_blocks(
         let yaml_editor = (i == 0 && ctx.editing_yaml)
             .then(|| block.property_control_box(&PropertyControl::Raw))
             .flatten();
+        let is_toc_block = md.session.parsed.as_ref().is_some_and(|parsed| {
+            parsed.has_toc
+                && matches!(
+                    parsed.blocks.get(i),
+                    Some(plinth_preview::markdown::Block::List(None, items))
+                        if items.first().is_some_and(|it| matches!(
+                            it.blocks.first(),
+                            Some(plinth_preview::markdown::Block::Paragraph(inline))
+                                if inline.map.is_empty() && !inline.links.is_empty()
+                        ))
+                )
+        });
         frame.with_fade(p.editor_bg, opacity, |frame| {
             let items = block.items();
             let row_selection = ctx.live_selection.filter(|_| {
@@ -318,7 +330,11 @@ pub(super) fn draw_blocks(
                                 );
                                 continue;
                             }
+                            let idx = hits.markdown_links.len();
                             hits.markdown_links.push((r, url.to_string()));
+                            if is_toc_block && url.starts_with('#') {
+                                hits.markdown_direct_links.push(idx);
+                            }
                         }
                     }
                     Item::Check {

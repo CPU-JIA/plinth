@@ -406,3 +406,244 @@ fn m5_cross_container_replace_undo_redo_and_line_breaks_toggle() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn m6_nested_quote_lists_tab_shift_enter_and_clear_height() {
+    let initial = "> > - outer\n> >   - inner\n> >\n> > 1. one\n> > 2. two\n\nAnchor\n";
+    let (mut app, dir) = live_doc("matrix-m6", initial);
+    settle(&mut app);
+
+    // 1. Outdent & indent nested bullet inside nested blockquote cleanly.
+    put_caret(&mut app, "inner", true);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    press_key(&mut app, NamedKey::Tab);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+    press_key(&mut app, NamedKey::Tab);
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+
+    // 2. Shift+Enter inside quoted ordered item inserts continuation break inside item.
+    put_caret(&mut app, "one", true);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    press_key(&mut app, NamedKey::Enter);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+
+    // Undo Shift+Enter and Tab roundtrip back to `initial`.
+    for _ in 0..8 {
+        if doc_text(&app) == initial {
+            break;
+        }
+        app.run(plinth_editor::Command::Undo);
+    }
+    settle(&mut app);
+    assert_eq!(doc_text(&app), initial);
+
+    // 3. Clearing text of `2. two` inside nested blockquote keeps row/tail vertical stability.
+    put_caret(&mut app, "two", true);
+    paint(&mut app);
+    let tail_before = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(doc_text(&app).find("Anchor").unwrap())
+        .unwrap()
+        .1;
+    for _ in 0.."two".chars().count() {
+        press_key(&mut app, NamedKey::Backspace);
+    }
+    settle(&mut app);
+    let tail_after = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(doc_text(&app).find("Anchor").unwrap())
+        .unwrap()
+        .1;
+    assert!(
+        (tail_after - tail_before).abs() <= 1.0,
+        "clearing nested quote list item must preserve height: before={tail_before}, after={tail_after}"
+    );
+    assert_parsed_matches_full(&app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn m7_details_toggle_neighbor_table_and_line_clear_stability() {
+    let initial = "Intro\n\n<details>\n<summary>Toggle</summary>\n\nInside details\n\n</details>\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAnchor\n";
+    let (mut app, dir) = live_doc("matrix-m7", initial);
+    settle(&mut app);
+
+    // 1. Open `<details>` block and verify inner content appears.
+    let (toggle_rect, _) = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(crate::app::preview::markdown::laid::DETAILS))
+        .cloned()
+        .expect("details toggle link");
+    super::click(&mut app, (toggle_rect.x + 4.0, toggle_rect.y + 4.0));
+    settle(&mut app);
+    assert!(
+        app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .contains("Inside details")
+    );
+
+    // 2. Edit & clear `Intro` above `<details>`: open state stays preserved and tail stays stable.
+    put_caret(&mut app, "Intro", true);
+    paint(&mut app);
+    let tail_before = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(doc_text(&app).find("Anchor").unwrap())
+        .unwrap()
+        .1;
+    for _ in 0.."Intro".chars().count() {
+        press_key(&mut app, NamedKey::Backspace);
+    }
+    settle(&mut app);
+    let tail_after = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(doc_text(&app).find("Anchor").unwrap())
+        .unwrap()
+        .1;
+    assert!(
+        (tail_after - tail_before).abs() <= 1.0,
+        "clearing paragraph above open details must preserve vertical height: before={tail_before}, after={tail_after}"
+    );
+    assert!(
+        app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .contains("Inside details")
+    );
+    assert_parsed_matches_full(&app);
+
+    // 3. Edit table cell below `<details>` and undo cleanly.
+    put_caret(&mut app, "| 1", true);
+    app.run(plinth_editor::Command::Insert("x".into()));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("| 1x |"));
+    assert_parsed_matches_full(&app);
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert!(!doc_text(&app).contains("| 1x |"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn m8_frontmatter_guard_footnotes_and_link_reference_definitions() {
+    let initial = "---\ntitle: Demo\n---\n\nLead\n\nBody[^1] and [ref][r1].\n\n[^1]: Footnote text.\n[r1]: https://example.com\n";
+    let (mut app, dir) = live_doc("matrix-m8", initial);
+    settle(&mut app);
+
+    // 1. Backspace at start of `Lead` must NOT delete into YAML frontmatter.
+    put_caret(&mut app, "Lead", false);
+    press_key(&mut app, NamedKey::Backspace);
+    settle(&mut app);
+    assert!(doc_text(&app).starts_with("---\ntitle: Demo\n---\n\n"));
+
+    // 2. Two-step live_select_all selects `Lead` block first, then full body skipping frontmatter.
+    assert!(app.live_select_all());
+    let first_sel = app.editor.active().unwrap().selection;
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(first_sel.from(), first_sel.to())
+            .as_deref(),
+        Some("Lead")
+    );
+    assert!(app.live_select_all());
+    let second_sel = app.editor.active().unwrap().selection;
+    let body_selected = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(second_sel.from(), second_sel.to())
+        .unwrap();
+    assert!(!body_selected.contains("title: Demo"));
+    assert!(body_selected.contains("[r1]: https://example.com"));
+    assert_parsed_matches_full(&app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn m9_unified_anchor_links_toc_and_ime_preedit_stability() {
+    let filler = "\n\nFiller paragraph.\n".repeat(25);
+    let initial = format!(
+        "[TOC]\n\n# Top\n\nSee [jump](#bottom) and [[#Bottom]].\n{filler}\n## Bottom\n\nEnd\n"
+    );
+    let (mut app, dir) = live_doc("matrix-m9", &initial);
+    settle(&mut app);
+
+    let find_link = |app: &App, url: &str| {
+        app.hits
+            .markdown_links
+            .iter()
+            .find(|(_, u)| u == url)
+            .map(|(r, _)| (r.x + r.w * 0.5, r.y + r.h * 0.5))
+    };
+
+    // 1. `[TOC]` plain click jumps directly.
+    let toc_pt = find_link(&app, "#bottom").expect("TOC #bottom");
+    super::click(&mut app, toc_pt);
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() > 50.0);
+
+    // 2. Prose `#bottom` & `[[#Bottom]]` plain click enter editing without jumping; Cmd+click jumps.
+    app.preview.markdown.scroll_to(0.0);
+    paint(&mut app);
+    let prose_pt = app
+        .hits
+        .markdown_links
+        .iter()
+        .filter(|(_, u)| u == "#bottom")
+        .nth(1)
+        .map(|(r, _)| (r.x + r.w * 0.5, r.y + r.h * 0.5))
+        .expect("prose #bottom");
+    super::click(&mut app, prose_pt);
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert!(app.live_editing());
+
+    command_click(&mut app, prose_pt);
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() > 50.0);
+
+    // 3. IME composition overlay renders cleanly inside live anchor paragraph and clears cleanly.
+    put_caret(&mut app, "See ", true);
+    app.ime.preedit = "中文".into();
+    paint(&mut app);
+    assert!(app.preview.markdown.full_text().unwrap().contains("中文"));
+    app.ime.preedit.clear();
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
