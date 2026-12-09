@@ -1137,5 +1137,11 @@ mod tests {
         apply_and_check(doc, at_unordered..at_unordered, "补充", true);
         let at_ordered = doc.find("有序二").unwrap();
         apply_and_check(doc, at_ordered..at_ordered, "补充", true);
+
+        // 带文末移位脚注与文末空行的文档编辑无全局语法的隔离段落时，incremental blank_rows 仍与全文解析一致。
+        let with_footnote_tail =
+            "ref[^1]\n\nmid paragraph\n\nthird paragraph\n\n[^1]: note\n\nlast paragraph\n\n";
+        let at_mid = with_footnote_tail.find("mid").unwrap() + "mid".len();
+        apply_and_check(with_footnote_tail, at_mid..at_mid, " updated", true);
     }
 }

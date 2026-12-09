@@ -360,7 +360,13 @@ impl<'a> SourceBridge<'a> {
             self.parsed
                 .ranges
                 .iter()
-                .rposition(|r| r.start <= at && at < r.end.max(r.start + 1))
+                .rposition(|r| r.contains(&at))
+                .or_else(|| {
+                    self.parsed
+                        .ranges
+                        .iter()
+                        .rposition(|r| r.start == at && r.end == at)
+                })
         };
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);

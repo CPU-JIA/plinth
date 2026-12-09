@@ -324,6 +324,11 @@ impl Laid {
         self.ranges
             .iter()
             .rposition(|range| range.contains(&source))
+            .or_else(|| {
+                self.ranges
+                    .iter()
+                    .rposition(|range| !range.is_empty() && range.end == source)
+            })
             .or_else(|| self.ranges.iter().rposition(|range| range.end == source))
     }
 
