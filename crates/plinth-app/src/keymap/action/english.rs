@@ -12,8 +12,6 @@ impl Action {
             RecentFiles => "Recent Files in Workspace",
             GoToSymbol => "Go to Symbol in Editor",
             GoToLine => "Go to Line",
-            GoToDefinition => "Go to Definition",
-            FindReferences => "Find All References",
             GoBack => "Go Back",
             GoForward => "Go Forward",
             Settings => "Settings",

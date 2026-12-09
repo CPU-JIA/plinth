@@ -10,14 +10,13 @@ pub(super) mod bookmarks;
 pub(crate) mod clipboard;
 pub(super) mod conflict;
 pub(super) mod cursors;
-pub(crate) mod definition;
 pub(super) mod editing;
 pub(super) mod find;
 pub(super) mod folding;
 pub(super) mod format;
-pub(super) mod hint;
 pub(super) mod navigation;
 pub(super) mod paste;
+pub(crate) mod places;
 pub(super) mod scrollbar;
 pub(super) mod sticky;
 pub(super) mod symbols;
@@ -56,15 +55,11 @@ pub(crate) struct InputBars {
     pub prompt_kind: PromptKind,
 }
 
-/// 跳转：位置历史、后台的定义查找和名字旁的提示。
+/// 跳转：位置历史。
 pub(crate) struct Jumps {
-    /// 光标所在名字旁边的提示气泡（例如没有找到定义）；没有时为 `None`。
-    pub(crate) name_hint: Option<NameHint>,
     /// 「后退」「前进」使用的位置历史。
     pub(in crate::app) navigation: editor::navigation::Navigation,
     pub(in crate::app) paths: workspace::history::PathHistory,
-    /// 正在后台进行的项目内定义查找。
-    pub(in crate::app) definitions: Option<editor::definition::DefinitionSearch>,
 }
 
 impl App {

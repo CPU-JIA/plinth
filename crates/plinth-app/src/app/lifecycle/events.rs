@@ -498,7 +498,6 @@ impl App {
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => self.poll_global(),
-            UserEvent::Definitions => self.poll_definitions(),
             UserEvent::FilesChanged => self.files_changed(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ThemeFilesChanged => self.reload_themes(),
@@ -650,7 +649,6 @@ impl App {
             self.status.until,
             self.notice.until,
             self.settings.copied.map(|(_, until)| until),
-            self.hint_tick(now),
             self.touch_tick(now),
         ]
         .into_iter()
@@ -780,8 +778,6 @@ impl App {
         earliest(&mut wake, self.bench_wheel_tick(now));
 
         earliest(&mut wake, self.format_progress_tick(now));
-
-        earliest(&mut wake, self.definition_tick(now));
 
         earliest(&mut wake, self.markdown_image_tick(now));
 

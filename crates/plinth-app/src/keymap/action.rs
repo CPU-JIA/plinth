@@ -16,8 +16,6 @@ pub enum Action {
     RecentFiles,
     GoToSymbol,
     GoToLine,
-    GoToDefinition,
-    FindReferences,
     GoBack,
     GoForward,
     Settings,
@@ -362,8 +360,6 @@ impl Action {
             RecentFiles => t!("cmd-recent-files"),
             GoToSymbol => t!("cmd-go-to-symbol"),
             GoToLine => t!("cmd-go-to-line"),
-            GoToDefinition => t!("cmd-go-to-definition"),
-            FindReferences => t!("cmd-find-references"),
             GoBack => t!("cmd-go-back"),
             GoForward => t!("cmd-go-forward"),
             Settings => t!("cmd-settings"),
@@ -636,8 +632,6 @@ impl Action {
             | RecentFiles
             | GoToSymbol
             | GoToLine
-            | GoToDefinition
-            | FindReferences
             | GoBack
             | GoForward
             | Settings
@@ -1054,8 +1048,6 @@ pub const ACTIONS: &[Action] = {
         RecentFiles,
         GoToSymbol,
         GoToLine,
-        GoToDefinition,
-        FindReferences,
         GoBack,
         GoForward,
         ShowCommands,

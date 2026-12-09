@@ -503,8 +503,11 @@ fn rows_merge_identical_keys_and_split_different_ones() {
     assert_eq!(copy[1].when.note(), Some("编辑区、查找栏"));
     // 没有键的也列。
     assert!(of(Action::Fix)[0].keys.is_empty());
-    // 「常用」组中只在编辑区生效的命令标注生效范围；「编辑」组的命令不标注。
-    assert_eq!(of(Action::GoToDefinition)[0].when.note(), Some("编辑区"));
+    // 「常用」组中只在特定区域生效的命令标注生效范围；「编辑」组的命令不标注。
+    assert_eq!(
+        of(Action::RecordKeys)[0].when.note(),
+        Some(plinth_i18n::t!("cmd-when-keys-page"))
+    );
     assert_eq!(of(Action::ToggleComment)[0].when.note(), None);
 }
 
@@ -743,7 +746,6 @@ fn idea_key_labels_per_system() {
         label(Os::Windows, Action::QuickOpen),
         ["Ctrl+Shift+N", "Shift Shift"]
     );
-    assert_eq!(label(Os::Mac, Action::GoToDefinition), ["⌘B"]);
     assert_eq!(label(Os::Mac, Action::Format), ["⌥⌘L"]);
     assert_eq!(label(Os::Windows, Action::Format), ["Ctrl+Alt+L"]);
     assert_eq!(label(Os::Mac, Action::CopyLinesDown), ["⌘D"]);
@@ -759,7 +761,7 @@ fn idea_key_labels_per_system() {
     assert!(label(Os::Mac, Action::OpenRecent).is_empty());
     assert!(label(Os::Windows, Action::Quit).is_empty());
 
-    // 编辑区里 ⌘B 跳到定义，可编辑的 Markdown 预览里 ⌘B 加粗。
+    // 编辑区里按 ⌘P 快速打开，可编辑的 Markdown 预览里 ⌘B 加粗。
     let table = Preset::Idea.bindings(Os::Mac);
     let first = |mods, key, context| match lookup(&table, Stroke { key, mods }, None, context) {
         Lookup::Run(actions) => actions.first().copied(),
@@ -769,10 +771,6 @@ fn idea_key_labels_per_system() {
     assert_eq!(
         first(Mods::META, KeyCode::Char('p'), Context::Markdown),
         Some(Action::QuickOpen)
-    );
-    assert_eq!(
-        first(Mods::META, b, Context::Editor),
-        Some(Action::GoToDefinition)
     );
     assert_eq!(
         first(Mods::META, b, Context::Markdown),

@@ -248,8 +248,6 @@ impl App {
             }
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
-            GoToDefinition => self.go_to_definition(),
-            FindReferences => self.find_references(),
             GoBack => self.navigate(false),
             GoForward => self.navigate(true),
             Settings => self.open_settings(),

@@ -39,7 +39,6 @@ pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
 pub use editor::format::{FormatState, ToolAnswer};
-pub use editor::hint::NameHint;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
@@ -190,8 +189,6 @@ pub enum UserEvent {
     Formatted,
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(ToolAnswer),
-    /// 后台查找定义有新进展。
-    Definitions,
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`plinth -`）。
@@ -1044,7 +1041,6 @@ impl App {
             && self.notice.leaving.is_none()
             && self.terminal.grow.is_none()
             && self.preview.markdown.suggest.at.is_none()
-            && self.jumps.name_hint.is_none()
             && self.active_conflict().is_none()
             && self.file_hover().is_none()
             && self.tree_dragging().is_none()

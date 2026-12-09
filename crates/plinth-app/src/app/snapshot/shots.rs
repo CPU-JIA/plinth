@@ -329,19 +329,6 @@ fn snapshot_palette_and_definitions() {
         shoot(&mut app, &format!("palette-{tag}"));
         app.close_picker();
 
-        // F12 找到两处 `load` 的定义：列出供选择。
-        let text = app
-            .editor
-            .active()
-            .unwrap()
-            .text_range(0, usize::MAX)
-            .unwrap();
-        let at = text.find("load").unwrap() + 1;
-        app.select(at, at);
-        app.go_to_definition();
-        shoot(&mut app, &format!("definitions-{tag}"));
-        app.close_picker();
-
         // `⇧⌘O`：列出当前文档中的符号，选中某项后编辑区随之滚动。截图后删除该文件，
         // 使下一轮循环中前两张截图的文件树不多出该文件。
         let shop = super::editor::navigation::long_python(&dir);
