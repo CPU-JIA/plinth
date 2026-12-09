@@ -26,21 +26,39 @@ impl App {
         if self.preview.markdown.doc != Some(doc_id) {
             return;
         }
-        // 1. 先按精确顺序字节替换步骤推进已有的持久装饰（批注、AI 原位预览、块级挂件等）。
+        // 1. 先按精确顺序字节替换步骤推进已有的持久装饰（批注、AI 原位预览、块级挂件等）；
+        // 无法追溯逐条步骤（如外部重载或超出日志上限）时清除瞬态 AI 预览并把存留装饰夹紧到合法字符边界。
         if let Some(prev_rev) = self.preview.markdown.decorations_revision
             && prev_rev != doc_rev
             && !self.preview.markdown.session.decorations.is_empty()
-            && let Some(steps) = doc.byte_changes_since(prev_rev)
         {
-            let mut seq = plinth_richtext::ChangeSeq::default();
-            for (start, old_len, new_len) in steps {
-                seq.push(plinth_richtext::ChangeMap::single(
-                    plinth_richtext::ByteOffset(start),
-                    old_len,
-                    new_len,
-                ));
+            if let Some(steps) = doc.byte_changes_since(prev_rev) {
+                let mut seq = plinth_richtext::ChangeSeq::default();
+                for (start, old_len, new_len) in steps {
+                    seq.push(plinth_richtext::ChangeMap::single(
+                        plinth_richtext::ByteOffset(start),
+                        old_len,
+                        new_len,
+                    ));
+                }
+                self.preview.markdown.session.decorations.map_seq(&seq);
+            } else {
+                self.preview
+                    .markdown
+                    .session
+                    .decorations
+                    .clear_layer(plinth_richtext::DecorationLayer::AiPreview);
+                if let Some(rope) = doc.text().rope() {
+                    let len = rope.len_bytes();
+                    self.preview
+                        .markdown
+                        .session
+                        .decorations
+                        .sanitize_for_text(len, |b| {
+                            rope.char_to_byte(rope.byte_to_char(b.min(len)))
+                        });
+                }
             }
-            self.preview.markdown.session.decorations.map_seq(&seq);
         }
         self.preview.markdown.decorations_revision = Some(doc_rev);
 
@@ -55,8 +73,9 @@ impl App {
             let current = self.bars.search.current_match();
             let mut h = DefaultHasher::new();
             matches.len().hash(&mut h);
-            matches.first().hash(&mut h);
-            matches.last().hash(&mut h);
+            for m in matches {
+                m.hash(&mut h);
+            }
             current.hash(&mut h);
             self.palette.search_decoration_fingerprint().hash(&mut h);
             let key = Some((doc_id, doc_rev, h.finish()));

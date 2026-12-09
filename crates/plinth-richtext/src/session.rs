@@ -1350,6 +1350,11 @@ impl<D: Copy + Eq> DocumentSession<D> {
                         old.len(),
                         new.len(),
                     ));
+                } else if !self.decorations.is_empty() {
+                    let len = rope.len_bytes();
+                    self.decorations.sanitize_for_text(len, |b| {
+                        rope.char_to_byte(rope.byte_to_char(b.min(len)))
+                    });
                 }
                 if !parsed {
                     self.parsed = Some(std::sync::Arc::new(

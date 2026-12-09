@@ -1163,3 +1163,119 @@ fn slash_inserted_blocks_undo_cleanly_and_keep_height_on_delete() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[inline(never)]
+fn unmapped_reload_sanitizes_decorations_and_search_hash_tracks_middle_matches() {
+    use plinth_richtext::{
+        ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle, WidgetStyle,
+    };
+
+    let md = "xyz AAA xyz BBB xyz\n";
+    let (mut app, dir) = live_doc("ch05-08-deco-search", md);
+    let pt = point_of(&app, 1);
+    super::click(&mut app, pt);
+    paint(&mut app);
+
+    // 1. Search decoration key detects changes in middle matches even when endpoints & count match.
+    app.open_search(false);
+    app.bars.find.input.set_text("xyz");
+    app.bars.search.set_query("xyz");
+    app.search_changed();
+    paint(&mut app);
+    let middle_before: Vec<usize> = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .in_layer(DecorationLayer::Search)
+        .map(|d| d.range.start.0)
+        .collect();
+    assert_eq!(middle_before.len(), 3);
+
+    // Shift only the middle match ("AAA xyz BBB" -> "AA xyz BBBB"): count, first, last, and current match stay equal.
+    let mid_start = md.find("AAA xyz BBB").unwrap();
+    let mid_end = mid_start + "AAA xyz BBB".len();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(mid_start, mid_end);
+    app.run(plinth_editor::Command::Insert("AA xyz BBBB".into()));
+    settle(&mut app);
+    app.search_changed();
+    paint(&mut app);
+    let middle_after: Vec<usize> = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .in_layer(DecorationLayer::Search)
+        .map(|d| d.range.start.0)
+        .collect();
+    assert_eq!(middle_after.len(), 3);
+    assert_eq!(middle_before[0], middle_after[0]);
+    assert_eq!(middle_before[2], middle_after[2]);
+    assert_ne!(middle_before[1], middle_after[1]);
+
+    // 2. Unmapped revision jump (> EDIT_LOG sealed edits) clears AiPreview and clamps Annotation.
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::inline_widget(
+            DecorationId(50),
+            DecorationLayer::AiPreview,
+            ByteOffset(16),
+            "ghost",
+            WidgetStyle {
+                color: plinth_render::Color::hex(0x888888),
+                background: None,
+                italic: true,
+            },
+        ));
+    let len_now = doc_text(&app).len();
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::mark(
+            DecorationId(51),
+            DecorationLayer::Annotation,
+            ByteOffset::range(4..len_now - 1),
+            MarkStyle::SolidUnderline(plinth_render::Color::hex(0x3366ff)),
+        ));
+    app.sync_markdown_decorations();
+
+    // Perform 70 sealed edits (> EDIT_LOG=64) so byte_changes_since(prev_rev) returns None.
+    for _ in 0..70 {
+        app.editor.active_mut().unwrap().history.seal();
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
+        app.run(plinth_editor::Command::Insert("a".into()));
+    }
+    app.editor.active_mut().unwrap().history.seal();
+    app.run(plinth_editor::Command::SelectAll);
+    app.run(plinth_editor::Command::Insert("abc 中文\n".into()));
+    settle(&mut app);
+    app.sync_markdown_decorations();
+
+    assert_eq!(
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .layer_len(DecorationLayer::AiPreview),
+        0
+    );
+    let clamped = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .get(DecorationId(51))
+        .unwrap()
+        .range
+        .clone();
+    let new_text = doc_text(&app);
+    assert!(new_text.is_char_boundary(clamped.start.0));
+    assert!(new_text.is_char_boundary(clamped.end.0));
+    assert!(clamped.end.0 <= new_text.len());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

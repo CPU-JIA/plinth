@@ -436,6 +436,33 @@ impl DecorationSet {
         self.finalize_after_map();
     }
 
+    /// 无法获取精确编辑步骤（如磁盘重载或无映射重置）时，把装饰夹紧到最新文档长度和合法字符边界；
+    /// 夹紧后为空的区间标记自动移除。
+    pub fn sanitize_for_text(&mut self, len_bytes: usize, snap: impl Fn(usize) -> usize) {
+        if self.is_empty() {
+            return;
+        }
+        let clamp = |d: &mut Decoration| -> bool {
+            if d.is_point() {
+                let at = ByteOffset(snap(d.range.start.0.min(len_bytes)).min(len_bytes));
+                d.range = at..at;
+                true
+            } else {
+                let start = snap(d.range.start.0.min(len_bytes)).min(len_bytes);
+                let end = snap(d.range.end.0.min(len_bytes)).min(len_bytes);
+                if start < end {
+                    d.range = ByteOffset(start)..ByteOffset(end);
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        self.items.retain_mut(clamp);
+        self.long_items.retain_mut(clamp);
+        self.finalize_after_map();
+    }
+
     /// 枚举与字节区间 `query` 相交（含点挂件落入 `query.start..=query.end`）的全部装饰。
     pub fn in_range(&self, query: ByteRange) -> impl Iterator<Item = &Decoration> {
         let floor = ByteOffset(query.start.0.saturating_sub(self.max_short_span));
@@ -705,5 +732,52 @@ mod tests {
             set.get(DecorationId(1)).unwrap().range,
             ByteOffset::range(103..123)
         );
+    }
+
+    #[test]
+    fn sanitize_for_text_clamps_to_char_boundaries_and_drops_empty_marks() {
+        let text = "中文🦀";
+        let snap = |b: usize| {
+            let mut b = b.min(text.len());
+            while !text.is_char_boundary(b) {
+                b -= 1;
+            }
+            b
+        };
+        let mut set = DecorationSet::new();
+        // Mark spanning across mid-character and out-of-bounds: clamps to 3..6 ("文").
+        set.upsert(Decoration::mark(
+            DecorationId(1),
+            DecorationLayer::Annotation,
+            ByteOffset::range(4..99),
+            MarkStyle::SolidUnderline(Color::hex(0x3366ff)),
+        ));
+        // Mark entirely past end: clamped to 10..10 and dropped.
+        set.upsert(Decoration::mark(
+            DecorationId(2),
+            DecorationLayer::Annotation,
+            ByteOffset::range(50..80),
+            MarkStyle::SolidUnderline(Color::hex(0x3366ff)),
+        ));
+        // Point widget mid-emoji (byte 7 -> snaps to 6) survives cleanly.
+        set.upsert(Decoration::block_widget(
+            DecorationId(3),
+            DecorationLayer::Annotation,
+            ByteOffset(7),
+            "w1",
+            32.0,
+            true,
+        ));
+        set.sanitize_for_text(text.len(), snap);
+        assert_eq!(
+            set.get(DecorationId(1)).unwrap().range,
+            ByteOffset::range(3..text.len())
+        );
+        assert!(set.get(DecorationId(2)).is_none());
+        assert_eq!(
+            set.get(DecorationId(3)).unwrap().range,
+            ByteOffset::range(6..6)
+        );
+        assert!(set.has_block_widgets());
     }
 }
