@@ -487,7 +487,7 @@ fn writing_workspace_split_panes_render_both_tab_bars_and_navigate_independently
 }
 
 /// 手动运行：截一张三个窗格（右边再上下拆）加上拆分过的终端的图。
-#[cfg(unix)]
+#[cfg(all(unix, feature = "experimental-modules"))]
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_split_panes() {

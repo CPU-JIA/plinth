@@ -73,6 +73,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         Divider,
         Save.into(),
         SaveAs.into(),
+        #[cfg(feature = "experimental-modules")]
         Group(
             t!("menu-import-group"),
             &[
@@ -85,6 +86,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         ),
         Group(
             t!("menu-export-group"),
+            #[cfg(feature = "experimental-modules")]
             &[
                 ExportPdf,
                 ExportHtml,
@@ -92,6 +94,8 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
                 ExportMarkdown,
                 ExportDocx,
             ],
+            #[cfg(not(feature = "experimental-modules"))]
+            &[ExportPdf, ExportHtml, ExportImage, ExportMarkdown],
         ),
         Divider,
         CloseTab.into(),
@@ -114,7 +118,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
 
 pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Group};
+    use DesktopEntry::Divider;
 
     vec![
         Undo.into(),
@@ -143,8 +147,10 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         OutdentLines.into(),
         MoveLinesUp.into(),
         MoveLinesDown.into(),
+        #[cfg(feature = "experimental-modules")]
         Divider,
-        Group(
+        #[cfg(feature = "experimental-modules")]
+        DesktopEntry::Group(
             t!("menu-attribution-group"),
             &[
                 PasteAsAi,
@@ -209,7 +215,9 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ShowFiles.into(),
         ShowOutline.into(),
         ToggleStatusBar.into(),
+        #[cfg(feature = "experimental-modules")]
         ToggleTerminalPanel.into(),
+        #[cfg(feature = "experimental-modules")]
         EnableTerminal.into(),
         Divider,
         ToggleLineNumbers.into(),
@@ -217,6 +225,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ToggleStickyScroll.into(),
         ToggleMinimap.into(),
         ToggleDiffLayout.into(),
+        #[cfg(feature = "experimental-modules")]
         ToggleAttribution.into(),
         Divider,
         Group(t!("menu-theme-group"), &[ThemeAuto, ThemeLight, ThemeDark]),

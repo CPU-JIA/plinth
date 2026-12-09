@@ -213,6 +213,7 @@ fn shoot_keys_page() {
     }
 }
 
+#[cfg(feature = "experimental-modules")]
 #[test]
 fn keys_list_hides_disabled_module_commands() {
     let mut app = keys_page();

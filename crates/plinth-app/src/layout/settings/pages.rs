@@ -75,7 +75,10 @@ impl SettingsPage {
             SettingsPage::Keys => t!("settings-page-keys"),
             SettingsPage::General => t!("settings-page-general"),
             SettingsPage::Workspace => t!("settings-page-workspace"),
+            #[cfg(feature = "experimental-modules")]
             SettingsPage::ImportExport => t!("settings-page-import-export"),
+            #[cfg(not(feature = "experimental-modules"))]
+            SettingsPage::ImportExport => t!("settings-page-export"),
         }
     }
 
@@ -97,6 +100,7 @@ impl SettingsPage {
                 }
                 vec![
                     group(t!("settings-section-system"), system),
+                    #[cfg(feature = "experimental-modules")]
                     group(
                         t!("settings-section-modules"),
                         vec![
@@ -234,8 +238,11 @@ impl SettingsPage {
                             sync_items.push(Setting::SyncAddICloudFolder);
                         }
                         sync_items.push(Setting::SyncAddFolder);
-                        sync_items.push(Setting::SyncNow);
-                        sync_items.push(Setting::SyncProfilesFile);
+                        #[cfg(feature = "experimental-modules")]
+                        {
+                            sync_items.push(Setting::SyncNow);
+                            sync_items.push(Setting::SyncProfilesFile);
+                        }
                     }
                     sync_items.push(Setting::SyncConflictPolicy);
                     sections.push(group(t!("settings-section-sync-folders"), sync_items));
@@ -247,14 +254,19 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::ImportExport => {
+                #[cfg_attr(
+                    not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
+                    allow(unused_mut)
+                )]
                 let mut sections = vec![
+                    #[cfg(feature = "experimental-modules")]
                     group(
                         t!("settings-section-import-defaults"),
                         vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
                     ),
                     group(t!("settings-section-export-defaults"), {
                         let mut items = vec![Setting::ExportPreset];
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                         items.push(Setting::ExportPresetsFile);
                         items.extend([
                             Setting::ExportPdfPageSize,
@@ -264,7 +276,7 @@ impl SettingsPage {
                         items
                     }),
                 ];
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 sections.push(group(
                     t!("settings-section-external-tools"),
                     vec![Setting::ExportPandocPath],

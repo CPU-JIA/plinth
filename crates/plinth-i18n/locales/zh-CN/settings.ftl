@@ -15,6 +15,7 @@ settings-page-terminal = 终端
 settings-page-keys = 快捷键
 settings-page-general = 通用
 settings-page-workspace = 文件与同步
+settings-page-export = 导出
 settings-page-import-export = 导入与导出
 settings-section-system = 应用与系统
 settings-section-modules = 模块

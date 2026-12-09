@@ -26,11 +26,12 @@ impl App {
         let writable_text =
             doc.is_some_and(|doc| doc.edits_text() && doc.text_editable() && !doc.is_locked());
         let modal = self.settings.open || self.overlays.form_dialog.is_some();
-        let hidden = match action.module() {
-            Some(Module::Agent) => !self.agent_enabled(),
-            Some(Module::Terminal) => !self.terminal_enabled(),
-            None => action == EnableTerminal && self.terminal_enabled(),
-        };
+        let hidden = !action.available_in_build()
+            || match action.module() {
+                Some(Module::Agent) => !self.agent_enabled(),
+                Some(Module::Terminal) => !self.terminal_enabled(),
+                None => action == EnableTerminal && self.terminal_enabled(),
+            };
         let enabled = !hidden
             && self.overlays.alert.is_none()
             && self.action_available(action)

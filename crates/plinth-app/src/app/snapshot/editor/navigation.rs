@@ -184,7 +184,7 @@ fn definitions_and_usages_reach_added_folders() {
 /// 回归：光标在 `struct Item0` 上列出用法时，其他文件中各自定义的同名 `struct Item0` 被当成
 /// 用法；注释、字符串和文档中的同名文字也被列出；局部变量在整个项目中查找。
 /// 终端在右侧时，定义的浮窗仍在名字下方，不挪到编辑区正中，也不伸到终端上。
-#[cfg(unix)]
+#[cfg(all(unix, feature = "experimental-modules"))]
 #[test]
 fn the_places_popup_stays_by_the_name_with_the_terminal_right() {
     let dir = navigation_folder("places-terminal-right");
@@ -376,7 +376,7 @@ fn command_palette_runs_commands_and_remembers_them() {
             )
     };
     let always = (palette().iter())
-        .filter(|a| a.module().is_none())
+        .filter(|a| a.available_in_build() && a.module().is_none())
         .filter(installable)
         .count();
     assert_eq!(app.overlays.picker.hits.len(), always);

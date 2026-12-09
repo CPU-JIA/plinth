@@ -623,7 +623,9 @@ impl App {
                 Some(crate::keymap::Module::Agent) => agent_on,
                 None => true,
             };
-            module_ok && keymap::row_matches(row, query, Os::CURRENT, recorded)
+            row.action.available_in_build()
+                && module_ok
+                && keymap::row_matches(row, query, Os::CURRENT, recorded)
         };
         let body = layout.body;
         let header = layout.keys_header;

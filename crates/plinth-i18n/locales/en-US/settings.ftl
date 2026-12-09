@@ -15,6 +15,7 @@ settings-page-terminal = Terminal
 settings-page-keys = Shortcuts
 settings-page-general = General
 settings-page-workspace = Files & Sync
+settings-page-export = Export
 settings-page-import-export = Import & Export
 settings-section-system = App & System
 settings-section-modules = Modules

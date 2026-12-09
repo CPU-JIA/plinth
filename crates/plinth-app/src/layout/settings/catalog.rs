@@ -240,6 +240,7 @@ fn format_number(value: f32) -> String {
 
 /// 一个设置项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
 pub enum Setting {
     #[default]
     Language,
