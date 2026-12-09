@@ -115,14 +115,31 @@ impl App {
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
         let breaks = self.markdown_preserve_line_breaks();
         let md = &mut self.preview.markdown;
-        if md.doc != Some(id) || md.parse_line_breaks != breaks {
+        if md.doc != Some(id) {
             md.reset(Some(id), path);
             md.parse_line_breaks = breaks;
             md.session.set_preserve_line_breaks(breaks);
             self.hits.suggest_card = None;
             self.hits.suggest_token = None;
-        } else if md.doc_path != path {
-            md.doc_path = path;
+        } else {
+            if md.doc_path != path {
+                md.doc_path = path;
+            }
+            if md.parse_line_breaks != breaks {
+                md.parse_line_breaks = breaks;
+                md.session.set_preserve_line_breaks(breaks);
+                md.session.parsed = None;
+                md.session.invalidate_parsed();
+                md.session.unmount_view();
+                md.checked = None;
+                md.pending = None;
+                md.first_parse_since = None;
+                md.cost = None;
+                md.parse_serial = md.session.parse_serial;
+                md.find_doc = None;
+                md.motion = None;
+                md.diag_deco_key = None;
+            }
         }
         let md = &mut self.preview.markdown;
         if md.checked == Some(revision) {

@@ -228,8 +228,9 @@ impl App {
             if matches!(self.hits.markdown_controls.get(&i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
         if !matches!(target, Target::MarkdownText(_))
             && !table_control_link
-            && self.preview.markdown.table_selection.take().is_some()
+            && self.preview.markdown.table_selection.is_some()
         {
+            self.clear_table_selection_overlay();
             self.request_redraw();
         }
 

@@ -35,7 +35,15 @@ pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
 }
 
 impl App {
-    pub(super) fn clear_table_selection_overlay(&mut self) {
+    pub(super) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
+        let doc_id = sel.doc;
+        self.preview.markdown.table_selection = Some(sel);
+        self.preview.markdown.session.overlays.activate(
+            plinth_richtext::overlay::ActiveOverlay::TableSelection(doc_id),
+        );
+    }
+
+    pub(in crate::app) fn clear_table_selection_overlay(&mut self) {
         let md = &mut self.preview.markdown;
         md.table_selection = None;
         if matches!(
@@ -47,7 +55,7 @@ impl App {
         }
     }
 
-    pub(super) fn clear_block_selection_overlay(&mut self) {
+    pub(in crate::app) fn clear_block_selection_overlay(&mut self) {
         let md = &mut self.preview.markdown;
         md.blocks.clear_selection();
         if matches!(
