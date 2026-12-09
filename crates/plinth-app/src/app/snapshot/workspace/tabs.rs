@@ -1174,3 +1174,41 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn start_and_home_pages_have_no_top_divider_line_without_tabs() {
+    let dir = sample_folder("no-tab-top-divider");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    paint(&mut app);
+
+    let assert_no_top_strip_or_divider = |app: &App, sample_x: f32| {
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let image = renderer.image().unwrap();
+        let scale = renderer.scale_factor();
+        let px = (sample_x * scale) as usize;
+        let pixel_y = |py: usize| image.pixels[py * image.width as usize + px];
+        let editor_bg = pixel_y((20.0 * scale) as usize);
+        let max_py = (12.0 * scale) as usize;
+        for py in 0..max_py {
+            assert_eq!(
+                pixel_y(py),
+                editor_bg,
+                "unexpected top line/strip at physical y={py}"
+            );
+        }
+    };
+
+    // Start page with zero tabs: flush white background at y=0..12, no horizontal divider.
+    assert!(app.editor.tabs().is_empty());
+    assert_no_top_strip_or_divider(&app, app.layout.window.w * 0.5);
+
+    // Home page with sidebar open and zero tabs: still flush editor_bg at y=0..12.
+    app.open_path(&dir);
+    paint(&mut app);
+    assert!(app.editor.tabs().is_empty());
+    assert!(app.layout.sidebar.w > 0.0);
+    assert_no_top_strip_or_divider(&app, app.layout.editor.x + app.layout.editor.w * 0.5);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
