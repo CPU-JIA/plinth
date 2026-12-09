@@ -1079,8 +1079,7 @@ impl Cx<'_, '_> {
                 && now_done
                 && item.task.is_none()
                 && self.raw.as_ref().is_some_and(|raw| {
-                    block::first_block_source(&item.blocks)
-                        .is_some_and(|body_start| raw.leaf.start < body_start)
+                    block::raw_shows_list_marker(raw, &item.blocks, start.is_some())
                 });
             if !was_done && now_done {
                 live_item = Some(i);

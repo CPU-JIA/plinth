@@ -684,6 +684,38 @@ pub(crate) fn first_block_source(blocks: &[Block]) -> Option<usize> {
     None
 }
 
+/// 当实时编辑的原文切片确实包含列表标记（例如光标落在了 `|2. two` 或 `|- item` 上）时返回
+/// `true`，此时由原文负责展示列表记号并跳过外侧渲染的圆点/序号；若列表项正文以 `**`、`*`、
+/// `` ` `` 等行内格式开头导致 `raw.leaf.start < inline.source`，只要原文切片本身不以对应列表
+/// 记号开头，仍返回 `false` 以保留外侧列表标记。
+pub(crate) fn raw_shows_list_marker(raw: &crate::Raw, blocks: &[Block], ordered: bool) -> bool {
+    let Some(body_start) = first_block_source(blocks) else {
+        return false;
+    };
+    if raw.leaf.start >= body_start {
+        return false;
+    }
+    let Some(slice) = raw.block.get(raw.leaf.clone()) else {
+        return false;
+    };
+    let trimmed = slice.trim_start_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    if ordered {
+        let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+        if !(1..=9).contains(&digits) {
+            return false;
+        }
+        matches!(bytes.get(digits), Some(b'.' | b')'))
+            && matches!(
+                bytes.get(digits + 1),
+                None | Some(b' ' | b'\t' | b'\n' | b'\r')
+            )
+    } else {
+        matches!(bytes.first(), Some(b'-' | b'*' | b'+'))
+            && matches!(bytes.get(1), None | Some(b' ' | b'\t' | b'\n' | b'\r'))
+    }
+}
+
 /// 对 [`Inline`] 的可视内容（不含原文偏移与源码映射）计算轻量 FNV-1a 哈希。
 fn hash_inline_content(inline: &Inline, h: &mut u64) {
     const PRIME: u64 = 1_099_511_628_211;
