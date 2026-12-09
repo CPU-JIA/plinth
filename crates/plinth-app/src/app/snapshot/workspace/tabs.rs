@@ -1101,3 +1101,76 @@ fn web_pages_get_an_open_in_browser_button() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn connected_tab_bar_merges_active_tab_into_editor_surface() {
+    use plinth_core::Lines as _;
+    let dir = search_folder("tabs-connected");
+    for (name, body) in [
+        ("alpha.md", "# Alpha\n\nBody.\n"),
+        ("beta.md", "# Beta\n\nBody.\n"),
+        ("gamma.md", "# Gamma\n\nBody.\n"),
+    ] {
+        std::fs::write(dir.join(name), body).unwrap();
+    }
+
+    for (dark, shot_name) in [
+        (false, "connected-tabs-light"),
+        (true, "connected-tabs-dark"),
+    ] {
+        let mut app = blank_app(dark);
+        app.open_path(&dir);
+        app.open_path(&dir.join("alpha.md"));
+        app.open_path(&dir.join("beta.md"));
+        app.open_path(&dir.join("gamma.md"));
+        app.activate_tab(1);
+        let pos = app.editor.active().unwrap().text().line_col_to_pos(2, 0);
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(pos);
+        app.tabs.slides.clear();
+        let hover_point = {
+            paint(&mut app);
+            tab_point(&app, 2)
+        };
+        app.on_mouse_move(hover_point.0, hover_point.1);
+        paint(&mut app);
+        if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+            shoot(&mut app, shot_name);
+        }
+
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let image = renderer.image().unwrap();
+        let scale = renderer.scale_factor();
+        let pixel = |x: f32, y: f32| {
+            let px = (x * scale) as usize;
+            let py = (y * scale) as usize;
+            image.pixels[py * image.width as usize + px]
+        };
+
+        let active = tab_rect(&app, 1);
+        let editor_bg = pixel(app.layout.editor.x + 40.0, app.layout.editor.y + 4.0);
+        // 顶栏空白区域应呈现沉下去一层的新标签条底色，区别于编辑区底色。
+        let strip_bg = pixel(app.tabs.new_tab.right() + 24.0, app.layout.top_bar.y + 18.0);
+        assert_ne!(strip_bg, editor_bg);
+
+        // 当前标签中部、底部接缝处以及编辑区顶部接缝处均无缝融合为编辑区底色。
+        assert_eq!(
+            pixel(active.x + active.w * 0.5, active.bottom() - 2.0),
+            editor_bg
+        );
+        assert_eq!(
+            pixel(active.x + active.w * 0.5, app.layout.editor.y + 1.0),
+            editor_bg
+        );
+
+        // 当前标签左下角与右下角外翻的反圆角贴近底边处呈现编辑区底色，而其上方同一列仍为标签条底色。
+        assert_eq!(pixel(active.x - 1.5, active.bottom() - 1.0), editor_bg);
+        assert_eq!(
+            pixel(active.right() + 1.5, active.bottom() - 1.0),
+            editor_bg
+        );
+        assert_eq!(pixel(active.x - 2.0, active.bottom() - 6.0), strip_bg);
+        assert_eq!(pixel(active.right() + 2.0, active.bottom() - 6.0), strip_bg);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
