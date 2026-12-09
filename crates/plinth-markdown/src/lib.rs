@@ -917,26 +917,29 @@ impl Builder<'_> {
             TagEnd::BlockQuote(_) => {
                 self.finish_inline();
                 let bare = self.bare_marks(b'>');
-                let empty = matches!(
-                    self.stack.last(),
-                    Some(Container::Quote(None, blocks)) if blocks.is_empty()
-                );
-                // 没有内容的引用（`> `）中放一个空段落，位于第一行的末尾，光标据此定位。
-                if empty && bare.is_none() && !self.in_html {
-                    let block = &self.source[self.start..self.end.max(self.start)];
-                    let line = block.lines().next().unwrap_or_default();
-                    self.anchor(self.start + line.len());
-                }
-                if let Some(Container::Quote(mut kind, mut blocks)) = self.stack.pop() {
-                    // 只有 `>`、后面没有空格：按文字显示，输入空格后才成为引用。
-                    match bare {
-                        Some(range) if empty => self.literal(range),
-                        _ => {
-                            if kind.is_none() {
-                                kind = extract_callout(&mut blocks);
-                            }
-                            self.push_container(Block::Quote(kind, blocks));
+                let rel = self.stack.last_mut().and_then(|top| match top {
+                    Container::Quote(kind, blocks) if !self.in_html => {
+                        if kind.is_none() && blocks.is_empty() && bare.is_some() {
+                            return None;
                         }
+                        if kind.is_none() {
+                            *kind = extract_callout(blocks);
+                        }
+                        let block = &self.source[self.start..self.end.max(self.start)];
+                        blocks
+                            .is_empty()
+                            .then(|| enter::empty_quote_anchor(block, kind.is_some()))
+                            .flatten()
+                    }
+                    _ => None,
+                });
+                if let Some(rel) = rel {
+                    self.anchor(self.start + rel);
+                }
+                if let Some(Container::Quote(kind, blocks)) = self.stack.pop() {
+                    match bare {
+                        Some(range) if kind.is_none() && blocks.is_empty() => self.literal(range),
+                        _ => self.push_container(Block::Quote(kind, blocks)),
                     }
                 }
             }

@@ -622,7 +622,7 @@ impl Cx<'_, '_> {
     ///
     /// 高度与排版后的分隔线相同，原文的一行在分隔线上下的外边距中垂直居中：光标移入、移出
     /// 分隔线时其下方的内容不移动，修改原文时仍可看出这是一条分隔线。
-    pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
+    pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, env: Env, out: &mut Out) -> Flow {
         let h = self.style.hr_height;
         let flow = Flow {
             height: h,
@@ -633,8 +633,28 @@ impl Cx<'_, '_> {
         };
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let text = block.get(leaf.clone()).unwrap_or_default();
-        let line = text.split('\n').next().unwrap_or_default();
-        let line = line.trim_end_matches('\r');
+        let mut leading = Vec::new();
+        let mut body_rel = 0;
+        while let Some(nl) = text[body_rel..].find('\n') {
+            let candidate = text[body_rel..body_rel + nl].trim_end_matches('\r');
+            let next_rel = body_rel + nl + 1;
+            if quote_blank_prefix(candidate).is_none() || text[next_rel..].trim().is_empty() {
+                break;
+            }
+            leading.push(leaf.start + body_rel);
+            body_rel = next_rel;
+        }
+        let lead = if leading.is_empty() {
+            Flow::default()
+        } else {
+            self.leading_quote_blanks(&leading, x, y, env, out)
+        };
+        let rule_y = y + lead.height;
+        let line = text[body_rel..]
+            .split('\n')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('\r');
         let size = self.base * self.style.code_scale;
         let m = self.frame.metrics(FontKind::Mono, size);
         let row = Row {
@@ -646,13 +666,13 @@ impl Cx<'_, '_> {
         };
         let language = plinth_syntax::find("markdown");
         let mut state = plinth_syntax::LineState::default();
-        let source = u32::try_from(leaf.start).unwrap_or(0);
+        let source = u32::try_from(leaf.start + body_rel).unwrap_or(0);
         let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
         let first = out.items.len();
         self.paste(
             &piece,
             x,
-            y + (h - piece.height) / 2.0,
+            rule_y + (h - piece.height) / 2.0,
             source,
             &mut out.items,
         );
@@ -666,12 +686,16 @@ impl Cx<'_, '_> {
         let gap = (self.base * 0.6).round();
         if right + gap < x + width {
             out.items.push(Item::Fill {
-                rect: Rect::new(right + gap, y, x + width - right - gap, h),
+                rect: Rect::new(right + gap, rule_y, x + width - right - gap, h),
                 color: self.colors.border,
                 radius: 0.0,
             });
         }
-        flow
+        Flow {
+            height: lead.height + h,
+            first_baseline: lead.first_baseline,
+            first_marker_baseline: None,
+        }
     }
 
     /// 将光标所在的代码、公式或 HTML 块的原文放入代码框，内容按 `lang` 着色。

@@ -7,6 +7,7 @@ use super::*;
 
 mod backport;
 mod caret;
+mod combination_matrix;
 mod epub;
 mod images;
 mod invariants;
