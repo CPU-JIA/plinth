@@ -306,5 +306,4 @@ cmd-recent-files = 工作区最近打开的文件
 cmd-markdown-toggle-task = Markdown 切换所选任务框
 cmd-markdown-preserve-line-breaks = Markdown 切换普通换行显示
 
-cmd-notice-history = 通知历史
 cmd-move-tab-to-window = 将标签移到新窗口

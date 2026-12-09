@@ -38,7 +38,6 @@ pub enum Action {
     MoveTabToWindow,
     ReloadAll,
     AlwaysOnTop,
-    NoticeHistory,
     /// Import notes from a file, archive, or folder with automatic source detection.
     ImportAuto,
     /// Import a Notion Markdown & CSV export folder or archive.
@@ -383,7 +382,6 @@ impl Action {
             MoveTabToWindow => t!("cmd-move-tab-to-window"),
             ReloadAll => t!("cmd-reload-all"),
             AlwaysOnTop => t!("cmd-always-on-top"),
-            NoticeHistory => t!("cmd-notice-history"),
             ImportAuto => t!("cmd-import-auto"),
             ImportNotion => t!("cmd-import-notion"),
             ImportFeishu => t!("cmd-import-feishu"),
@@ -645,7 +643,6 @@ impl Action {
             | Settings
             | ReleaseNotes
             | KeyboardShortcuts
-            | NoticeHistory
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
@@ -1099,7 +1096,6 @@ pub const ACTIONS: &[Action] = {
         MoveTabToWindow,
         ReloadAll,
         AlwaysOnTop,
-        NoticeHistory,
         ImportAuto,
         ImportNotion,
         ImportFeishu,

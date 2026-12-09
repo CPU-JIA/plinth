@@ -376,7 +376,6 @@ workspace-status-lines =
        *[other] { $count } lines
     }
 workspace-status-read-time = ~{ $minutes } min read
-workspace-status-stats-copied = Copied document stats
 workspace-status-library-notes =
     { $count ->
         [one] { $count } note
@@ -556,10 +555,3 @@ workspace-prompt-copied = Copied { $count } text files
 workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
 
 workspace-tree-modified-order = Modified Time (Newest First)
-
-workspace-notice-source-workspace = Workspace
-workspace-notice-source-editor = Editor
-workspace-notice-source-preview = Preview
-workspace-notice-source-terminal = Terminal
-workspace-notice-source-settings = Settings
-workspace-notice-history-empty = No notifications yet

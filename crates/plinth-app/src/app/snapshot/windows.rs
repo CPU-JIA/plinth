@@ -845,7 +845,10 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
             .into_iter()
             .map(|(k, _)| k)
             .collect();
-        assert_eq!(keys, [StatusKey::Words]);
+        assert_eq!(
+            keys,
+            [StatusKey::Words, StatusKey::Lines, StatusKey::ReadTime]
+        );
         assert!(
             !app.hits
                 .status

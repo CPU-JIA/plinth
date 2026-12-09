@@ -268,7 +268,6 @@ impl App {
             Save => self.save_active(),
             SaveAll => self.save_all(),
             ReloadAll => self.reload_all(),
-            NoticeHistory => self.open_notice_history(),
             AlwaysOnTop => {
                 let Some(window) = self.window.handle.as_ref() else {
                     return false;

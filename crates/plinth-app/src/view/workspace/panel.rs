@@ -1269,10 +1269,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 with_key(t!("terminal-hide-panel"), Some(Action::ToggleTerminalPanel)),
             ))
         }
-        Hover::Status(item @ crate::app::StatusItem::Stats) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, app.document_stats_summary()?))
-        }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let label = with_key(t!("cmd-toggle-read-only"), Some(Action::ToggleReadOnly));
