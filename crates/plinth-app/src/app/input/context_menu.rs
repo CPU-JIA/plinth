@@ -195,8 +195,6 @@ pub enum MenuCommand {
     Cut,
     Copy,
     Paste,
-    GoToDefinition,
-    FindReferences,
     /// 在当前行添加书签。
     AddBookmark,
     /// 删除当前行的书签。
@@ -632,8 +630,6 @@ impl MenuCommand {
             MenuCommand::Cut => t!("cmd-cut"),
             MenuCommand::Copy => t!("cmd-copy"),
             MenuCommand::Paste => t!("cmd-paste"),
-            MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
-            MenuCommand::FindReferences => t!("cmd-find-references"),
             MenuCommand::AddBookmark => t!("menu-add-bookmark"),
             MenuCommand::RemoveBookmark => t!("menu-remove-bookmark"),
             MenuCommand::ListBookmarks => t!("cmd-list-bookmarks"),
@@ -697,8 +693,6 @@ impl MenuCommand {
             MenuCommand::SplitTerminal => Action::SplitTerminal,
             MenuCommand::RenameTerminal => Action::RenameTerminal,
             MenuCommand::CloseTerminal => Action::CloseTerminal,
-            MenuCommand::GoToDefinition => Action::GoToDefinition,
-            MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::AddBookmark | MenuCommand::RemoveBookmark => Action::ToggleBookmark,
             MenuCommand::ListBookmarks => Action::ListBookmarks,
             MenuCommand::NewFile => Action::NewFile,

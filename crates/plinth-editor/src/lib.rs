@@ -69,9 +69,9 @@ pub use document::{
     PreviewMode, Reading, TabSurface, TableState, TableView, Unsupported, looks_binary, size_text,
 };
 pub use document::{editorconfig, encoding};
-pub use navigation::{definition, keypath, symbols, usages};
+pub use navigation::{keypath, symbols};
 pub use tools::copying::Copying;
-pub use tools::{format, shell};
+pub use tools::shell;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,

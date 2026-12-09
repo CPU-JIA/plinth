@@ -248,8 +248,6 @@ impl App {
             }
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
-            GoToDefinition => self.go_to_definition(),
-            FindReferences => self.find_references(),
             GoBack => self.navigate(false),
             GoForward => self.navigate(true),
             Settings => self.open_settings(),
@@ -503,15 +501,6 @@ impl App {
             PreviousBookmark => self.cycle_bookmark(false),
             ListBookmarks => self.list_bookmarks(),
             ClearBookmarks => self.clear_bookmarks(),
-            Format => self.format_active(),
-            FormatSelection => {
-                if self.editor.active().is_some_and(|d| d.selection.is_empty()) {
-                    self.flash(plinth_i18n::t!("cmd-no-selection"));
-                } else {
-                    self.format_selection();
-                }
-            }
-            Fix => self.fix_active(),
 
             Find => self.open_search(false),
             Replace => self.open_search(true),

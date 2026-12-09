@@ -525,8 +525,6 @@ impl App {
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
             MenuCommand::Paste => self.paste(),
-            MenuCommand::GoToDefinition => self.go_to_definition(),
-            MenuCommand::FindReferences => self.find_references(),
             MenuCommand::AddBookmark => self.set_bookmark(true),
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),

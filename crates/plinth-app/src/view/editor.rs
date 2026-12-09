@@ -5,7 +5,6 @@
 mod area;
 mod caret;
 mod glyphs;
-pub(super) mod hint;
 mod minimap;
 mod picture;
 mod placeholder;

@@ -345,8 +345,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         editor::places::draw_ghost(app, frame, ghost);
     }
 
-    editor::hint::draw_name_hint(app, frame);
-
     app.hits.conflict_card = draw_conflict(app, frame);
     if !app.settings.open {
         draw_notices(app, frame);

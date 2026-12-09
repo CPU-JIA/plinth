@@ -34,7 +34,6 @@ pub(crate) struct AutoSaveWatch {
 #[derive(Default)]
 pub(in crate::app) struct SaveBatch {
     files: VecDeque<DocumentId>,
-    waiting_for: Option<DocumentId>,
     conflicts: usize,
 }
 
@@ -448,9 +447,7 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return true;
         };
-        if self.is_formatting(id)
-            || (doc.is_dirty() && (doc.path.is_none() || doc.deleted_on_disk()))
-        {
+        if doc.is_dirty() && (doc.path.is_none() || doc.deleted_on_disk()) {
             let name = doc.name().into_owned();
             self.notify(
                 NoticeKind::Warning,
@@ -1019,10 +1016,7 @@ impl App {
             return;
         };
         loop {
-            if !self.disk.saves.running.is_empty()
-                || self.overlays.alert.is_some()
-                || batch.waiting_for.is_some_and(|id| self.is_formatting(id))
-            {
+            if !self.disk.saves.running.is_empty() || self.overlays.alert.is_some() {
                 self.disk.save_all = Some(batch);
                 return;
             }
@@ -1037,7 +1031,6 @@ impl App {
             if doc.check_overwrite() {
                 batch.conflicts += 1;
             } else {
-                batch.waiting_for = Some(id);
                 self.save_by_id(id);
             }
         }
@@ -1064,15 +1057,11 @@ impl App {
         }
     }
 
-    /// 保存有路径的文档 `id`：开启了「保存时格式化」时先格式化再保存。
+    /// 保存有路径的文档 `id`。
     ///
     /// 不检查磁盘冲突，调用方已确认可以覆盖。
     pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
-        if self.prepares_on_save(id) {
-            self.format_then_save(id);
-        } else {
-            self.write_document_with(id, None, false, true);
-        }
+        self.write_document_with(id, None, false, true);
     }
 
     /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
@@ -1182,7 +1171,7 @@ impl App {
                 continue;
             }
             self.deleted_told.remove(&id);
-            if candidate && doc.can_save_quietly() && !self.is_formatting(id) {
+            if candidate && doc.can_save_quietly() {
                 self.write_document_with(id, None, true, true);
             }
         }

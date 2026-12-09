@@ -16,8 +16,6 @@ pub enum Action {
     RecentFiles,
     GoToSymbol,
     GoToLine,
-    GoToDefinition,
-    FindReferences,
     GoBack,
     GoForward,
     Settings,
@@ -212,9 +210,6 @@ pub enum Action {
     PreviousBookmark,
     ListBookmarks,
     ClearBookmarks,
-    Format,
-    FormatSelection,
-    Fix,
 
     Find,
     Replace,
@@ -362,8 +357,6 @@ impl Action {
             RecentFiles => t!("cmd-recent-files"),
             GoToSymbol => t!("cmd-go-to-symbol"),
             GoToLine => t!("cmd-go-to-line"),
-            GoToDefinition => t!("cmd-go-to-definition"),
-            FindReferences => t!("cmd-find-references"),
             GoBack => t!("cmd-go-back"),
             GoForward => t!("cmd-go-forward"),
             Settings => t!("cmd-settings"),
@@ -520,9 +513,6 @@ impl Action {
             PreviousBookmark => t!("cmd-previous-bookmark"),
             ListBookmarks => t!("cmd-list-bookmarks"),
             ClearBookmarks => t!("cmd-clear-bookmarks"),
-            Format => t!("cmd-format"),
-            FormatSelection => t!("cmd-format-selection"),
-            Fix => t!("cmd-fix"),
             Find => t!("cmd-find"),
             Replace => t!("cmd-replace"),
             FindNext => t!("cmd-find-next"),
@@ -636,8 +626,6 @@ impl Action {
             | RecentFiles
             | GoToSymbol
             | GoToLine
-            | GoToDefinition
-            | FindReferences
             | GoBack
             | GoForward
             | Settings
@@ -751,10 +739,7 @@ impl Action {
             | NextBookmark
             | PreviousBookmark
             | ListBookmarks
-            | ClearBookmarks
-            | Format
-            | FormatSelection
-            | Fix => Group::Edit,
+            | ClearBookmarks => Group::Edit,
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | ReplaceInFiles | ReplaceAllInFiles
@@ -1075,8 +1060,6 @@ pub const ACTIONS: &[Action] = {
         RecentFiles,
         GoToSymbol,
         GoToLine,
-        GoToDefinition,
-        FindReferences,
         GoBack,
         GoForward,
         ShowCommands,
@@ -1084,9 +1067,6 @@ pub const ACTIONS: &[Action] = {
         ReleaseNotes,
         KeyboardShortcuts,
         RecordKeys,
-        Format,
-        FormatSelection,
-        Fix,
         Find,
         Replace,
         FindNext,

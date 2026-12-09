@@ -246,9 +246,6 @@ pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<Men
     use MenuEntry::{Item, Separator};
 
     vec![
-        Item(GoToDefinition, true),
-        Item(FindReferences, true),
-        Separator,
         Item(AddBookmark, !bookmarked),
         Item(RemoveBookmark, bookmarked),
         Item(ListBookmarks, true),

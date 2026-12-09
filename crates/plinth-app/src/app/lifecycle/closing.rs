@@ -157,7 +157,6 @@ impl App {
     pub(crate) fn closing_pending(&self) -> bool {
         self.closing.prompt.is_some()
             || self.closing.continuation.is_some()
-            || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
     }
 
@@ -167,7 +166,6 @@ impl App {
             |p: &Option<SavePrompt>| p.as_ref().is_some_and(|p| p.request == CloseRequest::Quit);
         quits(&self.closing.prompt)
             || quits(&self.closing.continuation)
-            || quits(&self.format.then_close)
             || self.closing.confirming == Some(CloseRequest::Quit)
     }
 
@@ -187,10 +185,6 @@ impl App {
     /// 退出时先备份未保存的内容（热退出），已备份的文档不再询问。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
         if !self.finish_property_picker() {
-            return;
-        }
-        // 正在为关闭而保存或格式化时，等待其完成，不重复处理。
-        if self.format.then_close.is_some() {
             return;
         }
         // 后台在存的大文件先存完：要不要问、备份哪些，都按存完以后的样子算。
@@ -375,11 +369,6 @@ impl App {
                 self.pick(Pick::SaveAs(id));
                 return;
             }
-            if self.prepares_on_save(id) {
-                self.format.then_close = Some(prompt);
-                self.format_then_save(id);
-                return;
-            }
             if !self.save_document(id, None) {
                 return;
             }
@@ -508,7 +497,6 @@ impl App {
         let Some(index) = self.editor.index_of(id) else {
             return;
         };
-        self.cancel_format(id);
         if let Some(doc) = self.editor.close(index) {
             self.disk.loads.text_scrolls.remove(&doc.id);
             self.preview.markdown.forget(doc.id);
@@ -520,9 +508,7 @@ impl App {
     /// 直接关闭第 `index` 个标签，不询问，也不重新排版（由 [`App::remove_tabs`] 统一排版）。
     fn remove_tab(&mut self, index: usize) {
         if let Some(doc) = self.editor.documents.get(index) {
-            let id = doc.id;
             self.remember_closed(doc.path.clone(), doc.selection.head);
-            self.cancel_format(id);
         }
         self.animate_tab_close(index);
         // 不是前台窗格的标签：已经从各窗格去掉了，文档直接关掉。
@@ -571,7 +557,6 @@ impl App {
         if self.editor.documents[index].is_pending() || self.saving(id) {
             return None;
         }
-        self.cancel_format(id);
         let doc = self.editor.close_everywhere(id)?;
         self.tabs.marked.retain(|tab| *tab != id);
         self.disk.loads.text_scrolls.remove(&id);
