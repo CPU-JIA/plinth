@@ -377,8 +377,7 @@ impl App {
             .config
             .markdown_body_font
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(sanitize_custom_font_name)
         {
             Some(custom) => format!("\"{custom}\", {DEFAULT_BODY_FONT_STACK}"),
             None => DEFAULT_BODY_FONT_STACK.to_owned(),
@@ -390,13 +389,27 @@ impl App {
             .config
             .editor_font
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(sanitize_custom_font_name)
         {
             Some(custom) => format!("\"{custom}\", {DEFAULT_CODE_FONT_STACK}"),
             None => DEFAULT_CODE_FONT_STACK.to_owned(),
         }
     }
+}
+
+fn sanitize_custom_font_name(raw: &str) -> Option<String> {
+    let clean: String = raw
+        .chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '<' | '>' | '"' | '\'' | '\\' | ';' | '{' | '}' | '`' | '/' | '*'
+                )
+        })
+        .collect();
+    let trimmed = clean.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

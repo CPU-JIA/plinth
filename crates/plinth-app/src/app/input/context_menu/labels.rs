@@ -101,12 +101,31 @@ impl App {
                 MenuLabel::plain(title)
             }
             MenuCommand::ThemeCustom(index) => {
-                let title = self
+                let raw = self
                     .themes
                     .custom_by_index(index)
                     .map(|t| t.meta.name.as_str())
                     .unwrap_or_default();
-                MenuLabel::plain(title)
+                let title: String = raw
+                    .chars()
+                    .filter_map(|c| match c {
+                        '\n' | '\r' | '\t' => Some(' '),
+                        c if c.is_control()
+                            || matches!(
+                                c,
+                                '\u{061C}'
+                                    | '\u{200E}'
+                                    | '\u{200F}'
+                                    | '\u{202A}'..='\u{202E}'
+                                    | '\u{2066}'..='\u{2069}'
+                            ) =>
+                        {
+                            None
+                        }
+                        c => Some(c),
+                    })
+                    .collect();
+                MenuLabel::plain(&title)
             }
             MenuCommand::ExportPreset(index) => {
                 let title = self.export_preset_label(index);

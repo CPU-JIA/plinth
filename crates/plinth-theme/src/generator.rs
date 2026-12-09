@@ -807,16 +807,43 @@ fn normalize_font_key(name: &str) -> String {
         .collect()
 }
 
+fn toml_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\u{0008}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c <= '\u{001F}' || c == '\u{007F}' => {
+                let _ = write!(out, "\\u{:04X}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn pick_installed(candidates: &[&str], installed: &[&str]) -> Vec<String> {
     let available: HashSet<String> = installed.iter().map(|s| normalize_font_key(s)).collect();
     let mut out = Vec::new();
     for &candidate in candidates {
         let key = normalize_font_key(candidate);
-        if let Some(exact) = installed.iter().find(|f| normalize_font_key(f) == key) {
+        if let Some(exact) = installed
+            .iter()
+            .find(|f| normalize_font_key(f) == key && crate::manifest::is_safe_font_family(f))
+        {
             if !out.iter().any(|existing: &String| existing == exact) {
                 out.push((*exact).to_owned());
             }
-        } else if available.contains(&key) {
+        } else if available.contains(&key)
+            && !out.iter().any(|existing: &String| existing == candidate)
+        {
             out.push(candidate.to_owned());
         }
     }
@@ -1232,8 +1259,8 @@ impl ThemeRecipe {
 
         let mut out = String::new();
         let _ = writeln!(out, "schema_version = 1");
-        let _ = writeln!(out, "id = {id:?}");
-        let _ = writeln!(out, "name = {name:?}");
+        let _ = writeln!(out, "id = {}", toml_string(id));
+        let _ = writeln!(out, "name = {}", toml_string(name));
         let _ = writeln!(out, "version = \"0.1.0\"");
         let _ = writeln!(
             out,
@@ -1256,22 +1283,22 @@ impl ThemeRecipe {
 
         let _ = writeln!(out, "[typography]");
         if let Some(f) = &self.fonts.body_latin {
-            let _ = writeln!(out, "body_latin_font = {f:?}");
+            let _ = writeln!(out, "body_latin_font = {}", toml_string(f));
         }
         if let Some(f) = &self.fonts.body_cjk {
-            let _ = writeln!(out, "body_cjk_font = {f:?}");
+            let _ = writeln!(out, "body_cjk_font = {}", toml_string(f));
         }
         if let Some(f) = &self.fonts.heading_latin {
-            let _ = writeln!(out, "heading_latin_font = {f:?}");
+            let _ = writeln!(out, "heading_latin_font = {}", toml_string(f));
         }
         if let Some(f) = &self.fonts.heading_cjk {
-            let _ = writeln!(out, "heading_cjk_font = {f:?}");
+            let _ = writeln!(out, "heading_cjk_font = {}", toml_string(f));
         }
         if let Some(f) = &self.fonts.mono_latin {
-            let _ = writeln!(out, "mono_latin_font = {f:?}");
+            let _ = writeln!(out, "mono_latin_font = {}", toml_string(f));
         }
         if let Some(f) = &self.fonts.emphasis {
-            let _ = writeln!(out, "emphasis_font = {f:?}");
+            let _ = writeln!(out, "emphasis_font = {}", toml_string(f));
         }
         let _ = writeln!(out, "font_size = 16");
         let _ = writeln!(out, "line_height = {:.2}", r.line_height);
