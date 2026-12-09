@@ -91,6 +91,39 @@ impl Palette {
             border: self.popup_border,
         }
     }
+
+    /// 返回标签栏轨道的底色：相对 `editor_bg` 略微沉下去一层，让当前连通标签与编辑区自然浮起。
+    pub(crate) fn tab_strip_bg(&self) -> Color {
+        let diff = (self.frame_bg.r - self.editor_bg.r).abs()
+            + (self.frame_bg.g - self.editor_bg.g).abs()
+            + (self.frame_bg.b - self.editor_bg.b).abs();
+        if diff < 0.02 {
+            Color::hex(0x000000).mix(self.editor_bg, if self.dark { 0.16 } else { 0.055 })
+        } else {
+            self.frame_bg
+                .mix(self.editor_bg, if self.dark { 0.85 } else { 0.78 })
+        }
+    }
+
+    /// 返回未选中标签悬停时的胶囊底色，叠在 `tab_strip_bg` 之上。
+    pub(crate) fn tab_strip_hover(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.075 } else { 0.06 })
+    }
+
+    /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
+    pub(crate) fn tab_strip_divider(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(0.14)
+    }
 }
 
 /// 徽章文字最多占用的显示列数（显示列）。
