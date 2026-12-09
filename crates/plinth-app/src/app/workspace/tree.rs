@@ -11,14 +11,13 @@ use crate::layout::tree_row_slot_at_height;
 
 mod menu;
 
-/// 文件树中正在输入名字的那一行：新建文件或目录，或给已有的项改名。
+/// 文件树中正在输入名字的新建条目行：新建文件或目录。
 pub struct NameInput {
     /// 新建时所在的目录。
     pub dir: PathBuf,
     /// 新建的是文件还是目录。
     pub kind: EntryKind,
-    /// 绘制在文件树的第几行（从 0 起）：新建时是目标目录子树的第一行（插入的行），
-    /// 改名时是原来的那一行。
+    /// 绘制在文件树的第几行（从 0 起）：目标目录子树的第一行（插入的行）。
     pub index: usize,
     /// 这一行的缩进层级（从 0 起）。
     pub depth: usize,
@@ -26,9 +25,7 @@ pub struct NameInput {
     pub field: TextField,
     /// 上一次提交失败的原因，显示在名字右边。
     pub error: Option<String>,
-    /// 改名时为（原路径，该项是目录时是否已展开）；新建时为 `None`。
-    pub rename: Option<(PathBuf, bool)>,
-    /// 把文本或图片粘贴为新文件时要写入的内容；新建空文件、目录或改名时为 `None`。
+    /// 把文本或图片粘贴为新文件时要写入的内容；新建空文件或目录时为 `None`。
     pub contents: Option<Vec<u8>>,
 }
 
@@ -719,14 +716,8 @@ impl App {
     }
 
     /// 返回新建时插入文件树的那一行所在的槽位序号。
-    ///
-    /// 改名是在原来那一行上进行，不插入行，此时返回 `None`。
     fn inserted_row(&self) -> Option<usize> {
-        self.panels
-            .name_input
-            .as_ref()
-            .filter(|e| e.rename.is_none())
-            .map(|e| e.index)
+        self.panels.name_input.as_ref().map(|e| e.index)
     }
 
     /// 返回第 `index` 个条目绘制在第几个槽位：位于新建时插入的那一行之后的条目向下挪一格。
@@ -886,7 +877,6 @@ impl App {
             depth,
             field,
             error: None,
-            rename: None,
             contents,
         });
         self.focus = Focus::Prompt;
@@ -896,7 +886,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭文件树中输入名字的那一行，不新建也不改名。
+    /// 关闭文件树中输入名字的那一行，不新建。
     pub(in crate::app) fn close_name_input(&mut self) {
         self.panels.name_input = None;
         self.ime.field_preedit.clear();
@@ -933,17 +923,13 @@ impl App {
         (rect.bottom() > tree.y && rect.y < tree.bottom()).then_some(rect)
     }
 
-    /// 提交输入的名字（新建或改名）。
+    /// 提交输入的新建名称。
     ///
     /// 失败时输入行保留，原因显示在名字右边。
     pub(in crate::app) fn submit_name_input(&mut self) {
         let Some(entry) = self.panels.name_input.take() else {
             return;
         };
-        if entry.rename.is_some() {
-            self.submit_rename(entry);
-            return;
-        }
         let input = entry.field.text().to_owned();
 
         if input.trim().is_empty() {

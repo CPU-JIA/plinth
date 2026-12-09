@@ -236,14 +236,14 @@ fn snapshot_rename() {
 
         app.start_rename(&root.join("src/main.rs"));
         shoot(&mut app, &format!("rename-file-{tag}"));
-        app.close_name_input();
+        app.close_form_dialog();
 
         app.start_rename(&root.join("src"));
         app.edit_field(|f| {
             f.select_all();
             f.insert("Cargo.toml")
         });
-        app.submit_prompt();
+        app.submit_form_dialog();
         shoot(&mut app, &format!("rename-error-{tag}"));
     }
     let _ = std::fs::remove_dir_all(&dir);
