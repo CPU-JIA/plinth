@@ -397,8 +397,6 @@ workspace-status-selections-chars = { $count ->
     }
 workspace-status-readonly = Read-Only
 workspace-status-large-file = Large File
-workspace-status-formatting = Formatting…
-workspace-status-fixing = Fixing…
 workspace-status-saving = Saving…
 workspace-status-unsaved = Unsaved
 workspace-status-editing = Editing
@@ -491,9 +489,6 @@ workspace-reopen-tab-none = No closed tabs to reopen
 
 ## Notices and window
 
-workspace-notice-show-output = Show Output
-workspace-notice-install = How to Install
-workspace-format-output-title = Formatter Output
 workspace-font-missing-key = Couldn’t use the configured fonts { $fonts }; using the default font instead (press { $key } to open Settings)
 workspace-font-missing = Couldn’t use the configured fonts { $fonts }; using the default font instead
 workspace-font-missing-item = { $key } “{ $name }”

@@ -708,8 +708,8 @@ fn the_keys_page_lists_searches_and_records() {
     };
 
     // 按名称搜索，中文名和英文名都可以。
-    app.edit_field(|f| f.insert("格式化"));
-    assert_eq!(actions(&app), [Action::Format, Action::FormatSelection]);
+    app.edit_field(|f| f.insert("行注释"));
+    assert_eq!(actions(&app), [Action::ToggleComment]);
     // Esc 先清空搜索框，搜索框为空时才关闭设置。
     app.keys_page_stroke(Stroke {
         key: KeyCode::Escape,

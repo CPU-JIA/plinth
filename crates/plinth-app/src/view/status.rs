@@ -740,11 +740,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // 消息放不下时从中间截短；可用宽度不超过 60 逻辑像素时不显示。
     let room = left.right() - x;
 
-    let progress = app.format_in_progress().map(|task| match task {
-        plinth_editor::format::Task::Format => t!("workspace-status-formatting"),
-        plinth_editor::format::Task::Fix => t!("workspace-status-fixing"),
-    });
-    if let Some(message) = app.status.message.as_deref().or(progress)
+    if let Some(message) = app.status.message.as_deref()
         && room > 60.0
     {
         let message = ellipsize(frame, message, app.fonts.ui_small, room);

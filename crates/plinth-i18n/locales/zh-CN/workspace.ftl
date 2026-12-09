@@ -308,8 +308,6 @@ workspace-status-selections = { $count } 个选区
 workspace-status-selections-chars = { $count } 个选区（{ $chars } 个字符）
 workspace-status-readonly = 只读
 workspace-status-large-file = 大文件
-workspace-status-formatting = 正在格式化…
-workspace-status-fixing = 正在修复…
 workspace-status-saving = 保存中…
 workspace-status-unsaved = 未保存
 workspace-status-editing = 编辑中
@@ -393,9 +391,6 @@ workspace-reopen-tab-none = 无可重新打开的标签页
 
 ## 提示和窗口
 
-workspace-notice-show-output = 查看输出
-workspace-notice-install = 安装方法
-workspace-format-output-title = 格式化输出
 workspace-font-missing-key = 无法使用配置中的字体 { $fonts }，已改用默认字体（按 { $key } 打开设置）
 workspace-font-missing = 无法使用配置中的字体 { $fonts }，已改用默认字体
 workspace-font-missing-item = { $key }「{ $name }」
