@@ -102,10 +102,11 @@ jobs:
           node-version: "26.12.1"
           package-manager-cache: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust
         if: steps.guard.outputs.ready == 'true'
-        with:
-          targets: wasm32-unknown-unknown
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
 
       # Never write caches from release-tag jobs into branch scopes.
       - uses: Swatinem/rust-cache@v2
