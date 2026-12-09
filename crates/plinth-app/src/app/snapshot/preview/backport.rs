@@ -886,3 +886,79 @@ fn clearing_heading_text_keeps_heading_caret_and_line_height() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[inline(never)]
+fn clearing_first_blockquote_line_preserves_row_height() {
+    use plinth_editor::Command;
+    for (tag, source) in [
+        ("ch03-d5-root", "> line1\n> next\n"),
+        ("ch03-d5-after-intro", "Intro\n\n> line1\n> next\n"),
+    ] {
+        let (mut app, dir) = live_doc(tag, source);
+        put_caret(&mut app, "line1", true);
+        paint(&mut app);
+
+        let next_off = source.find("next").unwrap();
+        let (_, y_next_before, h_before) = app
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(next_off)
+            .unwrap();
+
+        for _ in 0.."line1".chars().count() {
+            app.run(Command::Backspace { word: false });
+            settle(&mut app);
+        }
+
+        let live_text = app
+            .editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string();
+        assert!(live_text.contains("> \n> next\n"), "{live_text:?}");
+
+        let caret_src = app.live_caret_source().unwrap();
+        let (_, y_caret_after, h_after) = app
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(caret_src)
+            .unwrap();
+        let next_after_off = live_text.find("next").unwrap();
+        let (_, y_next_after, _) = app
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(next_after_off)
+            .unwrap();
+
+        assert!(
+            (h_before - h_after).abs() < 0.5,
+            "{tag}: caret height changed before={h_before} after={h_after}"
+        );
+        assert!(
+            y_next_after > y_caret_after + h_after * 0.5,
+            "{tag}: next collapsed onto caret row: y_caret={y_caret_after} h={h_after} y_next={y_next_after}"
+        );
+        assert!(
+            (y_next_before - y_next_after).abs() < 6.0,
+            "{tag}: next jumped vertically: before={y_next_before} after={y_next_after}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
