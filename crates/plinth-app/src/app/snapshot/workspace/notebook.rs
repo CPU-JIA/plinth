@@ -55,7 +55,6 @@ fn notebook_places_icloud_badges_to_the_right_and_marks_an_opening_file() {
 #[test]
 fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     let (mut app, root) = note_app("minc-folder-arrow");
-    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
@@ -79,13 +78,15 @@ fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     }
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
 
+    // 点中目录名：在保留未保存标签的同时打开笔记库。
     let at = tree_row_center(&app, row_of(&app, "Recipes"));
     click(&mut app, at);
-    assert!(app.closing.prompt.is_some());
-    assert!(!app.library_shown());
-    app.answer_save_prompt(SaveChoice::Discard);
+    paint(&mut app);
+    assert!(app.closing.prompt.is_none());
     assert!(app.library_shown());
     assert_eq!(app.library.folder.as_ref(), Some(&folder));
+    assert_eq!(app.editor.documents.len(), 2);
+    assert!(app.editor.documents[0].is_dirty());
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
 
@@ -94,7 +95,6 @@ fn notebook_toolbar_steps_through_visited_files_and_folders() {
     use crate::app::workspace::library::LibraryTarget;
 
     let (mut app, root) = note_app("minc-path-history");
-    app.config.ui_persistent_tabs = Some(false);
     app.relayout();
     let folder = root.join("Recipes");
     let tea = folder.join("茶.md");
@@ -114,37 +114,33 @@ fn notebook_toolbar_steps_through_visited_files_and_folders() {
     app.open_path(&tea);
     app.open_path(&mint);
     paint(&mut app);
-    assert!(app.hits.crumbs.is_empty());
-    assert!(app.hits.document_title.w > 0.0);
-    let [back, forward] = app.hits.workspace_history;
-    let controls = app.caption_controls();
-    assert!(controls.contains(&back) && controls.contains(&forward));
-    let title = app.hits.document_title;
-    right_click(&mut app, (title.x + title.w / 2.0, title.y + title.h / 2.0));
+    assert_eq!(app.hits.tabs.len(), 1);
+    let tab = app.hits.tabs[0].tab;
+    right_click(&mut app, (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0));
     assert!(matches!(
         app.overlays.context_menu.as_ref().map(|menu| &menu.target),
         Some(MenuTarget::Tab(id)) if *id == app.editor.active().unwrap().id
     ));
     app.dismiss_popup();
 
-    press(&mut app, back);
+    app.step_workspace_path(false);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&tea));
-    press(&mut app, back);
+    app.step_workspace_path(false);
     assert!(app.library_shown());
     assert_eq!(app.library.folder.as_ref(), Some(&folder));
-    press(&mut app, back);
+    app.step_workspace_path(false);
     assert_eq!(app.library.folder.as_ref(), Some(&root));
     assert!(!app.can_step_workspace_path(false));
-    press(&mut app, back);
+    app.step_workspace_path(false);
     assert_eq!(app.library.folder.as_ref(), Some(&root));
-    press(&mut app, forward);
+    app.step_workspace_path(true);
     assert_eq!(app.library.folder.as_ref(), Some(&folder));
 
     std::fs::remove_file(&tea).unwrap();
-    press(&mut app, forward);
+    app.step_workspace_path(true);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
     assert!(!app.can_step_workspace_path(true));
-    press(&mut app, back);
+    app.step_workspace_path(false);
     assert_eq!(app.library.folder.as_ref(), Some(&folder));
     app.open_path(&root.join("config.txt"));
     assert!(!app.can_step_workspace_path(true));
@@ -172,7 +168,7 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
             lights + 8.0 + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0
         );
     }
-    assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 8.0);
+    assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 12.0);
     assert_eq!(nav.outline.right() + BUTTON_GAP, nav.tree_menu.x);
     assert_eq!(nav.search.right() + BUTTON_GAP, nav.outline.x);
     assert!(nav.search.x >= toggle.right() + BUTTON_GAP);
@@ -598,17 +594,15 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
 
     use_vscode_keys();
     let (mut app, root) = note_app("minc-writing-manual-save");
-    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
     paint(&mut app);
-    let title = app.hits.document_title;
+    assert_eq!(app.hits.tabs.len(), 1);
+    assert!(!app.editor.active().unwrap().is_dirty());
     app.run(Command::Insert("manual edit\n".into()));
     paint(&mut app);
-    let dirty_title = app.hits.document_title;
-    assert!(dirty_title.right() > title.right());
     if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
         shoot(&mut app, "notebook-unsaved-title");
     }
@@ -632,7 +626,6 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
             .contains("manual edit")
     );
     assert!(!app.editor.active().unwrap().is_dirty());
-    assert_eq!(app.hits.document_title, title);
     assert!(app.notice.text.is_none() && app.status.message.is_none());
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
@@ -644,7 +637,6 @@ fn notebook_saves_within_one_second_and_flushes_the_latest_edit_before_switching
     let (mut app, root) = note_app("minc-writing-autosave");
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
-    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
     app.open_path(&tea);
     let tea_id = app.editor.active().unwrap().id;
@@ -685,7 +677,6 @@ fn notebook_saves_within_one_second_and_flushes_the_latest_edit_before_switching
 #[test]
 fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
     let (mut app, root) = note_app("minc-writing-conflict");
-    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
@@ -694,17 +685,21 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
     app.run(Command::Insert("local edit\n".into()));
     std::fs::write(&tea, "An external process replaced this note.\n").unwrap();
 
-    app.open_path_then(&mint, |_| panic!("the target did not open"));
-    assert_eq!(app.editor.documents.len(), 1);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.id, tea_id);
-    assert!(doc.is_dirty());
-    assert!(doc.in_conflict());
+    // 冲突中的文档不能自动保存时保留在原标签中，新打开的文件切到旁边的标签打开，互不覆盖。
+    app.open_path(&mint);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(mint.as_path())
+    );
+    let tea_doc = app.editor.document(tea_id).unwrap();
+    assert!(tea_doc.is_dirty());
     assert_eq!(
         std::fs::read_to_string(&tea).unwrap(),
         "An external process replaced this note.\n"
     );
 
+    // 再次从文件树切换到目录：不丢失冲突中的标签。
     let recipes = root.join("Recipes");
     let row = app
         .editor
@@ -716,21 +711,19 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
     let at = tree_row_center(&app, row);
     paint(&mut app);
     click(&mut app, at);
-    assert!(!app.library_shown());
-    assert_eq!(app.editor.active().unwrap().id, tea_id);
-    assert!(app.editor.active().unwrap().is_dirty());
-    let back = app.hits.workspace_history[0];
-    press(&mut app, back);
-    assert_eq!(app.editor.active().unwrap().id, tea_id);
-    assert!(app.editor.active().unwrap().is_dirty());
-    assert!(app.can_step_workspace_path(false));
+    assert!(app.library_shown());
+    let tea_doc = app.editor.document(tea_id).unwrap();
+    assert!(tea_doc.is_dirty());
+    assert_eq!(
+        std::fs::read_to_string(&tea).unwrap(),
+        "An external process replaced this note.\n"
+    );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn notebook_switch_prompts_to_save_when_auto_save_is_off() {
     let (mut app, root) = note_app("minc-switch-confirm");
-    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
@@ -740,56 +733,43 @@ fn notebook_switch_prompts_to_save_when_auto_save_is_off() {
     let tea_id = app.editor.active().unwrap().id;
     app.run(Command::Insert("unsaved draft\n".into()));
 
+    // 自动保存关闭且当前标签有未保存修改时，切换打开其他文件不会丢失草稿。
     app.open_path(&mint);
-    assert!(app.closing.prompt.is_some());
-    assert_eq!(app.editor.active().unwrap().id, tea_id);
-    assert_eq!(std::fs::read_to_string(&tea).unwrap(), original_tea);
-
-    app.answer_save_prompt(SaveChoice::Cancel);
-    assert!(app.closing.prompt.is_none());
-    assert_eq!(app.editor.active().unwrap().id, tea_id);
-    assert!(app.editor.active().unwrap().is_dirty());
-    assert_eq!(std::fs::read_to_string(&tea).unwrap(), original_tea);
-
-    app.open_path(&mint);
-    assert!(app.closing.prompt.is_some());
-    app.answer_save_prompt(SaveChoice::Discard);
-    assert!(app.closing.prompt.is_none());
+    assert_eq!(app.editor.documents.len(), 2);
     assert_eq!(
         app.editor.active().unwrap().path.as_deref(),
         Some(mint.as_path())
     );
+    assert!(app.editor.document(tea_id).unwrap().is_dirty());
     assert_eq!(std::fs::read_to_string(&tea).unwrap(), original_tea);
 
-    app.open_path(&tea);
-    app.run(Command::Insert("confirmed edit\n".into()));
-    app.open_path(&mint);
+    // 关闭含有未保存修改的标签时提示确认：取消保留、放弃不写盘、保存则写回磁盘。
+    let tea_idx = app.editor.index_of(tea_id).unwrap();
+    app.close_tab(tea_idx);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert!(app.closing.prompt.is_none());
+    assert!(app.editor.document(tea_id).is_some());
+    assert_eq!(std::fs::read_to_string(&tea).unwrap(), original_tea);
+
+    let tea_idx = app.editor.index_of(tea_id).unwrap();
+    app.close_tab(tea_idx);
     assert!(app.closing.prompt.is_some());
     app.answer_save_prompt(SaveChoice::Save);
     app.wait_for_saves();
     assert!(app.closing.prompt.is_none());
-    assert_eq!(
-        app.editor.active().unwrap().path.as_deref(),
-        Some(mint.as_path())
-    );
+    assert!(app.editor.document(tea_id).is_none());
     assert!(
         std::fs::read_to_string(&tea)
             .unwrap()
-            .contains("confirmed edit")
+            .contains("unsaved draft")
     );
-
-    app.run(Command::Insert("mint draft\n".into()));
-    app.new_file();
-    assert!(app.closing.prompt.is_some());
-    app.answer_save_prompt(SaveChoice::Discard);
-    assert!(app.closing.prompt.is_none());
-    assert!(app.editor.active().unwrap().path.is_none());
 
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
 
 #[test]
-fn notebook_restores_only_the_active_file_from_a_clean_legacy_session() {
+fn notebook_restores_all_session_tabs_even_with_legacy_config_flag() {
     use plinth_config::{Session, Tab};
 
     let (mut app, root) = note_app("minc-writing-session");
@@ -809,14 +789,14 @@ fn notebook_restores_only_the_active_file_from_a_clean_legacy_session() {
         Some(mint.as_path())
     );
 
-    let mut overwrite = blank_app(false);
-    overwrite.panels.sidebar.legacy_chrome = false;
-    overwrite.config.ui_persistent_tabs = Some(false);
-    overwrite.state.set_session(session);
-    overwrite.open_folder_now(&root);
-    assert_eq!(overwrite.editor.documents.len(), 1);
+    let mut restored = blank_app(false);
+    restored.panels.sidebar.legacy_chrome = false;
+    restored.config.ui_persistent_tabs = Some(false);
+    restored.state.set_session(session);
+    restored.open_folder_now(&root);
+    assert_eq!(restored.editor.documents.len(), 2);
     assert_eq!(
-        overwrite.editor.active().unwrap().path.as_deref(),
+        restored.editor.active().unwrap().path.as_deref(),
         Some(mint.as_path())
     );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
@@ -982,10 +962,13 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
 }
 
 #[test]
-fn notebook_new_tab_button_restores_multi_tab_bar_and_preserves_open_tabs() {
+fn notebook_new_tab_button_opens_empty_tab_and_preserves_existing_tabs() {
+    use crate::app::PlaceholderAction;
+
     let (mut app, root) = note_app("minc-new-tab-bar");
     let mint = root.join("薄荷.md");
     let tea = root.join("Recipes/茶.md");
+    let cfg = root.join("config.txt");
     app.open_path(&mint);
     paint(&mut app);
 
@@ -994,6 +977,7 @@ fn notebook_new_tab_button_restores_multi_tab_bar_and_preserves_open_tabs() {
     assert!(new_tab.w > 0.0 && new_tab.h > 0.0);
     assert!(app.caption_controls().contains(&new_tab));
 
+    // 点击「+」打开空的「新标签页」，不会直接在磁盘新建文件，并在编辑区绘制快捷入口。
     press(&mut app, new_tab);
     paint(&mut app);
     assert_eq!(app.editor.documents.len(), 2);
@@ -1001,46 +985,55 @@ fn notebook_new_tab_button_restores_multi_tab_bar_and_preserves_open_tabs() {
     assert_eq!(app.editor.documents[0].path.as_ref(), Some(&mint));
     assert_eq!(app.editor.active, Some(1));
     assert_eq!(
+        app.editor.active().unwrap().reading,
+        Some(plinth_editor::Reading::NewTab)
+    );
+    assert!(!root.join("untitled.md").exists());
+    for action in [
+        PlaceholderAction::NewNote,
+        PlaceholderAction::OpenFile,
+        PlaceholderAction::QuickOpen,
+        PlaceholderAction::BrowseLibrary,
+    ] {
+        assert!(
+            app.hits.placeholder.iter().any(|&(_, a)| a == action),
+            "missing placeholder pill {action:?}"
+        );
+    }
+
+    // 在新标签页打开茶.md、再切换到 config.txt：均仅在当前第 2 个标签页内切换，保留第 1 个标签。
+    app.open_path(&tea);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.editor.documents[0].path.as_ref(), Some(&mint));
+    assert_eq!(app.editor.documents[1].path.as_ref(), Some(&tea));
+    assert_eq!(app.editor.active, Some(1));
+
+    app.open_path(&cfg);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.editor.documents[0].path.as_ref(), Some(&mint));
+    assert_eq!(app.editor.documents[1].path.as_ref(), Some(&cfg));
+
+    // 在新标签页上点击「新建笔记」，在当前位置创建 untitled.md 并替换该空标签页。
+    let new_tab = app.tabs.new_tab;
+    press(&mut app, new_tab);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 3);
+    let new_note_pill = app
+        .hits
+        .placeholder
+        .iter()
+        .find_map(|&(r, a)| (a == PlaceholderAction::NewNote).then_some(r))
+        .unwrap();
+    press(&mut app, new_note_pill);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 3);
+    assert_eq!(
         app.editor.active().unwrap().path.as_deref(),
         Some(plinth_editor::canonical_path(&root.join("untitled.md")).as_path())
     );
     assert!(root.join("untitled.md").exists());
-
-    // 在子目录笔记中点击「+」，在当前子目录创建新笔记；再次点击自动递增文件名。
-    app.open_path(&tea);
-    paint(&mut app);
-    let sub_new_tab = app.tabs.new_tab;
-    press(&mut app, sub_new_tab);
-    paint(&mut app);
-    let sub_untitled = root.join("Recipes/untitled.md");
-    assert_eq!(
-        app.editor.active().unwrap().path.as_deref(),
-        Some(plinth_editor::canonical_path(&sub_untitled).as_path())
-    );
-    assert!(sub_untitled.exists());
-
-    let sub_new_tab2 = app.tabs.new_tab;
-    press(&mut app, sub_new_tab2);
-    paint(&mut app);
-    let sub_untitled_2 = root.join("Recipes/untitled-2.md");
-    assert_eq!(
-        app.editor.active().unwrap().path.as_deref(),
-        Some(plinth_editor::canonical_path(&sub_untitled_2).as_path())
-    );
-    assert!(sub_untitled_2.exists());
-
-    // 浏览子目录书库卡片时点击「+」也在该子目录创建新笔记。
-    let notes_dir = root.join("Drafts");
-    std::fs::create_dir_all(&notes_dir).unwrap();
-    app.browse_library_folder(notes_dir.clone(), crate::app::Focus::Editor);
-    paint(&mut app);
-    let lib_new_tab = app.tabs.new_tab;
-    press(&mut app, lib_new_tab);
-    paint(&mut app);
-    assert_eq!(
-        app.editor.active().unwrap().path.as_deref(),
-        Some(plinth_editor::canonical_path(&notes_dir.join("untitled.md")).as_path())
-    );
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -1404,28 +1397,43 @@ fn standalone_markdown_outline_respects_the_outline_setting() {
 }
 
 #[test]
-fn auto_save_defaults_on_and_persistent_tabs_and_status_behave_as_configured() {
+fn auto_save_defaults_on_and_tabs_and_status_behave_as_configured() {
     use plinth_config::AutoSave;
 
     let (mut app, root) = note_app("minc-autosave-tabs-status");
     let mint = root.join("薄荷.md");
     let tea = root.join("Recipes/茶.md");
 
-    // Auto-Save and Multiple Tabs default ON, and Settings switches them ON <-> OFF.
+    // Auto-Save defaults ON, and Settings switches it ON <-> OFF.
     assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
     assert!(app.switch_on(crate::layout::Setting::AutoSave));
-    assert!(app.persistent_tabs());
-    assert!(app.switch_on(crate::layout::Setting::PersistentTabs));
     app.open_path(&mint);
     paint(&mut app);
     assert_eq!(app.hits.tabs.len(), 1);
+    assert!(app.tabs.new_tab.w > 0.0);
+
+    // Navigating to another file replaces the active clean tab in place.
     app.open_path(&tea);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(app.hits.tabs.len(), 1);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&tea));
+
+    // Clicking `+` opens a second empty New Tab without creating a file on disk,
+    // and opening another file switches inside that new tab while keeping tab 1 intact.
+    app.new_tab();
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(
+        app.editor.active().unwrap().reading,
+        Some(plinth_editor::Reading::NewTab)
+    );
+    app.open_path(&mint);
     paint(&mut app);
     assert_eq!(app.editor.documents.len(), 2);
     assert_eq!(app.hits.tabs.len(), 2);
-    app.new_file();
-    paint(&mut app);
-    assert_eq!(app.editor.documents.len(), 3);
+    assert_eq!(app.editor.documents[0].path.as_ref(), Some(&tea));
+    assert_eq!(app.editor.documents[1].path.as_ref(), Some(&mint));
 
     app.settings_toggle(crate::layout::Setting::AutoSave);
     assert_eq!(app.config.auto_save, Some(AutoSave::Off));
@@ -1435,22 +1443,6 @@ fn auto_save_defaults_on_and_persistent_tabs_and_status_behave_as_configured() {
     app.settings_toggle(crate::layout::Setting::AutoSave);
     assert_eq!(app.config.auto_save, Some(AutoSave::AfterDelay));
     assert!(app.switch_on(crate::layout::Setting::AutoSave));
-
-    // Turning Multiple Tabs OFF switches back to single-document overwrite mode without a top-right `+` button.
-    app.settings_toggle(crate::layout::Setting::PersistentTabs);
-    assert_eq!(app.config.ui_persistent_tabs, Some(false));
-    assert!(!app.persistent_tabs());
-    assert!(!app.switch_on(crate::layout::Setting::PersistentTabs));
-    app.open_path(&mint);
-    paint(&mut app);
-    assert_eq!(app.editor.documents.len(), 1);
-    assert!(app.hits.tabs.is_empty());
-    assert_eq!(app.tabs.new_tab, Rect::default());
-
-    app.settings_toggle(crate::layout::Setting::PersistentTabs);
-    assert!(app.persistent_tabs());
-    paint(&mut app);
-    assert_eq!(app.hits.tabs.len(), 1);
 
     // Status state reflects Editing (auto-save ON), Unsaved (auto-save OFF), and Saved notice.
     app.run(Command::Insert("hello ".into()));

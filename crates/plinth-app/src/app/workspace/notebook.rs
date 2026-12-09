@@ -91,7 +91,7 @@ impl App {
 
         let side = self.layout.sidebar;
         let bar = self.layout.sidebar_header;
-        let header = Rect::new(bar.x + 8.0, bar.y, bar.w - 16.0, 25.0);
+        let header = Rect::new(bar.x + 8.0, bar.y, (bar.w - 20.0).max(0.0), 25.0);
         let flat_list = self.sidebar_flat_list();
         let row_h = self.tree_row_height();
         let nav = &mut self.panels.sidebar.navigation;
@@ -152,7 +152,7 @@ impl App {
             (false, SidebarView::Files | SidebarView::Outline) => {
                 use crate::theme::BUTTON_GAP;
                 let toggle = self.layout.sidebar_button;
-                let x = header.right() - toggle.w;
+                let x = side.right() - 12.0 - toggle.w;
                 if self.config.outline != Some(false) && x >= toggle.right() + BUTTON_GAP {
                     nav.outline = Rect::new(x, toggle.y, toggle.w, toggle.h);
                 }

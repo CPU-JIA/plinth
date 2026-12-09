@@ -34,8 +34,9 @@ impl App {
             self.place_full_terminal(column, shown, right);
             return;
         }
-        let fits_right = column.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP >= terminal::MIN_WIDTH;
-        let fits_bottom = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP >= terminal::MIN_HEIGHT;
+        let fits_right =
+            column.w - terminal::EDITOR_MIN_WIDTH - TERMINAL_GAP >= terminal::MIN_WIDTH;
+        let fits_bottom = l.editor.h - terminal::EDITOR_MIN - TERMINAL_GAP >= terminal::MIN_HEIGHT;
         let drawn_right = match (right, fits_right, fits_bottom) {
             (true, true, _) | (false, true, false) => true,
             (true, false, true) | (false, _, true) => false,
@@ -46,16 +47,15 @@ impl App {
             }
         };
         self.terminal.drawn_right = drawn_right;
-        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
         if drawn_right {
             let l = &mut self.layout;
-            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
+            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - TERMINAL_GAP;
             let w = match self.terminal.width {
                 w if w > 0.0 => w,
                 _ => terminal::DEFAULT_WIDTH,
             };
             let w = w.clamp(terminal::MIN_WIDTH, room);
-            let shrink = ((w + ISLAND_GAP) * shown).round();
+            let shrink = ((w + TERMINAL_GAP) * shown).round();
             for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
                 rect.w = (rect.w - shrink).max(0.0);
             }
@@ -67,22 +67,27 @@ impl App {
             }
             let top = l.top_bar.y;
             let h = l.editor.bottom() - top;
-            l.terminal = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
-            l.terminal_divider = Rect::new(l.editor.right(), top, gap, h);
+            l.terminal = Rect::new(l.editor.right() + TERMINAL_GAP, top, w, h);
+            if shown >= 1.0 {
+                l.terminal_divider = Rect::new(l.editor.right() - 2.5, top, 6.0, h);
+            }
         } else {
             let l = &mut self.layout;
-            let room = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP;
+            let room = l.editor.h - terminal::EDITOR_MIN - TERMINAL_GAP;
             let h = match self.terminal.height {
                 h if h > 0.0 => h,
                 _ => terminal::DEFAULT_HEIGHT,
             };
             let h = h.clamp(terminal::MIN_HEIGHT, room);
-            let shrink = ((h + ISLAND_GAP) * shown).round();
+            let shrink = ((h + TERMINAL_GAP) * shown).round();
             for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
                 rect.h = (rect.h - shrink).max(0.0);
             }
-            l.terminal = Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h);
-            l.terminal_divider = Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap);
+            l.terminal = Rect::new(l.editor.x, l.editor.bottom() + TERMINAL_GAP, l.editor.w, h);
+            if shown >= 1.0 {
+                l.terminal_divider =
+                    Rect::new(l.editor.x, l.editor.bottom() - 2.5, l.editor.w, 6.0);
+            }
         }
         let l = &mut self.layout;
         // 最大化、还原途中：编辑区按平常的大小排好不动，面板在平常的位置和整栏之间伸缩，
@@ -109,10 +114,10 @@ impl App {
         let l = &mut self.layout;
         let slide = 1.0 - shown;
         l.terminal = if right {
-            let dx = ((column.w + ISLAND_GAP) * slide).round();
+            let dx = ((column.w + TERMINAL_GAP) * slide).round();
             Rect::new(column.x + dx, column.y, column.w, column.h)
         } else {
-            let dy = ((column.h + ISLAND_GAP) * slide).round();
+            let dy = ((column.h + TERMINAL_GAP) * slide).round();
             Rect::new(column.x, column.y + dy, column.w, column.h)
         };
         if shown < 1.0 {
@@ -131,7 +136,7 @@ impl App {
     }
 
     /// 终端面板铺满编辑区一栏的程度：0 是平常的大小，1 是铺满；最大化、还原时随时钟过渡。
-    pub(in crate::app) fn terminal_fill(&self) -> f32 {
+    pub(crate) fn terminal_fill(&self) -> f32 {
         match self.terminal.grow {
             Some(clock) if self.terminal.maximized => clock.progress(),
             Some(clock) => 1.0 - clock.progress(),

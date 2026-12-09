@@ -81,7 +81,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         blank,
     } = layout_pass::resolve_layout(app, frame, area, &parsed, prev_scroll, block_selected);
 
-    crate::frame_log::time_layout(|| laid.place(left, pad, app.live_upstream()));
+    crate::frame_log::time_layout(|| {
+        laid.place(left, pad, app.live_upstream());
+        laid.set_viewport((area.x + pad) - left, (area.right() - pad) - left);
+    });
     app.preview.markdown.height = laid.height + pad * 2.0;
     if app.markdown_live() && app.virtual_tail_active() {
         let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);

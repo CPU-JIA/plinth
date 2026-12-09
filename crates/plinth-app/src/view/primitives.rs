@@ -109,8 +109,8 @@ pub(in crate::view) fn row_color(
     hovered: bool,
 ) -> Option<Color> {
     match (selected, hovered) {
-        (true, _) if focused => Some(p.selected),
-        (true, _) => Some(p.selected_unfocused),
+        (true, _) if focused => Some(p.sidebar_selected_focused()),
+        (true, _) => Some(p.sidebar_selected()),
         (false, true) => Some(p.hover),
         (false, false) => None,
     }
@@ -180,7 +180,7 @@ pub(in crate::view) fn draw_button(
     on: bool,
 ) {
     if on {
-        frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, clip);
+        frame.rect_clipped(rect, p.sidebar_selected(), RADIUS_ROW, clip);
     }
     if hovered {
         frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);

@@ -653,11 +653,7 @@ impl App {
                 t!("terminal-close-folder-confirm-detail"),
                 t!("cmd-close-folder"),
             ),
-            CloseRequest::CloseWindow
-            | CloseRequest::Tabs(_)
-            | CloseRequest::OpenFile { .. }
-            | CloseRequest::NewFile
-            | CloseRequest::BrowseLibrary { .. } => (
+            CloseRequest::CloseWindow | CloseRequest::Tabs(_) => (
                 t!("terminal-close-window-confirm-detail"),
                 t!("cmd-close-window"),
             ),
@@ -695,7 +691,7 @@ impl App {
         } else {
             self.layout.editor.w
         };
-        width - EDITOR_MIN_WIDTH - crate::theme::ISLAND_GAP >= MIN_WIDTH
+        width - EDITOR_MIN_WIDTH - crate::theme::TERMINAL_GAP >= MIN_WIDTH
     }
 
     fn panel_clock(&mut self, duration: Duration) -> Option<Clock> {

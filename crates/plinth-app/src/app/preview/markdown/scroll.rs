@@ -67,12 +67,13 @@ impl MarkdownPreview {
         self.catch_up.pending
     }
 
-    /// 窗口横坐标 `x` 是否落在预览的内容一栏内。
-    pub(crate) fn in_content(&self, x: f32) -> bool {
+    /// 窗口坐标 `(x, y)` 是否落在预览正文栏内，或落在可横向展开的宽表格可视区域内。
+    pub(crate) fn in_content_at(&self, x: f32, y: f32) -> bool {
+        let (area_y, scroll) = (self.area.y, self.scroll());
         self.session
             .layout
             .as_ref()
-            .is_none_or(|laid| laid.in_content(x))
+            .is_none_or(|laid| laid.in_content_at(area_y, scroll, x, y))
     }
 
     /// 预览上窗口坐标 `(x, y)` 处是整份文字里的第几个字符。

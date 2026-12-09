@@ -14,6 +14,8 @@ use web_time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
+#[cfg(all(unix, not(target_os = "macos")))]
+use winit::event_loop::AsyncRequestSerial;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopClosed, EventLoopProxy};
 use winit::window::WindowId;
 
@@ -240,6 +242,13 @@ struct Asking {
     deferred: bool,
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+#[derive(Debug, Clone)]
+enum ActivationTarget {
+    Settings(WindowKey, Option<SettingsPage>),
+    Window(WindowKey),
+}
+
 /// 整个应用：所有窗口，和当前是哪个（最近获得焦点或按下鼠标的）。
 pub struct Plinth {
     /// 事件循环的代理；测试中没有事件循环，为 `None`。
@@ -264,6 +273,8 @@ pub struct Plinth {
     /// 在整个应用的套接字上等之后启动的 `plinth` 交来的目录和文件（见 `instance`）；另一个
     /// plinth 已经在等、或者不能新建窗口时没有。
     launches: Option<(Listener, AppLock)>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pending_activations: Vec<(AsyncRequestSerial, ActivationTarget)>,
 }
 
 impl Plinth {
@@ -282,6 +293,8 @@ impl Plinth {
             template,
             quitting: None,
             launches: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            pending_activations: Vec::new(),
         }
     }
 
@@ -632,12 +645,19 @@ impl Plinth {
                         self.move_tab_to_new_window(event_loop, from, id);
                     }
                     Request::OpenSettings(from, page) => {
-                        if let Some(app) = self.prepare_settings(from, page) {
-                            app.resumed(event_loop);
-                            if !app.window.hidden {
-                                app.raise();
-                            }
+                        let recreate_wayland = self.settings.as_ref().is_some_and(|slot| {
+                            slot.app.is_wayland_window() && !slot.app.window.focused
+                        });
+                        if recreate_wayland
+                            && self.request_wayland_activation(
+                                from,
+                                #[cfg(all(unix, not(target_os = "macos")))]
+                                ActivationTarget::Settings(from, page),
+                            )
+                        {
+                            continue;
                         }
+                        self.open_or_raise_settings(event_loop, from, page, None);
                     }
                     Request::SettingsReleaseNotes => {
                         if let Some(app) = self.settings_document() {
@@ -655,6 +675,20 @@ impl Plinth {
                         self.new_window(event_loop, Some(folder), None, false);
                     }
                     Request::Focus(key) => {
+                        let need_activation = self
+                            .by_key(key)
+                            .is_some_and(|app| app.is_wayland_window() && !app.window.focused);
+                        if need_activation
+                            && let Some(source) = self.active_key()
+                            && self.request_wayland_activation(
+                                source,
+                                #[cfg(all(unix, not(target_os = "macos")))]
+                                ActivationTarget::Window(key),
+                            )
+                        {
+                            self.active = Some(key);
+                            continue;
+                        }
                         if let Some(app) = self.by_key(key) {
                             app.raise();
                         }
@@ -981,11 +1015,51 @@ impl Plinth {
             });
         }
         self.settings_owner = Some(from);
+        let settings_page = page;
         let slot = self.settings.as_mut()?;
         self.menu_window = Some(slot.key);
         slot.app.set_settings_project(project);
-        slot.app.open_settings_page(page);
+        slot.app.open_settings_page(settings_page);
         Some(&mut slot.app)
+    }
+
+    fn open_or_raise_settings(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        from: WindowKey,
+        page: Option<SettingsPage>,
+        token: Option<String>,
+    ) {
+        if let Some(app) = self.prepare_settings(from, page) {
+            // Wayland 上 xdg-shell 不支持直接置顶或取消最小化，重建窗口可恢复到最上层。
+            if app.is_wayland_window() && !app.window.focused {
+                app.detach_window();
+            }
+            if let Some(token) = token {
+                app.set_activation(Some(token));
+            }
+            app.resumed(event_loop);
+            if !app.window.hidden {
+                app.raise();
+            }
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn request_wayland_activation(&mut self, from: WindowKey, target: ActivationTarget) -> bool {
+        let Some(serial) = self
+            .by_key(from)
+            .and_then(|app| app.request_wayland_activation_token())
+        else {
+            return false;
+        };
+        self.pending_activations.push((serial, target));
+        true
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    fn request_wayland_activation(&mut self, _from: WindowKey) -> bool {
+        false
     }
 
     /// 各窗口下一次要醒来的时刻里最早的一个。
@@ -1069,6 +1143,34 @@ impl ApplicationHandler<Envelope> for Plinth {
         let Some(key) = self.key_of(id) else {
             return;
         };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let WindowEvent::ActivationTokenDone { serial, token } = &event
+            && let Some(index) = self
+                .pending_activations
+                .iter()
+                .position(|(pending, _)| pending == serial)
+        {
+            let (_, target) = self.pending_activations.remove(index);
+            match target {
+                ActivationTarget::Settings(from, page) => {
+                    self.open_or_raise_settings(
+                        event_loop,
+                        from,
+                        page,
+                        Some(token.clone().into_raw()),
+                    );
+                }
+                ActivationTarget::Window(target_key) => {
+                    if let Some(app) = self.by_key(target_key) {
+                        app.set_activation(Some(token.clone().into_raw()));
+                        app.raise();
+                    }
+                    self.active = Some(target_key);
+                }
+            }
+            self.after_event(event_loop);
+            return;
+        }
         // 右键菜单可以在没有焦点的窗口上弹出，菜单项选中的结果交给当前窗口：按下鼠标的窗口
         // 也算当前窗口，菜单的结果才回到弹出它的那个窗口。
         if matches!(

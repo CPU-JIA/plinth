@@ -1,19 +1,16 @@
 //! 顶栏绘制：标签栏和新建标签按钮，由应用绘制标题栏时右端还有窗口按钮。
 
-use std::path::Path;
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use plinth_render::Stroke;
 
 use super::*;
 use crate::app::TabHit;
 
-/// Use path history in writing windows and tabs in multi-document windows.
+/// 顶栏绘制：每个窗格自己的标签栏、新建标签按钮及工具按钮，窗口最右端还有窗口按钮。
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
-        if app.writing_workspace() && !app.persistent_tabs() && app.editor.documents.len() <= 1 {
-            app.tabs = Default::default();
-            draw_workspace_history(app, frame);
-        } else {
-            draw_tabs(app, frame);
-        }
+        draw_tabs(app, frame);
         draw_focus_mode_button(app, frame);
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
@@ -23,151 +20,6 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         draw(app, frame);
     }
-}
-
-fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
-    let bar = app.layout.tabs;
-    let p = &app.palette;
-    let button_y = bar.y + (bar.h - BUTTON) / 2.0;
-
-    if app.editor.active().is_none() && !app.library_shown() {
-        return;
-    }
-    let mut x = bar.x + 4.0;
-    for (forward, direction) in [
-        (false, icons::Direction::Left),
-        (true, icons::Direction::Right),
-    ] {
-        let button = Rect::new(x, button_y, BUTTON, BUTTON);
-        let enabled = app.can_step_workspace_path(forward);
-        let hovered = enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
-        draw_button(frame, p, button, bar, hovered, false);
-        icons::chevron(
-            frame,
-            center(button),
-            8.0,
-            direction,
-            if enabled {
-                p.text_muted
-            } else {
-                p.text_dim.alpha(0.5)
-            },
-            bar,
-        );
-        app.hits.workspace_history[usize::from(forward)] = button.intersect(bar);
-        x = button.right() + BUTTON_GAP;
-    }
-
-    let Some(doc) = app.editor.active().filter(|_| !app.library_shown()) else {
-        return;
-    };
-    let raw_name = doc
-        .path
-        .as_deref()
-        .map_or_else(|| doc.name(), plinth_editor::display_name);
-    let is_md = plinth_preview::markdown::is_markdown(Path::new(raw_name.as_ref()));
-
-    // 在导航按钮与文件名胶囊之间放一条细腻的竖线，区分导航与当前文档身份。
-    let div_x = x + 3.0;
-    frame.rect_clipped(
-        Rect::new(div_x, bar.y + (bar.h - 12.0) / 2.0, 1.0, 12.0),
-        p.separator,
-        0.0,
-        bar,
-    );
-
-    let pill_x = div_x + 9.0;
-    let pill_h = 24.0;
-    let pill_y = (bar.y + (bar.h - pill_h) / 2.0).round();
-    let pad_left = if is_md { 9.0 } else { 8.0 };
-    let leading_w = if is_md {
-        pad_left
-    } else {
-        pad_left + icons::FILE_WIDTH + 6.0
-    };
-    let dirty = doc.is_dirty();
-    let dirty_space = if dirty { 10.0 } else { 0.0 };
-    let pad_right = 9.0;
-    let right_limit = bar.right() - 8.0;
-    let text_x = pill_x + leading_w;
-    let room = right_limit - text_x - dirty_space - pad_right;
-    if room <= 0.0 {
-        return;
-    }
-
-    let folder_prefix = doc
-        .path
-        .as_deref()
-        .and_then(|path| path.parent())
-        .filter(|parent| app.library_root().is_some_and(|root| *parent != root))
-        .map(plinth_editor::display_name)
-        .filter(|folder| !folder.is_empty())
-        .and_then(|folder| {
-            let prefix = format!("{folder} / ");
-            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &prefix);
-            (room - w >= 90.0).then_some((prefix, w))
-        });
-    let prefix_w = folder_prefix.as_ref().map_or(0.0, |(_, w)| *w);
-    let name_room = (room - prefix_w).max(0.0);
-
-    let (stem, ext) = if is_md
-        && let Some(dot) = raw_name.rfind('.')
-        && dot > 0
-    {
-        let (s, e) = raw_name.split_at(dot);
-        let ext_w = frame.measure(FontKind::Ui, app.fonts.ui, e);
-        if name_room > ext_w + 24.0 {
-            let stem = truncate_end(frame, s, app.fonts.ui, name_room - ext_w).into_owned();
-            (stem, Some(e))
-        } else {
-            (
-                truncate_end(frame, &raw_name, app.fonts.ui, name_room).into_owned(),
-                None,
-            )
-        }
-    } else {
-        (
-            truncate_end(frame, &raw_name, app.fonts.ui, name_room).into_owned(),
-            None,
-        )
-    };
-    let name_w = frame.measure(FontKind::Ui, app.fonts.ui, &stem)
-        + ext.map_or(0.0, |e| frame.measure(FontKind::Ui, app.fonts.ui, e));
-    let pill_w = (leading_w + prefix_w + name_w + dirty_space + pad_right)
-        .min((right_limit - pill_x).max(0.0));
-    let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
-
-    frame.rect_clipped(pill, p.group_bg, 6.0, bar);
-    let outline = icons::rounded_outline(pill.x, pill.y, pill.w, pill.h, 6.0);
-    frame.stroke(&outline, 1.0, p.border.alpha(0.75), bar);
-
-    let cy = pill.y + pill.h / 2.0;
-    if !is_md {
-        draw_file_icon(frame, p, (pill.x + pad_left, cy), &raw_name, bar);
-    }
-
-    let mut cursor_x = text_x;
-    if let Some((prefix, _)) = &folder_prefix {
-        cursor_x = ui_text_small(frame, app, cursor_x, pill, prefix, p.text_dim, bar);
-    }
-    let mut end = ui_text(frame, app, cursor_x, pill, &stem, p.text, bar);
-    if let Some(ext) = ext {
-        end = ui_text(frame, app, end, pill, ext, p.text_dim, bar);
-    }
-    if dirty {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-            if p.dark {
-                Color::hex(0x60A5FA)
-            } else {
-                Color::hex(0x3B82F6)
-            }
-        } else {
-            p.text_dim.alpha(0.55)
-        };
-        let dot = Rect::new(end + 5.0, cy - 2.75, 5.5, 5.5);
-        frame.rect_clipped(dot, dot_color, 2.75, bar);
-    }
-    app.hits.document_title = pill.intersect(bar);
 }
 
 /// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
@@ -243,7 +95,7 @@ pub(in crate::view) use crate::view::controls::list::TAB_FADE;
 const TAB_DIVIDER: f32 = 15.0;
 
 /// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
-const TAB_TOP_INSET: f32 = 6.0;
+const TAB_TOP_INSET: f32 = 4.0;
 
 /// 连通型标签顶部的圆角半径（逻辑像素）。
 const TAB_TOP_RADIUS: f32 = 9.0;
@@ -474,7 +326,14 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_opacity(opacity, |frame| {
             if ghost.active {
                 let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
-                draw_connected_tab_fill(frame, full, p.editor_bg, clip, flare_clip);
+                draw_connected_tab_fill(
+                    frame,
+                    full,
+                    p.editor_bg,
+                    p.chrome_border(),
+                    clip,
+                    flare_clip,
+                );
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
             let text_x = draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0;
@@ -635,13 +494,13 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     let hovered = enabled && app.pointer.hover == Hover::TerminalButton;
     let pressed = enabled && open;
     frame.with_opacity(opacity * dim, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, pressed);
+        draw_button(frame, p, button, app.layout.window, hovered, pressed);
         let color = if open || hovered {
             p.text
         } else {
             p.text_muted
         };
-        let clip = button.intersect(app.layout.top_bar);
+        let clip = button.intersect(app.layout.window);
         icons::terminal(frame, center(button), color, clip);
         let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
         if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
@@ -663,13 +522,13 @@ pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
     let hovered = app.pointer.hover == Hover::SettingsButton;
     let pressed = app.settings.open;
     frame.with_opacity(dim, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, pressed);
+        draw_button(frame, p, button, app.layout.window, hovered, pressed);
         let color = if pressed || hovered {
             p.text
         } else {
             p.text_muted
         };
-        let clip = button.intersect(app.layout.top_bar);
+        let clip = button.intersect(app.layout.window);
         icons::gear(frame, center(button), color, clip);
     });
 }
@@ -776,7 +635,7 @@ fn draw_tab(
     let behind = active && app.panes.drawing_background;
 
     if active {
-        draw_connected_tab_fill(frame, tab, p.editor_bg, view, flare_clip);
+        draw_connected_tab_fill(frame, tab, p.editor_bg, p.chrome_border(), view, flare_clip);
     } else if marked {
         let pill = Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0));
         frame.rect_clipped(
@@ -796,6 +655,18 @@ fn draw_tab(
     let cx = if doc.reading == Some(plinth_editor::Reading::Library) {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         super::library::home_icon(frame, c, p.accent, view);
+        icon.0 + icons::FILE_WIDTH + 7.0
+    } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
+        icons::new_file(
+            frame,
+            (icon.0 + 1.0, icon.1 - 7.5),
+            if active && !behind {
+                p.text_muted
+            } else {
+                p.text_dim
+            },
+            view,
+        );
         icon.0 + icons::FILE_WIDTH + 7.0
     } else {
         draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
@@ -844,28 +715,83 @@ fn draw_tab(
     }
 }
 
-/// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角。
+/// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，
+/// 并沿外沿纸面外侧绘制极淡 `1 px` 轮廓线，保持内部底色纯净无侵入。
 fn draw_connected_tab_fill(
     frame: &mut Frame<'_>,
     tab: Rect,
     fill: Color,
+    border: Color,
     clip: Rect,
     flare_clip: Rect,
 ) {
     frame.rect_corners(tab, fill, [TAB_TOP_RADIUS, TAB_TOP_RADIUS, 0.0, 0.0], clip);
     let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
-    if r <= 0.5 {
-        return;
+    if r > 0.5 {
+        let left_clip = Rect::new(tab.x - r, tab.bottom() - r, r, r).intersect(flare_clip);
+        if left_clip.w > 0.0 && left_clip.h > 0.0 {
+            let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
+            frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));
+            frame.stroke(
+                &[Stroke::Arc(
+                    tab.x - r,
+                    tab.bottom() - r,
+                    (r - 0.5).max(0.5),
+                    0.0,
+                    FRAC_PI_2,
+                )],
+                1.0,
+                border,
+                left_clip,
+            );
+        }
+        let right_clip = Rect::new(tab.right(), tab.bottom() - r, r, r).intersect(flare_clip);
+        if right_clip.w > 0.0 && right_clip.h > 0.0 {
+            let right_box = Rect::new(tab.right(), tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
+            frame.within(right_clip, |frame| frame.round_corners(right_box, r, fill));
+            frame.stroke(
+                &[Stroke::Arc(
+                    tab.right() + r,
+                    tab.bottom() - r,
+                    (r - 0.5).max(0.5),
+                    FRAC_PI_2,
+                    PI,
+                )],
+                1.0,
+                border,
+                right_clip,
+            );
+        }
     }
-    let left_clip = Rect::new(tab.x - r, tab.bottom() - r, r, r).intersect(flare_clip);
-    if left_clip.w > 0.0 && left_clip.h > 0.0 {
-        let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
-        frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));
-    }
-    let right_clip = Rect::new(tab.right(), tab.bottom() - r, r, r).intersect(flare_clip);
-    if right_clip.w > 0.0 && right_clip.h > 0.0 {
-        let right_box = Rect::new(tab.right(), tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
-        frame.within(right_clip, |frame| frame.round_corners(right_box, r, fill));
+
+    let top_r = TAB_TOP_RADIUS.min(tab.w * 0.5).min(tab.h * 0.5);
+    let side_bottom = (tab.bottom() - r).max(tab.y + top_r);
+    if tab.w > 2.0 * top_r && top_r > 0.5 {
+        let outline_clip = Rect::new(
+            (clip.x - 1.0).max(0.0),
+            (clip.y - 1.0).max(0.0),
+            clip.w + 2.0,
+            clip.h + 1.0,
+        );
+        let shapes = [
+            Stroke::Line(tab.x - 0.5, side_bottom, tab.x - 0.5, tab.y + top_r),
+            Stroke::Arc(tab.x + top_r, tab.y + top_r, top_r + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(tab.x + top_r, tab.y - 0.5, tab.right() - top_r, tab.y - 0.5),
+            Stroke::Arc(
+                tab.right() - top_r,
+                tab.y + top_r,
+                top_r + 0.5,
+                -FRAC_PI_2,
+                0.0,
+            ),
+            Stroke::Line(
+                tab.right() + 0.5,
+                tab.y + top_r,
+                tab.right() + 0.5,
+                side_bottom,
+            ),
+        ];
+        frame.stroke(&shapes, 1.0, border, outline_clip);
     }
 }
 

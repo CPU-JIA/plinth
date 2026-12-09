@@ -26,6 +26,7 @@ impl Prepared {
     fn item(&self) -> crate::macos::MenuItem<'_> {
         crate::macos::MenuItem {
             title: &self.label.title,
+            detail: self.label.detail.as_deref(),
             subtitle: self.label.subtitle.as_deref(),
             tooltip: self.label.tooltip.as_deref(),
             icon: self.icon.as_ref().map(|image| crate::macos::MenuIcon {
@@ -333,19 +334,9 @@ impl App {
             }
             MenuTarget::BodyFont => body_font_menu(),
             MenuTarget::CodeFont => code_font_menu(self.config.editor_font.as_deref()),
+            MenuTarget::MarkdownFontSize => markdown_font_size_menu(),
             MenuTarget::LineHeight => line_height_menu(),
-            MenuTarget::LetterSpacing => {
-                std::iter::once(MenuEntry::Item(MenuCommand::LetterSpacing(None), true))
-                    .chain(
-                        crate::layout::LETTER_SPACING_OPTIONS
-                            .iter()
-                            .enumerate()
-                            .map(|(i, _)| {
-                                MenuEntry::Item(MenuCommand::LetterSpacing(Some(i)), true)
-                            }),
-                    )
-                    .collect()
-            }
+            MenuTarget::LetterSpacing => letter_spacing_menu(),
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
             MenuTarget::Whitespace => whitespace_menu(),
@@ -556,7 +547,7 @@ impl App {
                 }
                 menu.extend([
                     MenuEntry::Separator,
-                    MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),
+                    MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                 ]);
                 menu
@@ -578,7 +569,7 @@ impl App {
                 }
                 menu.extend([
                     MenuEntry::Separator,
-                    MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),
+                    MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                 ]);
                 menu
@@ -623,10 +614,14 @@ impl App {
                 diff_menu(right)
             }
             MenuTarget::Tab(id) => {
-                let Some(index) = self.editor.index_of(*id) else {
+                let Some(index) = self
+                    .editor
+                    .index_of(*id)
+                    .filter(|&i| i < self.editor.tab_count())
+                else {
                     return;
                 };
-                let docs = &self.editor.documents;
+                let docs = self.editor.tabs();
                 let path = docs[index].path.as_deref();
                 let span = self.tab_span(*id, index);
                 let selection = self.tab_selection();
@@ -636,26 +631,14 @@ impl App {
                     1
                 };
                 let relative = path.is_some_and(|p| self.relative_path(p).is_some());
-                let mut menu = if self.writing_workspace() && docs.len() == 1 {
-                    vec![
-                        MenuEntry::Item(MenuCommand::Close, true),
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::CopyPath, path.is_some()),
-                        MenuEntry::Item(MenuCommand::CopyRelativePath, relative),
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::Reveal, path.is_some()),
-                        MenuEntry::Item(MenuCommand::RevealInTree, relative),
-                    ]
-                } else {
-                    tab_menu(
-                        span,
-                        selected,
-                        docs.len(),
-                        path.is_some(),
-                        relative,
-                        docs.iter().any(|d| !d.is_dirty()),
-                    )
-                };
+                let mut menu = tab_menu(
+                    span,
+                    selected,
+                    docs.len(),
+                    path.is_some(),
+                    relative,
+                    docs.iter().any(|d| !d.is_dirty()),
+                );
                 let doc = &docs[index];
                 if doc.can_lock() && doc.shows_text() {
                     let command = MenuCommand::ReadOnly(!doc.is_locked());
@@ -756,6 +739,7 @@ impl App {
                 | MenuTarget::DarkTheme
                 | MenuTarget::BodyFont
                 | MenuTarget::CodeFont
+                | MenuTarget::MarkdownFontSize
                 | MenuTarget::LineHeight
                 | MenuTarget::LetterSpacing
                 | MenuTarget::ContentWidth
@@ -775,6 +759,7 @@ impl App {
             MenuTarget::DarkTheme => Some(Setting::DarkTheme),
             MenuTarget::BodyFont => Some(Setting::BodyFont),
             MenuTarget::CodeFont => Some(Setting::CodeFont),
+            MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
             MenuTarget::LineHeight => Some(Setting::LineHeight),
             MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),

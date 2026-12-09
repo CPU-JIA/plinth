@@ -134,6 +134,7 @@ struct SurfacePreset {
     frame: &'static str,
     card: &'static str,
     popup: &'static str,
+    #[allow(dead_code)]
     sidebar: &'static str,
     text: &'static str,
     text_muted: &'static str,
@@ -741,19 +742,19 @@ const RHYTHM_PRESETS: [RhythmPreset; 6] = [
     RhythmPreset {
         name_zh: "舒朗长文",
         name_en: "Airy",
-        line_height: 1.8,
-        paragraph_gap: 1.2,
-        content_width: 680,
-        letter_spacing: 0.02,
+        line_height: 1.625,
+        paragraph_gap: 1.25,
+        content_width: 640,
+        letter_spacing: 0.025,
         link_underline: "hover",
         prefer_em_font: true,
     },
     RhythmPreset {
         name_zh: "均衡日常",
         name_en: "Balanced",
-        line_height: 1.65,
+        line_height: 1.5,
         paragraph_gap: 1.0,
-        content_width: 720,
+        content_width: 768,
         letter_spacing: 0.0,
         link_underline: "hover",
         prefer_em_font: false,
@@ -761,9 +762,9 @@ const RHYTHM_PRESETS: [RhythmPreset; 6] = [
     RhythmPreset {
         name_zh: "宽幅工作",
         name_en: "Wide",
-        line_height: 1.6,
-        paragraph_gap: 0.95,
-        content_width: 820,
+        line_height: 1.5,
+        paragraph_gap: 1.0,
+        content_width: 1024,
         letter_spacing: 0.0,
         link_underline: "always",
         prefer_em_font: false,
@@ -771,9 +772,9 @@ const RHYTHM_PRESETS: [RhythmPreset; 6] = [
     RhythmPreset {
         name_zh: "紧凑速记",
         name_en: "Compact",
-        line_height: 1.5,
-        paragraph_gap: 0.8,
-        content_width: 760,
+        line_height: 1.375,
+        paragraph_gap: 0.75,
+        content_width: 768,
         letter_spacing: 0.0,
         link_underline: "hover",
         prefer_em_font: false,
@@ -781,20 +782,20 @@ const RHYTHM_PRESETS: [RhythmPreset; 6] = [
     RhythmPreset {
         name_zh: "文雅书稿",
         name_en: "Literary",
-        line_height: 1.85,
+        line_height: 1.625,
         paragraph_gap: 1.25,
-        content_width: 660,
-        letter_spacing: 0.03,
+        content_width: 640,
+        letter_spacing: 0.025,
         link_underline: "none",
         prefer_em_font: true,
     },
     RhythmPreset {
         name_zh: "明晰文档",
         name_en: "Crisp",
-        line_height: 1.55,
-        paragraph_gap: 0.85,
-        content_width: 840,
-        letter_spacing: 0.01,
+        line_height: 1.5,
+        paragraph_gap: 0.75,
+        content_width: 1024,
+        letter_spacing: 0.0,
         link_underline: "always",
         prefer_em_font: false,
     },
@@ -1279,7 +1280,7 @@ impl ThemeRecipe {
         let _ = writeln!(out, "accent_fill = {:?}\n", a.accent_fill);
 
         let _ = writeln!(out, "[chrome]");
-        let _ = writeln!(out, "sidebar_bg = {:?}\n", s.sidebar);
+        let _ = writeln!(out, "sidebar_bg = {:?}\n", s.frame);
 
         let _ = writeln!(out, "[typography]");
         if let Some(f) = &self.fonts.body_latin {
@@ -1301,8 +1302,8 @@ impl ThemeRecipe {
             let _ = writeln!(out, "emphasis_font = {}", toml_string(f));
         }
         let _ = writeln!(out, "font_size = 16");
-        let _ = writeln!(out, "line_height = {:.2}", r.line_height);
-        let _ = writeln!(out, "letter_spacing = {:.2}", r.letter_spacing);
+        let _ = writeln!(out, "line_height = {:.3}", r.line_height);
+        let _ = writeln!(out, "letter_spacing = {:.3}", r.letter_spacing);
         let _ = writeln!(out, "paragraph_gap = {:.2}", r.paragraph_gap);
         let _ = writeln!(out, "content_width = {}\n", r.content_width);
 
@@ -1405,83 +1406,4 @@ impl ThemeRecipe {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::validate;
-
-    #[test]
-    fn all_color_surfaces_and_accents_pass_contrast_validation() {
-        let installed = ["Inter", "PingFang SC", "JetBrains Mono", "Kaiti SC"];
-        let fonts = font_pool(&installed);
-        for dark in [false, true] {
-            let surfaces = if dark {
-                DARK_SURFACES.len()
-            } else {
-                LIGHT_SURFACES.len()
-            };
-            let accents = if dark {
-                DARK_ACCENTS.len()
-            } else {
-                LIGHT_ACCENTS.len()
-            };
-            for s in 0..surfaces {
-                for a in 0..accents {
-                    let recipe = ThemeRecipe {
-                        dark,
-                        surface: s,
-                        accent: a,
-                        fonts: fonts[0].clone(),
-                        heading: (s + a) % HEADING_PRESETS.len(),
-                        blocks: (s * 3 + a) % BLOCK_PRESETS.len(),
-                        rhythm: (s + a * 2) % RHYTHM_PRESETS.len(),
-                        seed: (s * 16 + a) as u64,
-                    };
-                    let theme = recipe.build_theme();
-                    let report = validate(&theme);
-                    assert!(
-                        report.passed(),
-                        "dark={dark} surface={s} accent={a}: {:?}",
-                        report.errors
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn randomize_respects_locks_and_avoids_identical_repeats() {
-        let installed = [
-            "Inter",
-            "Georgia",
-            "PingFang SC",
-            "Songti SC",
-            "Kaiti SC",
-            "JetBrains Mono",
-            "Menlo",
-        ];
-        let first = randomize(1, false, &ThemeLocks::default(), None, &installed);
-        let locks = ThemeLocks {
-            color: true,
-            fonts: true,
-            headings: false,
-            blocks: false,
-            rhythm: false,
-        };
-        let second = randomize(2, false, &locks, Some(&first), &installed);
-        assert_eq!(
-            (second.surface, second.accent),
-            (first.surface, first.accent)
-        );
-        assert_eq!(second.fonts, first.fonts);
-        assert_ne!(second.heading, first.heading);
-        assert_ne!(second.blocks, first.blocks);
-        assert_ne!(second.rhythm, first.rhythm);
-    }
-
-    #[test]
-    fn empty_installed_fonts_still_builds_valid_theme() {
-        let recipe = randomize(42, true, &ThemeLocks::default(), None, &[]);
-        let theme = recipe.build_theme();
-        assert!(validate(&theme).passed());
-    }
-}
+mod tests;

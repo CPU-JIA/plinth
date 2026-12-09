@@ -33,11 +33,13 @@ pub(crate) use popup::{
 
 const NOTEBOOK_MENU_WIDTH: f32 = 268.0;
 
-/// 菜单项上显示的文字：标题、标题下方的一行小字，以及悬停提示。
+/// 菜单项上显示的文字：标题、右侧对齐的附加数值、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuLabel {
     /// 标题。
     pub title: String,
+    /// 同行右侧对齐展示的数值或说明（例如设置档位对应的具体数值）。
+    pub detail: Option<String>,
     /// 标题下方的小字。
     pub subtitle: Option<String>,
     /// 悬停提示。
@@ -49,6 +51,17 @@ impl MenuLabel {
     pub(crate) fn plain(title: &str) -> MenuLabel {
         MenuLabel {
             title: title.to_owned(),
+            detail: None,
+            subtitle: None,
+            tooltip: None,
+        }
+    }
+
+    /// 标题与同行右侧对齐数值的两栏文字。
+    pub(crate) fn with_detail(title: &str, detail: String) -> MenuLabel {
+        MenuLabel {
+            title: title.to_owned(),
+            detail: Some(detail),
             subtitle: None,
             tooltip: None,
         }
@@ -127,6 +140,8 @@ pub enum MenuCommand {
     /// 文件树里多选时：在编辑区打开选中的各个文件（目录跳过）；搜索结果里：打开这一行所在的
     /// 文件，匹配行还选中这一处。
     OpenFiles,
+    /// 在新标签页中打开文件树中的选中文件。
+    OpenInNewTab,
     /// 文件树里正好选中两个文件时：并排比较它们。
     CompareFiles,
     Close,
@@ -210,8 +225,6 @@ pub enum MenuCommand {
     DefaultShell(Option<usize>),
     /// 设置中「默认 Shell」菜单的「自定义命令…」，进入输入框。
     DefaultShellCustom,
-    /// [`TextWidth::ALL`](plinth_config::TextWidth::ALL) 中的序号（从 0 起）。
-    TextWidth(usize),
     /// 在系统文件管理器中打开自定义主题包目录。
     #[cfg(not(target_arch = "wasm32"))]
     RevealTheme,
@@ -230,13 +243,27 @@ pub enum MenuCommand {
     CodeFontDefault,
     /// 设置外观页中「代码字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
     CodeFont(usize),
+    /// 设置外观页中「字体大小」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
+    MarkdownFontSize(Option<usize>),
+    /// 设置外观页中「字体大小」菜单的「自定义…」，进入输入框。
+    MarkdownFontSizeCustom,
     /// 设置外观页中「行高」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     LineHeight(Option<usize>),
+    /// 设置外观页中「行高」菜单的「自定义…」，进入输入框。
+    LineHeightCustom,
     LetterSpacing(Option<usize>),
+    /// 设置外观页中「字间距」菜单的「自定义…」，进入输入框。
+    LetterSpacingCustom,
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
+    /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
+    ContentWidthFull,
+    /// 设置外观页中「内容宽度」菜单的「自定义…」，进入输入框。
+    ContentWidthCustom,
     /// 设置外观页中「段落间距」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ParagraphSpacing(Option<usize>),
+    /// 设置外观页中「段落间距」菜单的「自定义…」，进入输入框。
+    ParagraphSpacingCustom,
     /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
     TerminalPosition(bool),
     /// 设置中终端「标签位置」菜单的一项：`true` 为右侧，`false` 为顶部。
@@ -408,6 +435,7 @@ impl MenuCommand {
             MenuCommand::CloseRight => t!("menu-close-tabs-right"),
             MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
             MenuCommand::OpenFiles => t!("cmd-open-selected"),
+            MenuCommand::OpenInNewTab => t!("cmd-open-in-new-tab"),
             MenuCommand::CompareFiles => t!("menu-compare-selected"),
             MenuCommand::CloseSaved => t!("menu-close-saved-tabs"),
             MenuCommand::ReadOnly(true) => t!("menu-set-read-only"),
@@ -515,13 +543,21 @@ impl MenuCommand {
             | MenuCommand::ExportPreset(_) => "",
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
+            | MenuCommand::MarkdownFontSize(None)
             | MenuCommand::LineHeight(None)
             | MenuCommand::LetterSpacing(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::LineHeight(Some(_))
+            MenuCommand::MarkdownFontSizeCustom
+            | MenuCommand::LineHeightCustom
+            | MenuCommand::LetterSpacingCustom
+            | MenuCommand::ContentWidthCustom
+            | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
+            MenuCommand::MarkdownFontSize(Some(_))
+            | MenuCommand::LineHeight(Some(_))
             | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
+            | MenuCommand::ContentWidthFull
             | MenuCommand::ParagraphSpacing(Some(_)) => "",
             MenuCommand::Font(i)
             | MenuCommand::FallbackFont(i)
@@ -591,9 +627,6 @@ impl MenuCommand {
                 100 => "100%",
                 _ => t!("menu-image-original-size"),
             },
-            MenuCommand::TextWidth(i) => plinth_config::TextWidth::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::text_width_label(choice)),
             MenuCommand::OpenFolder => t!("cmd-open-folder"),
             MenuCommand::CloseFolder => t!("cmd-close-folder"),
             MenuCommand::Cut => t!("cmd-cut"),
@@ -784,6 +817,8 @@ pub enum MenuTarget {
     BodyFont,
     /// 设置外观页中的「代码字体」。
     CodeFont,
+    /// 设置外观页中的「字体大小」。
+    MarkdownFontSize,
     /// 设置外观页中的「行高」。
     LineHeight,
     LetterSpacing,

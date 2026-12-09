@@ -717,7 +717,11 @@ impl App {
             return;
         };
         if !marquee.active {
-            if self.preview.markdown.in_content(marquee.start.0) {
+            if self
+                .preview
+                .markdown
+                .in_content_at(marquee.start.0, marquee.start.1)
+            {
                 self.click_live_inner(marquee.start.0, marquee.start.1, Some(1), false);
                 self.finish_markdown_drag();
                 self.pointer.drag = Drag::None;

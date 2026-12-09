@@ -554,3 +554,4 @@ workspace-prompt-copied = Copied { $count } text files
 workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
 
 workspace-tree-modified-order = Modified Time (Newest First)
+workspace-new-tab = New tab

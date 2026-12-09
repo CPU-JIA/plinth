@@ -783,7 +783,7 @@ fn untitled_doc_renders_abs_and_data_images_and_missing_image_badge() {
     let b64_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
     let mut app = blank_app(false);
-    app.new_tab();
+    app.new_file();
     let missing = dir.join("missing.png");
     let md = format!(
         "![abs]({})\n\n![b64]({b64_png})\n\n![missing]({})\n",

@@ -58,11 +58,11 @@ impl App {
         let prev_w = self.layout.window.w;
         self.sync_sidebar_for_width(prev_w, w);
 
-        // 隐藏状态栏时留下和窗口其他三边一样的边距，卡片不贴着窗口底边。
+        // 隐藏状态栏时右栏直接贴到底边，不再保留悬浮边距。
         let status_height = if self.status_bar_shown() {
             STATUS_HEIGHT
         } else {
-            ISLAND_MARGIN
+            0.0
         };
         let rows = match (
             self.bars.find.open && self.editor.active.is_some(),
@@ -157,7 +157,7 @@ impl App {
             return;
         }
         let y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-        l.app_menu_button = Rect::new(ISLAND_MARGIN + 8.0, y, BUTTON, BUTTON);
+        l.app_menu_button = Rect::new(8.0, y, BUTTON, BUTTON);
         let left_clear = if show_sidebar {
             l.sidebar_button.x = l.app_menu_button.right() + BUTTON_GAP;
             l.sidebar_button.right() + TAB_GAP

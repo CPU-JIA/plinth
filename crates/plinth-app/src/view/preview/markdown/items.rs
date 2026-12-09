@@ -21,7 +21,17 @@ use super::decorations::{
 use super::selection;
 use crate::app::preview::markdown::laid::*;
 
-pub(super) type TableBarEntry = (usize, usize, Rect, f32);
+#[derive(Clone, Copy)]
+pub(super) struct TableBarEntry {
+    pub(super) block: usize,
+    pub(super) scroller: usize,
+    pub(super) vis_strip: Rect,
+    pub(super) strip: Rect,
+    pub(super) track: Rect,
+    pub(super) off: f32,
+    pub(super) max: f32,
+    pub(super) content_left: f32,
+}
 pub(super) type WantedImage = (PathBuf, (u32, u32));
 
 pub(super) struct BlockDrawCtx<'a> {
@@ -412,7 +422,20 @@ pub(super) fn draw_blocks(
             }
         });
         for (s, scroller) in block.scrollers().iter().enumerate() {
-            bars.push((i, s, fixed(&scroller.rect), laid.hscroll_of(i, s)));
+            let max = laid.scroller_max(scroller);
+            if max <= 0.0 {
+                continue;
+            }
+            bars.push(TableBarEntry {
+                block: i,
+                scroller: s,
+                vis_strip: fixed(&laid.scroller_visible_strip(i, s, scroller)),
+                strip: fixed(&laid.scroller_strip(scroller)),
+                track: fixed(&laid.scroller_track(scroller)),
+                off: laid.hscroll_of(i, s),
+                max,
+                content_left: left + scroller.rect.x,
+            });
         }
     }
 

@@ -19,15 +19,9 @@ fn all_pages_use_the_window_margin_by_default() {
     let check = |app: &mut App| {
         paint(app);
         assert!(app.hits.status.is_empty());
-        assert_eq!(app.layout.status.h, ISLAND_MARGIN);
-        assert_eq!(
-            app.layout.window.bottom() - app.layout.editor.bottom(),
-            ISLAND_MARGIN
-        );
-        assert_eq!(
-            app.layout.window.bottom() - app.layout.sidebar.bottom(),
-            ISLAND_MARGIN
-        );
+        assert_eq!(app.layout.status.h, 0.0);
+        assert_eq!(app.layout.editor.bottom(), app.layout.window.bottom());
+        assert_eq!(app.layout.sidebar.bottom(), app.layout.window.bottom());
     };
 
     assert!(!app.status_bar_shown());

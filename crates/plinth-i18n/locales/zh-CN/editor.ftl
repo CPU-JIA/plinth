@@ -204,3 +204,7 @@ editor-attribution-marked-edits = 已按词对比并标记 AI 改写部分
 editor-attribution-marked-human = 已将所选范围恢复为人类撰写
 editor-attribution-needs-selection = 请先选中文字或刚粘贴一段文本
 editor-attribution-paste-hint = 检测到可能来自 { $origin } 的粘贴，可在命令面板或右键「AI 归属」中标记
+editor-new-tab-new-note = 新建笔记
+editor-new-tab-open-file = 打开文件
+editor-new-tab-quick-open = 快速打开
+editor-new-tab-library = 浏览主页

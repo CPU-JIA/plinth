@@ -1006,6 +1006,14 @@ fn draw_overflow_band(
     if let Some(color) = tint {
         frame.rect_corners(rect, color, radii, clip);
     }
+    let outline = icons::rounded_outline(
+        rect.x - RADIUS_ROW,
+        rect.y + 0.5,
+        rect.w + RADIUS_ROW - 0.5,
+        rect.h - 1.0,
+        RADIUS_ROW,
+    );
+    frame.stroke(&outline, 1.0, p.chrome_border(), clip);
 
     let color = tree_entry_color(app, entry, selected);
     if let Some(view) = view.filter(|view| closing && !view.old.is_empty()) {

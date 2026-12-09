@@ -6,11 +6,12 @@
 //! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
 
 use std::borrow::Cow;
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::ops::Range;
 
 use plinth_editor::EntryKind;
 use plinth_i18n::t;
-use plinth_render::{Color, Faux, FontKind, Frame, Rect};
+use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::animation::{Card, dialog_curve, reveal};
@@ -71,15 +72,28 @@ use workspace::top_bar::{
     draw_settings_button, draw_terminal_button, draw_top_bar, draw_window_controls,
 };
 
+fn tab_strip_shown(app: &App) -> bool {
+    !app.editor.tabs().is_empty()
+}
+
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
 /// `App::declare_base` 事先向渲染器声明，使其随窗口背景色一趟绘制（见 [`Frame::base`]）。
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &app.palette);
+    let top_bg = if tab_strip_shown(app) || app.panes.card.is_some() {
+        p.tab_strip_bg()
+    } else {
+        p.editor_bg
+    };
+    let top_bar = match app.panes.card {
+        Some(card) => Rect::new(card.x, app.panes.area.y, card.w, TOP_BAR),
+        None => l.top_bar,
+    };
     [
         (l.sidebar, p.sidebar_bg),
-        (l.top_bar, p.editor_bg),
+        (top_bar, top_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
         (app.panes.card.unwrap_or(l.editor), p.editor_bg),
     ]
@@ -96,15 +110,53 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, _front: bool) {
         editor::PaneView::Diff(index) => diff::draw_diff(app, frame, index),
     }
     editor::draw_split(app, frame);
+    if app.panes.card.is_some() {
+        draw_pane_top_border(app, frame);
+    }
     preview::markdown::draw_diagram_view(app, frame);
 }
 
-/// 绘制窗格之间的分隔线；悬停或拖动时加深。
+/// 绘制单个窗格编辑区上沿的极淡 `1 px` 轮廓线，绕开该窗格当前活页标签的底部外翻反圆角接缝。
+fn draw_pane_top_border(app: &App, frame: &mut Frame<'_>) {
+    let l = &app.layout;
+    let border = app.palette.chrome_border();
+    let top_start = l.editor.x;
+    let top_y = (l.editor.y - 1.0).max(0.0);
+    let active_tab = app
+        .editor
+        .active
+        .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+        .map(|h| h.tab);
+    if let Some(tab) = active_tab {
+        let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
+        let gap_left = (tab.x - r).clamp(top_start, l.editor.right());
+        let gap_right = (tab.right() + r).clamp(top_start, l.editor.right());
+        if gap_left > top_start {
+            frame.rect(
+                Rect::new(top_start, top_y, gap_left - top_start, 1.0),
+                border,
+            );
+        }
+        if l.editor.right() > gap_right {
+            frame.rect(
+                Rect::new(gap_right, top_y, l.editor.right() - gap_right, 1.0),
+                border,
+            );
+        }
+    } else if l.editor.right() > top_start {
+        frame.rect(
+            Rect::new(top_start, top_y, l.editor.right() - top_start, 1.0),
+            border,
+        );
+    }
+}
+
+/// 绘制窗格之间的分隔线；悬停或拖动时用强调色突出。
 fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     for divider in &app.panes.dividers {
         let active = app.active_pane_divider() == Some(divider.index);
-        let color = if active { p.accent } else { p.border };
+        let color = if active { p.accent } else { p.chrome_border() };
         frame.rect(divider.line, color);
     }
 }
@@ -361,29 +413,56 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     alert::draw(app, frame);
 }
 
-/// 把侧栏、编辑区（以及终端面板）的四角改为圆角。
-///
-/// 卡片内容按直角矩形绘制，最后用窗口底色覆盖四角圆弧外侧的部分；之后绘制的浮层不受影响。
-/// `editor` 为假时不修整编辑区：终端面板正盖在它上面，它的圆角已在面板之前修整过。
+/// 修整贴边文件夹编辑区的上沿圆角与极淡 `1 px` 轮廓线，并绘制编辑器与终端之间的 `1 px` 分隔缝。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     let l = &app.layout;
-
-    if l.sidebar.right() > 0.0 {
-        round_island(app, frame, l.sidebar);
-    }
     if editor {
         round_editor_corners(app, frame);
     }
-    if l.terminal.h > 0.0 {
-        round_island(app, frame, l.terminal);
+    if l.terminal.w > 0.0 && l.terminal.h > 0.0 && app.terminal_fill() < 1.0 {
+        let border = app.palette.chrome_border();
+        if app.terminal.drawn_right {
+            frame.rect(
+                Rect::new(l.editor.right(), l.terminal.y, TERMINAL_GAP, l.terminal.h),
+                border,
+            );
+        } else {
+            frame.rect(
+                Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, TERMINAL_GAP),
+                border,
+            );
+        }
     }
 }
 
-/// 修整编辑区卡片（顶栏那一行连同下面的编辑区）的四角，见 [`draw_island_corners`]。
+/// 修整贴边编辑区纸面的左上圆角并绘制外沿极淡 `1 px` 轮廓线（绕开当前活页标签接缝）。
 fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
-    let editor = if app.panes.card.is_some() {
-        app.panes.area
+    let border = app.palette.chrome_border();
+    if let Some(sheet) = app.panes.card {
+        if sheet.x >= 1.0 {
+            frame.rect(
+                Rect::new(
+                    sheet.x - 1.0,
+                    sheet.y,
+                    1.0,
+                    (l.window.bottom() - sheet.y).max(0.0),
+                ),
+                border,
+            );
+        }
+        return;
+    }
+    let active_tab = tab_strip_shown(app)
+        .then(|| {
+            app.editor
+                .active
+                .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+                .map(|h| h.tab)
+        })
+        .flatten();
+    let sheet = if tab_strip_shown(app) {
+        l.editor
     } else {
         Rect::new(
             l.top_bar.x,
@@ -392,14 +471,76 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
             l.editor.bottom() - l.top_bar.y,
         )
     };
-    round_island(app, frame, editor);
+    let [full_tl, ..] = app.island_corners(sheet);
+    let tl = if sheet.x > 0.5 && !active_tab.is_some_and(|t| t.x - sheet.x < full_tl + 7.0) {
+        full_tl
+    } else {
+        0.0
+    };
+    round_rect_corners(frame, sheet, [tl, 0.0, 0.0, 0.0], app.palette.frame_bg);
+
+    if sheet.x >= 1.0 {
+        let left_top = sheet.y + tl;
+        frame.rect(
+            Rect::new(
+                sheet.x - 1.0,
+                left_top,
+                1.0,
+                (l.window.bottom() - left_top).max(0.0),
+            ),
+            border,
+        );
+    }
+    if tl > 0.5 {
+        let arc = Stroke::Arc(sheet.x + tl, sheet.y + tl, tl + 0.5, -PI, -FRAC_PI_2);
+        frame.stroke(
+            &[arc],
+            1.0,
+            border,
+            Rect::new(
+                (sheet.x - 1.0).max(0.0),
+                (sheet.y - 1.0).max(0.0),
+                tl + 1.0,
+                tl + 1.0,
+            ),
+        );
+    }
+
+    let top_start = sheet.x + tl;
+    let top_y = (sheet.y - 1.0).max(0.0);
+    if tab_strip_shown(app) {
+        if let Some(tab) = active_tab {
+            let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
+            let gap_left = (tab.x - r).clamp(top_start, sheet.right());
+            let gap_right = (tab.right() + r).clamp(top_start, sheet.right());
+            if gap_left > top_start {
+                frame.rect(
+                    Rect::new(top_start, top_y, gap_left - top_start, 1.0),
+                    border,
+                );
+            }
+            if sheet.right() > gap_right {
+                frame.rect(
+                    Rect::new(gap_right, top_y, sheet.right() - gap_right, 1.0),
+                    border,
+                );
+            }
+        } else if sheet.right() > top_start {
+            frame.rect(
+                Rect::new(top_start, top_y, sheet.right() - top_start, 1.0),
+                border,
+            );
+        }
+    } else if sheet.right() > top_start {
+        frame.rect(
+            Rect::new(top_start, top_y, sheet.right() - top_start, 1.0),
+            border,
+        );
+    }
 }
 
-/// 按 [`App::island_corners`] 给出的四角半径修整卡片 `rect` 的圆角；四个角半径不全相同时分
-/// 四个象限分别裁切，避免圆角较大的外角把相邻内角一并裁大。
-fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
-    let [tl, tr, br, bl] = app.island_corners(rect);
-    let bg = app.palette.frame_bg;
+/// 按指定四角半径 `[tl, tr, br, bl]` 用 `bg` 修整矩形 `rect` 的圆角。
+fn round_rect_corners(frame: &mut Frame<'_>, rect: Rect, [tl, tr, br, bl]: [f32; 4], bg: Color) {
     if tl == tr && tr == br && br == bl {
         frame.round_corners(rect, tl, bg);
         return;
