@@ -97,6 +97,9 @@ pub(crate) struct MarkdownPreview {
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
     /// [`App::holding_frame`] 保留上一帧，避免大文档切换时闪出一帧空白。
     pub(crate) first_parse_since: Option<(DocumentId, web_time::Instant)>,
+    /// 已判断过是否自动聚焦的文档及当时是否为可编辑预览：每次切入文档（或切换为可编辑预览）
+    /// 只判断一次，之后焦点移到侧栏、搜索框等处时不再被抢回编辑区。
+    pub(crate) auto_focus_seen: Option<(DocumentId, bool)>,
     /// 最近一次解析当前文档所用的时间（含拼接整段文字）；尚未解析过时为 `None`。
     ///
     /// 决定可编辑的预览是否在界面线程上解析，见 [`INLINE_PARSE`]。
@@ -282,6 +285,7 @@ impl Default for MarkdownPreview {
             parse_line_breaks: false,
             pending: None,
             first_parse_since: None,
+            auto_focus_seen: None,
             cost: None,
             scrolls: HashMap::new(),
             path_scrolls: HashMap::new(),

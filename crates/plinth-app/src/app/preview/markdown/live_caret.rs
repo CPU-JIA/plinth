@@ -538,8 +538,17 @@ impl App {
     }
 
     /// 打开或切入空白 Markdown 文档时默认聚焦到可编辑预览并点亮光标。
+    ///
+    /// 每次绘制前都会调用；同一篇文档（且可编辑状态不变）只在切入时判断一次，否则空白笔记会
+    /// 在每一帧把焦点从文件树的命名输入框、搜索框等处抢回编辑区。
     pub(in crate::app) fn auto_focus_empty_markdown(&mut self) {
-        if !self.markdown_live() {
+        let live = self.markdown_live();
+        let seen = self.editor.active().map(|doc| (doc.id, live));
+        if self.preview.markdown.auto_focus_seen == seen {
+            return;
+        }
+        self.preview.markdown.auto_focus_seen = seen;
+        if !live {
             return;
         }
         let body_start = self.property_body_start().unwrap_or(0);
