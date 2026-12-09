@@ -847,5 +847,21 @@ pub fn opening_backtick_fence_close(line: &str) -> Option<(usize, String)> {
     Some((open_end, format!("{prefix}{}", "`".repeat(n))))
 }
 
+/// Returns the byte offset (relative to `block`) for an anchor paragraph inside an empty
+/// blockquote or an explicit empty quoted body line of a callout (e.g. `> [!NOTE]\n> `).
+pub(crate) fn empty_quote_anchor(block: &str, callout: bool) -> Option<usize> {
+    if !callout {
+        return Some(block.lines().next().unwrap_or_default().len());
+    }
+    let nl = block.find('\n')?;
+    let line2 = block[nl + 1..]
+        .split('\n')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('\r');
+    let (quote, _) = margins(line2);
+    (quote > 0 && line2[quote..].trim().is_empty()).then_some(nl + 1 + line2.len())
+}
+
 #[cfg(test)]
 mod tests;

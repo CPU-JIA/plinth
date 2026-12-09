@@ -863,7 +863,7 @@ impl Cx<'_, '_> {
             RawState::Skip => {
                 return Flow::default();
             }
-            RawState::Rule => return self.raw_rule(x, y, width, out),
+            RawState::Rule => return self.raw_rule(x, y, width, env, out),
         }
         let para = self.body_para(env);
         let shift_after = (!matches!(
