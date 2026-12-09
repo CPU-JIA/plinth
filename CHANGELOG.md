@@ -1,3 +1,36 @@
+## 0.0.7 · 2026-12-09
+
+### ✨ Feature
+
+- Add Tailwind-style typography presets (font size, line height, letter spacing, content width, and paragraph spacing) with Auto (Follow Theme) and custom numeric inputs, and isolate Settings window zoom at 100% ([#146](https://github.com/DEEIX-AI/plinth/pull/146))
+- Redesign the tab bar with flush folder-style connected active tabs, Obsidian-style empty New Tab (`+`), in-place active-tab navigation, and full split-pane support in writing workspaces ([#138](https://github.com/DEEIX-AI/plinth/pull/138), [#140](https://github.com/DEEIX-AI/plinth/pull/140), [#146](https://github.com/DEEIX-AI/plinth/pull/146))
+- Default workspace Home view to a Home tab in the top tab strip and restore it when closing the last document tab ([#156](https://github.com/DEEIX-AI/plinth/issues/156))
+- Open the sidebar in Outline mode automatically when opening or dropping a Markdown file directly, and locate its recorded workspace if known ([#64](https://github.com/DEEIX-AI/plinth/issues/64))
+- Add native desktop application menus on macOS ([#81](https://github.com/DEEIX-AI/plinth/pull/81))
+- Add a modal rename dialog for files and folders and persist sidebar outline state per workspace ([#74](https://github.com/DEEIX-AI/plinth/pull/74), [#132](https://github.com/DEEIX-AI/plinth/pull/132))
+- Show live Markdown word and character statistics directly in the status bar and remove notice history ([#142](https://github.com/DEEIX-AI/plinth/pull/142))
+
+### ⚡ Optimization
+
+- Focus the default UI on core Markdown writing by gating deferred post-0.1.0 modules (terminal, AI agent/attribution, extensions, external import/Pandoc, and sync profiles) behind `experimental-modules` ([#161](https://github.com/DEEIX-AI/plinth/issues/161))
+- Remove legacy IDE go-to-definition, find-usages, external code formatter/fixer modules, and file tree hover preview cards ([#144](https://github.com/DEEIX-AI/plinth/pull/144), [#163](https://github.com/DEEIX-AI/plinth/issues/163))
+- Speed up text shaping and fallback caching, decoration rendering, and Markdown image probing and batching ([#75](https://github.com/DEEIX-AI/plinth/pull/75), [#83](https://github.com/DEEIX-AI/plinth/pull/83), [#88](https://github.com/DEEIX-AI/plinth/pull/88))
+- Smooth-scroll outline heading jumps with top padding and make the sidebar footer hover flush with the window corner ([#150](https://github.com/DEEIX-AI/plinth/issues/150), [#151](https://github.com/DEEIX-AI/plinth/issues/151))
+- Standardize Issue-First collaboration, categorized release notes, and automated website release syncing ([#141](https://github.com/DEEIX-AI/plinth/pull/141), [#148](https://github.com/DEEIX-AI/plinth/issues/148))
+
+### 🐛 Fixed
+
+- Fix wide Markdown table column overflow and add full-width horizontal table scrolling ([#54](https://github.com/DEEIX-AI/plinth/issues/54))
+- Fix Linux Wayland Settings window activation and raising when already open or minimized ([#137](https://github.com/DEEIX-AI/plinth/issues/137))
+- Remove stray top divider line on Start and Home pages when no tabs are open and flip popup menus upward when bottom space is tight ([#139](https://github.com/DEEIX-AI/plinth/pull/139), [#153](https://github.com/DEEIX-AI/plinth/issues/153))
+- Fix blank notes stealing focus from sidebar file creation and other non-editor controls ([#133](https://github.com/DEEIX-AI/plinth/issues/133), [#136](https://github.com/DEEIX-AI/plinth/pull/136))
+- Preserve single line breaks by default in Markdown preview and fix live editing selection, caret sync, list/task prefixes, callout/quote/heading empty lines, inline fences, `[TOC]` refresh, footnotes, and prose anchor clicks ([#78](https://github.com/DEEIX-AI/plinth/pull/78), [#94](https://github.com/DEEIX-AI/plinth/pull/94), [#95](https://github.com/DEEIX-AI/plinth/pull/95), [#102](https://github.com/DEEIX-AI/plinth/pull/102), [#111](https://github.com/DEEIX-AI/plinth/pull/111), [#117](https://github.com/DEEIX-AI/plinth/pull/117), [#121](https://github.com/DEEIX-AI/plinth/pull/121), [#126](https://github.com/DEEIX-AI/plinth/pull/126), [#129](https://github.com/DEEIX-AI/plinth/pull/129), [#131](https://github.com/DEEIX-AI/plinth/pull/131), [#145](https://github.com/DEEIX-AI/plinth/pull/145))
+- Fix inline `data:image/` rendering, external disk image refresh, untitled document links, and session live updates ([#87](https://github.com/DEEIX-AI/plinth/pull/87), [#105](https://github.com/DEEIX-AI/plinth/issues/105), [#106](https://github.com/DEEIX-AI/plinth/issues/106), [#107](https://github.com/DEEIX-AI/plinth/issues/107))
+- Fix Windows Focus Mode hit-testing, sidebar dragging over the image viewer, and overlay command routing ([#77](https://github.com/DEEIX-AI/plinth/pull/77), [#84](https://github.com/DEEIX-AI/plinth/pull/84), [#85](https://github.com/DEEIX-AI/plinth/pull/85))
+- Harden custom theme and HTML export escaping, import SSRF/curl boundaries, and E2EE CSPRNG nonce generation ([#79](https://github.com/DEEIX-AI/plinth/pull/79), [#82](https://github.com/DEEIX-AI/plinth/pull/82), [#147](https://github.com/DEEIX-AI/plinth/pull/147))
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.7)
+
 ## 0.0.6 · 2026-12-08
 
 ### ✨ Feature
