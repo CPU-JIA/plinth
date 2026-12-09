@@ -232,7 +232,7 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
 /// 侧栏里的输入框，见 [`field_box`]。
 fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
-    field_box(app, frame, rect, app.palette.sidebar_bg, focused, error);
+    field_box(app, frame, rect, app.palette.editor_bg, focused, error);
 }
 
 /// 绘制查找、替换、包含、排除四个输入框及其旁边的按钮，返回有焦点的输入框的光标矩形。

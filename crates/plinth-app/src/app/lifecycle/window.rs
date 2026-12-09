@@ -162,6 +162,35 @@ impl App {
         self.request_redraw();
     }
 
+    /// 当前窗口是否运行在 Wayland 后端上。
+    pub(crate) fn is_wayland_window(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.window
+                .handle
+                .as_ref()
+                .is_some_and(|window| crate::wayland::is_wayland(window))
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        {
+            false
+        }
+    }
+
+    /// 释放系统窗口句柄与渲染表面，但保留 `App` 内部界面状态（用于 Wayland 下重建设置窗口并置顶）。
+    pub(crate) fn detach_window(&mut self) {
+        if self.opening.glyphs_from.is_none() {
+            self.opening.glyphs_from = self.shared_glyphs();
+        }
+        self.window.handle = None;
+        self.frame.renderer = None;
+        self.window.focused = false;
+        self.window.hidden = false;
+        self.window.occluded = false;
+        self.ime.last_area = None;
+        self.settings.scroll_base = None;
+    }
+
     /// 记下新启动的 plinth 交来的激活令牌 `token`（见 [`crate::instance::launch_token`]），在下一次
     /// 建系统窗口或切到前台时使用一次。不使用 X11、Wayland 的平台上忽略。
     pub(crate) fn set_activation(&mut self, token: Option<String>) {

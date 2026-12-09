@@ -446,18 +446,6 @@ impl App {
 
     pub(in crate::app) fn browse_library_folder(&mut self, folder: PathBuf, focus: Focus) {
         self.remember_workspace_visit();
-        if self.writing_workspace()
-            && !self.library_shown()
-            && !self.prepare_writing_switch(
-                None,
-                Some(CloseRequest::BrowseLibrary {
-                    folder: folder.clone(),
-                    focus,
-                }),
-            )
-        {
-            return;
-        }
         if self.notebook_sidebar() && focus == Focus::Editor {
             self.reveal_path(&folder);
         }
@@ -466,15 +454,37 @@ impl App {
         if !self.library_shown() {
             let tab = self
                 .editor
-                .documents
+                .tabs()
                 .iter()
                 .position(|d| d.reading == Some(Reading::Library));
+            let old_placeholder = self
+                .editor
+                .active
+                .filter(|&i| i < self.editor.tab_count())
+                .and_then(|i| {
+                    let d = &self.editor.documents[i];
+                    (d.reading == Some(Reading::NewTab)).then_some(d.id)
+                });
             if let Some(index) = tab {
                 self.activate_tab(index);
+                if let Some(drop_id) = old_placeholder {
+                    self.discard_tab(drop_id);
+                }
             } else {
                 self.auto_save_active();
-                self.editor
+                let replaceable = self
+                    .writing_workspace()
+                    .then(|| self.replaceable_active_tab())
+                    .flatten();
+                let count = self.editor.tab_count();
+                let index = self
+                    .editor
                     .show_reading(t!("workspace-library-home"), Reading::Library);
+                if let Some((old_idx, _)) = replaceable
+                    && self.editor.tab_count() > count
+                {
+                    self.replace_preview_tab(old_idx, index);
+                }
             }
         }
         self.focus = focus;

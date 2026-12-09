@@ -307,3 +307,4 @@ cmd-markdown-toggle-task = Markdown: Toggle Task Checkboxes
 cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
 
 cmd-move-tab-to-window = Move Tab to New Window
+cmd-open-in-new-tab = Open in New Tab

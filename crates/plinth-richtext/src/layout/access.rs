@@ -60,6 +60,49 @@ impl Laid {
             })
     }
 
+    /// 返回超宽表格在全宽度可视视口下的显示/裁剪区域（内容坐标，相对于 `self.left`）。
+    pub fn scroller_strip(&self, scroller: &plinth_typeset::Scroller) -> Rect {
+        let vis_left = self.bleed_left.min(scroller.rect.x);
+        let vis_right = self.bleed_right.max(scroller.rect.right());
+        Rect::new(
+            vis_left,
+            scroller.rect.y,
+            (vis_right - vis_left).max(scroller.rect.w),
+            scroller.rect.h,
+        )
+    }
+
+    /// 返回表格当前滚动偏移 `off` 下实际可见的矩形区域（内容坐标，相对于 `self.left`）。
+    pub fn scroller_visible_strip(
+        &self,
+        block: usize,
+        s: usize,
+        scroller: &plinth_typeset::Scroller,
+    ) -> Rect {
+        let off = self.hscroll_of(block, s);
+        let strip = self.scroller_strip(scroller);
+        let left = (scroller.rect.x - off).max(strip.x);
+        let right = (scroller.rect.x + scroller.content - off).min(strip.right());
+        Rect::new(left, strip.y, (right - left).max(0.0), strip.h)
+    }
+
+    /// 返回超宽表格相对于当前可视右边界的最大横向滚动距离（逻辑像素）。
+    pub fn scroller_max(&self, scroller: &plinth_typeset::Scroller) -> f32 {
+        let vis_right = self.bleed_right.max(scroller.rect.right());
+        ((scroller.rect.x + scroller.content) - vis_right).max(0.0)
+    }
+
+    /// 返回超宽表格水平滚动条轨道区域（内容坐标：从表格初始左缘到全宽可视右缘）。
+    pub fn scroller_track(&self, scroller: &plinth_typeset::Scroller) -> Rect {
+        let vis_right = self.bleed_right.max(scroller.rect.right());
+        Rect::new(
+            scroller.rect.x,
+            scroller.rect.y,
+            (vis_right - scroller.rect.x).max(scroller.rect.w),
+            scroller.rect.h,
+        )
+    }
+
     /// 第 `block` 块第 `item` 项的横向滚动位置（逻辑像素）和所在表格的显示区域（块里的坐标）；
     /// 不在可横向滚动的表格中时为 `(0.0, None)`。
     pub fn shift(&self, block: usize, item: usize) -> (f32, Option<Rect>) {
@@ -69,7 +112,8 @@ impl Laid {
         laid.scroller_of(item).map_or((0.0, None), |s| {
             (
                 self.hscroll_of(block, s),
-                laid.scroller(s).map(|scroller| scroller.rect),
+                laid.scroller(s)
+                    .map(|scroller| self.scroller_strip(scroller)),
             )
         })
     }
@@ -80,7 +124,7 @@ impl Laid {
             .blocks
             .get(block)
             .and_then(|(_, b)| b.scroller(scroller))
-            .map_or(0.0, |s| s.max());
+            .map_or(0.0, |s| self.scroller_max(s));
         self.hscroll
             .get(&(block, scroller))
             .copied()
@@ -105,8 +149,8 @@ impl Laid {
         let Some((s, scroller)) = self.blocks[block].1.scroller_at_y(y) else {
             return;
         };
-        let rect = scroller.rect;
-        let max = scroller.max();
+        let rect = self.scroller_strip(scroller);
+        let max = self.scroller_max(scroller);
         // 光标两侧至少留出的距离（逻辑像素），与单元格的内边距相近。
         let margin = (self.key.base * 0.8125).round();
         let now = self.hscroll_of(block, s);
@@ -127,7 +171,12 @@ impl Laid {
         let i = self.tops.partition_point(|&t| t <= y).checked_sub(1)?;
         let (_, block) = self.blocks.get(i)?;
         let y = y - self.tops[i];
-        block.scroller_at(x, y).map(|(s, max)| (i, s, max))
+        block
+            .scrollers()
+            .iter()
+            .enumerate()
+            .find(|&(s, sc)| self.scroller_visible_strip(i, s, sc).contains(x, y))
+            .map(|(s, sc)| (i, s, self.scroller_max(sc)))
     }
 
     /// 返回整份文字里第 `from` 到 `to` 个字符。
@@ -238,6 +287,15 @@ impl Laid {
         let left = self.left - CONTENT_SLACK;
         let right = self.left + self.key.width + CONTENT_SLACK;
         (left..=right).contains(&x)
+    }
+
+    /// 窗口坐标 `(x, y)` 是否落在预览正文栏内，或落在已横向展开的宽表格可视区域内。
+    pub fn in_content_at(&self, area_y: f32, scroll: f32, x: f32, y: f32) -> bool {
+        if self.in_content(x) {
+            return true;
+        }
+        let (cx, cy) = (x - self.left, y - (area_y + self.pad - scroll));
+        self.scroller_at(cx, cy).is_some()
     }
 
     /// 预览上窗口坐标 `(x, y)`（逻辑像素）处是整份文字里的第几个字符。

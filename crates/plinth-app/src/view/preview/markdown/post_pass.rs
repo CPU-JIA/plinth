@@ -75,20 +75,35 @@ pub(super) fn draw_post_overlays(
     }
     // 显示滚动条的表格：鼠标所在的表格，其次是最近一次横向滚动的表格。
     let mut chosen = None;
-    for &(i, s, strip, off) in bars {
-        let Some(scroller) = laid.block_at(i).and_then(|b| b.scroller(s)) else {
+    for &entry in bars {
+        let Some(scroller) = laid
+            .block_at(entry.block)
+            .and_then(|b| b.scroller(entry.scroller))
+        else {
             continue;
         };
-        draw_table_fades(frame, p, scroller, strip, off, area);
+        draw_table_fades(
+            frame,
+            p,
+            scroller,
+            entry.strip,
+            entry.off,
+            entry.content_left,
+            area,
+        );
+        let track = entry.track.intersect(area);
+        if track.w <= 0.0 || entry.max <= 0.0 {
+            continue;
+        }
         let bar = TableBar {
-            key: (i, s),
-            track: strip.intersect(area),
-            content: scroller.content,
+            key: (entry.block, entry.scroller),
+            track,
+            content: track.w + entry.max,
         };
-        if strip.contains(mouse.0, mouse.1) {
-            chosen = Some((bar, off, true));
-        } else if chosen.is_none() && md.last_table == Some((i, s)) {
-            chosen = Some((bar, off, false));
+        if entry.vis_strip.contains(mouse.0, mouse.1) {
+            chosen = Some((bar, entry.off, true));
+        } else if chosen.is_none() && md.last_table == Some((entry.block, entry.scroller)) {
+            chosen = Some((bar, entry.off, false));
         }
     }
     let small = app.fonts.ui_small;

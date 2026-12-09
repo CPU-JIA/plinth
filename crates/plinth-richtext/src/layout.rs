@@ -69,6 +69,9 @@ pub struct Laid {
     left: f32,
     /// 上一次画的时候内容四周的留白（逻辑像素），鼠标定位用。
     pad: f32,
+    /// 超宽表格可横向滚动展开到的可视左右边界（内容坐标，相对于 `self.left`）。
+    bleed_left: f32,
+    bleed_right: f32,
     /// 比正文宽的表格的横向滚动位置（逻辑像素）：键为（顶层块序号，块中表格的序号，见
     /// [`LaidBlock::scrollers`]）。重排后按序号沿用。
     hscroll: HashMap<(usize, usize), f32>,
@@ -215,6 +218,12 @@ impl Laid {
         self.left = left;
         self.pad = pad;
         self.drawn_upstream = upstream;
+    }
+
+    /// 设置本帧编辑区可视边界（内容坐标，相对于 `self.left`），供超宽表格全宽度横向滚动。
+    pub fn set_viewport(&mut self, left_edge: f32, right_edge: f32) {
+        self.bleed_left = left_edge.min(0.0);
+        self.bleed_right = right_edge.max(self.key.width);
     }
 
     /// 内容一栏的左右边界（窗口横坐标，逻辑像素）。

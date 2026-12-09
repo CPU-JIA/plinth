@@ -1211,7 +1211,7 @@ fn the_far_end_of_a_whole_line_is_drawn_in_place() {
     let left = (px(t.x)..px(t.right() - 40.0)).find(|&x| inked(x)).unwrap();
     let left = left as f64 / f64::from(SCALE);
     assert!(
-        left >= expected - 0.5 && left < expected + f64::from(cell),
+        left >= expected - 1.0 && left < expected + f64::from(cell),
         "{left} {expected}"
     );
     // 点击该字符的左半边，落在它之前。

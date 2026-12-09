@@ -364,6 +364,31 @@ fn native_settings_fill_their_own_window_and_share_config_without_a_workspace() 
 }
 
 #[test]
+fn detach_window_preserves_settings_state_for_wayland_recreation() {
+    let (mut plinth, a, _, dir) = two_windows("settings-detach");
+    let settings = plinth.settings_for_test(a, Some(SettingsPage::Appearance));
+    settings.settings.scroll = 140.0;
+    settings.settings.search.set_text("line");
+    settings.window.focused = false;
+    settings.window.hidden = true;
+
+    settings.detach_window();
+
+    assert!(settings.window.handle.is_none());
+    assert!(!settings.window.focused);
+    assert!(!settings.window.hidden);
+    assert!(settings.settings.open);
+    assert_eq!(
+        settings.settings.selected.page(),
+        Some(SettingsPage::Appearance)
+    );
+    assert_eq!(settings.settings.scroll, 140.0);
+    assert_eq!(settings.settings.search.text(), "line");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
     let (mut plinth, a, b, dir) = two_windows("windows-config-edits");
     let path = dir.join("config.json");
@@ -730,13 +755,13 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     let sidebar = app.layout.sidebar;
     assert_eq!(app.island_corners(sidebar), [RADIUS_ISLAND; 4]);
 
-    // 启用 12 px 外圆角后：贴近窗口外缘的角收敛为同心角 `12 - 6 = 6`，内角保持 `RADIUS_ISLAND`。
+    // 启用 12 px 外圆角后：贴边侧栏的外角直接对齐 12 px 窗口圆角，内角保持 `RADIUS_ISLAND`。
     app.window.corner_radii = [12.0; 4];
     let sidebar_corners = app.island_corners(sidebar);
-    assert_eq!(sidebar_corners[0], 6.0);
+    assert_eq!(sidebar_corners[0], 12.0);
     assert_eq!(sidebar_corners[1], RADIUS_ISLAND);
     assert_eq!(sidebar_corners[2], RADIUS_ISLAND);
-    assert_eq!(sidebar_corners[3], 6.0);
+    assert_eq!(sidebar_corners[3], 12.0);
 
     let editor_card = Rect::new(
         app.layout.top_bar.x,
@@ -747,12 +772,12 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     let editor_corners = app.island_corners(editor_card);
     assert_eq!(editor_corners[0], RADIUS_ISLAND);
     assert_eq!(editor_corners[1], 6.0);
-    assert_eq!(editor_corners[2], 6.0);
+    assert_eq!(editor_corners[2], 12.0);
     assert_eq!(editor_corners[3], RADIUS_ISLAND);
 
-    // 界面缩放到 150% 时，外圆角按系统逻辑像素保持不变，内侧同心角按缩放后像素落到下限 4.0。
+    // 界面缩放到 150% 时，外圆角按系统逻辑像素折算为 12 / 1.5 = 8.0。
     app.config.ui_zoom = Some(150);
-    assert_eq!(app.island_corners(sidebar)[0], 4.0);
+    assert_eq!(app.island_corners(sidebar)[0], 8.0);
     app.config.ui_zoom = None;
 
     // 12 px 外圆角下，四角对角拖动区适度放大（(5, 5) 可命中），且不遮挡右上角关闭按钮。
@@ -816,7 +841,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
 
     // 默认隐藏状态栏。
     assert!(!main_app.status_bar_shown());
-    assert_eq!(main_app.layout.status.h, ISLAND_MARGIN);
+    assert_eq!(main_app.layout.status.h, 0.0);
 
     let main = plinth.add_detached(main_app);
     plinth.set_active(main);
@@ -871,7 +896,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
         let app = plinth.app(main);
         assert!(!app.status_bar_shown());
         paint(app);
-        assert_eq!(app.layout.status.h, ISLAND_MARGIN);
+        assert_eq!(app.layout.status.h, 0.0);
     }
 
     let _ = std::fs::remove_dir_all(&dir);

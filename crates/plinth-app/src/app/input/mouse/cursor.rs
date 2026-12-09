@@ -30,6 +30,7 @@ impl App {
             .diagram
             .as_ref()
             .is_some_and(|view| view.area.contains(x, y))
+            && !matches!(self.target_at(x, y), Target::Splitter)
         {
             return Hover::None;
         }

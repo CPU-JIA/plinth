@@ -91,8 +91,6 @@ pub struct SettingsView<'a> {
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
-    /// 外观页是否展开「编辑器字体大小」行。
-    pub custom_font_size: bool,
     /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
@@ -212,7 +210,6 @@ impl SettingsLayout {
         let &SettingsView {
             page,
             query,
-            custom_font_size,
             terminal,
             agent,
             extensions,
@@ -301,9 +298,9 @@ impl SettingsLayout {
         let mut sync_folders = SyncFoldersLayout::default();
 
         let sections = if searching {
-            search_sections(query, custom_font_size, modules)
+            search_sections(query, modules)
         } else {
-            page.sections(custom_font_size)
+            page.sections()
                 .into_iter()
                 .map(|section| (page, section))
                 .collect()
@@ -498,10 +495,9 @@ impl SettingsLayout {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
                 Some(SettingsPart::FontMenu(row.setting))
             }
-            SettingControl::Font
-            | SettingControl::Number
-            | SettingControl::Text
-            | SettingControl::Command => Some(SettingsPart::Field(row.setting)),
+            SettingControl::Font | SettingControl::Text | SettingControl::Command => {
+                Some(SettingsPart::Field(row.setting))
+            }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
             SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))

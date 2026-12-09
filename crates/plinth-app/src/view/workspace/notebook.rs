@@ -74,7 +74,7 @@ pub(super) fn draw_root_row(app: &App, frame: &mut Frame<'_>) {
         (row.h - 2.0).max(0.0),
     );
     if active {
-        frame.rect_clipped(pill, p.selection_inactive, RADIUS_ROW, clip);
+        frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, clip);
     } else if hovered {
         frame.rect_clipped(pill, p.hover, RADIUS_ROW, clip);
     }
@@ -174,7 +174,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     let tile = Rect::new(cx - 18.0, open.y - 46.0, 36.0, 36.0);
     frame.rect_clipped(tile, p.editor_bg, 8.0, clip);
     let tile_outline = icons::rounded_outline(tile.x, tile.y, tile.w, tile.h, 8.0);
-    frame.stroke(&tile_outline, 1.0, p.border, clip);
+    frame.stroke(&tile_outline, 1.0, p.chrome_border(), clip);
     icons::folder_small(frame, center(tile), p.accent, clip);
 
     let text = t!("workspace-notebook-open-folder");
@@ -193,7 +193,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         if open_hovered {
             p.accent.alpha(0.55)
         } else {
-            p.border
+            p.chrome_border()
         },
         clip,
     );

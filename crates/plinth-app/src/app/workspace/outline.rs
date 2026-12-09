@@ -507,7 +507,12 @@ impl App {
         o.pending = None;
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
-        if notebook && doc.reading == Some(plinth_editor::Reading::Library) {
+        if notebook
+            && matches!(
+                doc.reading,
+                Some(plinth_editor::Reading::Library | plinth_editor::Reading::NewTab)
+            )
+        {
             self.apply_outline(Some(id), Vec::new(), Some(OutlineEmpty::NoFile));
             return;
         }

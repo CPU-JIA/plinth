@@ -307,3 +307,4 @@ cmd-markdown-toggle-task = Markdown 切换所选任务框
 cmd-markdown-preserve-line-breaks = Markdown 切换普通换行显示
 
 cmd-move-tab-to-window = 将标签移到新窗口
+cmd-open-in-new-tab = 在新标签页中打开

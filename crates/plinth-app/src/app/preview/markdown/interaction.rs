@@ -152,7 +152,7 @@ impl App {
         self.clear_markdown_trigger();
         self.focus = crate::app::Focus::Editor;
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
-        if !self.preview.markdown.in_content(x) {
+        if !self.preview.markdown.in_content_at(x, y) {
             if self.markdown_live() {
                 self.click_live_margin(x, y);
             } else {

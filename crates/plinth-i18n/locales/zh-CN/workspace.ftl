@@ -452,3 +452,4 @@ workspace-prompt-copied = 已复制 { $count } 个文本文件
 workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达到复制上限
 
 workspace-tree-modified-order = 按修改时间从新到旧
+workspace-new-tab = 新标签页

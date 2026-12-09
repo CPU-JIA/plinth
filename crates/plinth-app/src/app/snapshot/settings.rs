@@ -270,21 +270,20 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     app.open_settings();
 
     // 从第一页走到最后一页，越过一页的末项时自动换页，到达末尾后不再移动。
-    let custom_font_size = app.config.markdown_custom_font_size.unwrap_or(false);
     let mut seen = vec![app.settings.selected];
-    for _ in 0..Setting::all(custom_font_size, app.settings_modules()).len() + 2 {
+    for _ in 0..Setting::all(app.settings_modules()).len() + 2 {
         app.settings_move(true);
         if seen.last() != Some(&app.settings.selected) {
             seen.push(app.settings.selected);
         }
     }
-    assert_eq!(seen, Setting::all(custom_font_size, app.settings_modules()));
+    assert_eq!(seen, Setting::all(app.settings_modules()));
     assert_eq!(app.settings.selected, Setting::AgentHookCommand);
     assert_eq!(app.settings_layout().page, SettingsPage::Agent);
     // 快捷键排在终端和 Agent 之前，向上走过两页后聚焦其搜索框。
     let trailing_items: usize = [SettingsPage::Terminal, SettingsPage::Agent]
         .into_iter()
-        .flat_map(|page| page.sections(custom_font_size))
+        .flat_map(|page| page.sections())
         .map(|section| section.items.len())
         .sum();
     for _ in 0..trailing_items {
@@ -376,10 +375,13 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
     click_part(&mut app, SettingsPart::Theme(ThemeChoice::Dark));
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
 
-    // 开启「使用自定义字体大小」后，点击「编辑器字体大小」进入编辑。
-    click_part(&mut app, SettingsPart::Switch(Setting::CustomFontSize));
-    assert!(app.switch_on(Setting::CustomFontSize));
+    // 点击「字体大小」弹出菜单，选择「自定义…」后进入输入框。
     click_part(&mut app, SettingsPart::Field(Setting::MarkdownFontSize));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::MarkdownFontSize)
+    ));
+    app.run_menu_command(MenuCommand::MarkdownFontSizeCustom);
     assert_eq!(app.focus, Focus::Setting);
     assert!(matches!(
         &app.settings.editing,
@@ -465,13 +467,11 @@ fn settings_pages_are_listed_on_the_left() {
     for &(_, row) in &layout.pages {
         assert!(layout.nav.contains(row.x, row.y) && row.right() <= layout.nav.right());
     }
-    let custom_font_size = app.config.markdown_custom_font_size.unwrap_or(false);
     let mut listed = Vec::new();
     for page in SettingsPage::ALL {
         let view = crate::layout::SettingsView {
             page,
             query: "",
-            custom_font_size,
             terminal: 1.0,
             agent: 1.0,
             extensions: 1.0,
@@ -501,10 +501,7 @@ fn settings_pages_are_listed_on_the_left() {
             listed.push(Setting::KeySearch);
         }
     }
-    assert_eq!(
-        listed,
-        Setting::all(custom_font_size, app.settings_modules())
-    );
+    assert_eq!(listed, Setting::all(app.settings_modules()));
 
     // 悬停在分类栏的一项上时记录该项；点击后换页，选中该页的第一项，滚动位置回到顶部。
     let (x, y) = settings_point(&app, SettingsPart::Page(SettingsPage::Editor));
@@ -952,11 +949,11 @@ fn line_numbers_and_the_status_bar_can_be_hidden() {
     assert!(app.layout.text.w > text);
     paint(&mut app);
 
-    // 状态栏：底部只留下边距，卡片变高，点不到状态栏上的项。
+    // 状态栏：隐藏后高度归零，编辑区贴到底边，点不到状态栏上的项。
     assert!(app.status_bar_shown());
     assert!(app.run_action(crate::keymap::Action::ToggleStatusBar));
     assert_eq!(app.config.status_bar, Some(false));
-    assert_eq!(app.layout.status.h, crate::theme::ISLAND_MARGIN);
+    assert_eq!(app.layout.status.h, 0.0);
     assert!(app.layout.editor.bottom() > editor_bottom);
     paint(&mut app);
     assert!(app.hits.status.is_empty());
@@ -1134,11 +1131,11 @@ fn experimental_agent_switch_controls_agent_page_and_search() {
     };
     assert!(!has_agent_page(&app));
     assert!(
-        !crate::layout::Setting::found("cli", false, app.settings_modules())
+        !crate::layout::Setting::found("cli", app.settings_modules())
             .contains(&Setting::AttributionEnabled)
     );
     assert!(
-        !crate::layout::Setting::found("attribution", false, app.settings_modules())
+        !crate::layout::Setting::found("attribution", app.settings_modules())
             .contains(&Setting::AttributionEnabled)
     );
     app.settings_show_page(SettingsPage::Agent);
@@ -1148,7 +1145,7 @@ fn experimental_agent_switch_controls_agent_page_and_search() {
     assert!(app.agent_enabled());
     assert!(has_agent_page(&app));
     assert!(
-        crate::layout::Setting::found("attribution", false, app.settings_modules())
+        crate::layout::Setting::found("attribution", app.settings_modules())
             .contains(&Setting::AttributionEnabled)
     );
     app.settings_show_page(SettingsPage::Agent);

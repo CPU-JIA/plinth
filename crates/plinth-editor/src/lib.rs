@@ -363,6 +363,14 @@ impl Editor {
         self.insert_tab(Document::reading(id, title, reading))
     }
 
+    /// 新建一个空标签页并切换到该标签，由界面绘制快捷操作入口。
+    pub fn new_empty_tab(&mut self, title: &str) -> usize {
+        let id = self.allocate_id();
+        let index = self.insert_tab(Document::reading(id, title, Reading::NewTab));
+        self.active = Some(index);
+        index
+    }
+
     /// 把阅读标签 `id` 的内容换成 `reading`，标题不变，不切换标签；返回是否有这个标签。
     ///
     /// 用于后台取回的内容到达时：标签在此期间已经关闭时不再打开。

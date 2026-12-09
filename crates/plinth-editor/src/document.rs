@@ -164,6 +164,8 @@ impl TableView {
 pub enum Reading {
     /// 由界面绘制的笔记库主页，不对应磁盘上的文件。
     Library,
+    /// 用户主动打开的空标签页（尚未选择文档），由界面绘制快捷操作入口。
+    NewTab,
     /// 正在取回。
     Loading,
     /// 已取回的 Markdown 原文，排版后显示。

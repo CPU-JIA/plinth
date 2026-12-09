@@ -553,11 +553,11 @@ fn legacy_status_entries(
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
     let bar = app.layout.status;
-    frame.rect(bar, p.frame_bg);
-    // 隐藏时只剩窗口底边的边距，没有可以点击的项。
     if !app.status_bar_shown() {
         return;
     }
+    frame.rect(bar, p.editor_bg);
+    frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。
     let animate = app.animate_status();
     let mut motion = std::mem::take(&mut app.status.motion);
@@ -718,7 +718,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             let icon_w = if locked { 13.0 } else { 0.0 };
             let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text) + icon_w + 16.0;
             let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
-            frame.rounded(chip, p.selected_inactive, chip.h / 2.0);
+            frame.rounded(chip, p.sidebar_selected(), chip.h / 2.0);
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);

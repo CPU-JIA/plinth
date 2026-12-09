@@ -80,11 +80,11 @@ impl SettingsPage {
     }
 
     /// 返回这一页的各组设置项，组内的项从上到下排列。
-    pub fn sections(self, custom_font_size: bool) -> Vec<Section> {
-        self.sections_for_platform(custom_font_size, cfg!(target_os = "macos"))
+    pub fn sections(self) -> Vec<Section> {
+        self.sections_for_platform(cfg!(target_os = "macos"))
     }
 
-    pub(crate) fn sections_for_platform(self, custom_font_size: bool, macos: bool) -> Vec<Section> {
+    pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
         let group = |title, items| Section {
             title: Some(title),
             items,
@@ -125,14 +125,11 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Appearance => {
-                let mut fonts = vec![
+                let fonts = vec![
                     Setting::BodyFont,
                     Setting::CodeFont,
-                    Setting::CustomFontSize,
+                    Setting::MarkdownFontSize,
                 ];
-                if custom_font_size {
-                    fonts.push(Setting::MarkdownFontSize);
-                }
                 vec![
                     Section {
                         title: Some(t!("settings-section-theme")),
@@ -211,7 +208,6 @@ impl SettingsPage {
                     group(
                         t!("settings-section-folders-tabs"),
                         vec![
-                            Setting::PersistentTabs,
                             Setting::OpenFolder,
                             Setting::DropFolder,
                             Setting::PreviewOnClick,
@@ -336,17 +332,13 @@ impl SettingsPage {
     pub fn first(self) -> Setting {
         match self {
             SettingsPage::Keys => Setting::KeySearch,
-            page => page.sections(false)[0].items[0],
+            page => page.sections()[0].items[0],
         }
     }
 }
 
 /// Search page names, section names, labels and descriptions in display order.
-pub fn search_sections(
-    query: &str,
-    custom_font_size: bool,
-    modules: Modules,
-) -> Vec<(SettingsPage, Section)> {
+pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Section)> {
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let mut found = Vec::new();
@@ -358,7 +350,7 @@ pub fn search_sections(
                 items: vec![Setting::KeySearch],
             }]
         } else {
-            page.sections(custom_font_size)
+            page.sections()
         };
         for mut section in sections {
             let group_name = section.title.unwrap_or_default().to_lowercase();

@@ -25,41 +25,192 @@ pub(crate) fn open_folder_label(choice: Option<bool>) -> &'static str {
     }
 }
 
-/// 外观页「行高」的可选预设值（倍数）。
-pub const LINE_HEIGHT_OPTIONS: [f32; 6] = [1.4, 1.5, 1.6, 1.7, 1.8, 2.0];
-/// Markdown 正文的附加字间距（em）。
-pub const LETTER_SPACING_OPTIONS: [f32; 8] = [-0.05, -0.02, 0.0, 0.02, 0.04, 0.08, 0.12, 0.2];
+/// 外观页「字体大小」的可选预设值（Tailwind v3 档位，逻辑像素）。
+pub const FONT_SIZE_OPTIONS: [f32; 6] = [12.0, 14.0, 16.0, 18.0, 20.0, 24.0];
+/// 外观页「行高」的可选预设值（Tailwind v3 `leading-*` 档位倍数）。
+pub const LINE_HEIGHT_OPTIONS: [f32; 6] = [1.0, 1.25, 1.375, 1.5, 1.625, 2.0];
+/// Markdown 正文的附加字间距（Tailwind v3 `tracking-*` 档位，em）。
+pub const LETTER_SPACING_OPTIONS: [f32; 6] = [-0.05, -0.025, 0.0, 0.025, 0.05, 0.1];
+/// 外观页「内容宽度」的可选预设值（Tailwind v3 `container` 档位，逻辑像素）。
+pub const CONTENT_WIDTH_OPTIONS: [u16; 5] = [640, 768, 1024, 1280, 1536];
+/// 外观页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
+pub const PARAGRAPH_SPACING_OPTIONS: [f32; 6] = [0.0, 0.5, 0.75, 1.0, 1.25, 1.5];
+
+const FONT_SIZE_TIER_LABELS: [Label; 6] = [
+    || t!("settings-font-size-xs"),
+    || t!("settings-font-size-sm"),
+    || t!("settings-font-size-base"),
+    || t!("settings-font-size-lg"),
+    || t!("settings-font-size-xl"),
+    || t!("settings-font-size-2xl"),
+];
+const LINE_HEIGHT_TIER_LABELS: [Label; 6] = [
+    || t!("settings-line-height-none"),
+    || t!("settings-line-height-tight"),
+    || t!("settings-line-height-snug"),
+    || t!("settings-line-height-normal"),
+    || t!("settings-line-height-relaxed"),
+    || t!("settings-line-height-loose"),
+];
+const LETTER_SPACING_TIER_LABELS: [Label; 6] = [
+    || t!("settings-letter-spacing-tighter"),
+    || t!("settings-letter-spacing-tight"),
+    || t!("settings-letter-spacing-normal"),
+    || t!("settings-letter-spacing-wide"),
+    || t!("settings-letter-spacing-wider"),
+    || t!("settings-letter-spacing-widest"),
+];
+const CONTENT_WIDTH_TIER_LABELS: [Label; 5] = [
+    || t!("settings-content-width-sm"),
+    || t!("settings-content-width-md"),
+    || t!("settings-content-width-lg"),
+    || t!("settings-content-width-xl"),
+    || t!("settings-content-width-2xl"),
+];
+const PARAGRAPH_SPACING_TIER_LABELS: [Label; 6] = [
+    || t!("settings-paragraph-spacing-none"),
+    || t!("settings-paragraph-spacing-tight"),
+    || t!("settings-paragraph-spacing-snug"),
+    || t!("settings-paragraph-spacing-normal"),
+    || t!("settings-paragraph-spacing-relaxed"),
+    || t!("settings-paragraph-spacing-loose"),
+];
+
+fn match_f32_preset(options: &[f32], value: f32, eps: f32) -> Option<usize> {
+    options.iter().position(|&opt| (opt - value).abs() < eps)
+}
+
+fn format_font_size_value(px: f32) -> String {
+    format!("{} px", format_number(px))
+}
+
+fn format_letter_spacing_value(value: f32) -> String {
+    if value.abs() < 0.0005 {
+        "0 em".to_owned()
+    } else {
+        let sign = if value > 0.0 { "+" } else { "" };
+        format!("{sign}{} em", format_number(value))
+    }
+}
+
+fn format_content_width_value(px: u16) -> String {
+    format!("{px} px")
+}
+
+fn format_paragraph_spacing_value(em: f32) -> String {
+    format!("{} em", format_number(em))
+}
+
+/// 返回「字体大小」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
+pub fn font_size_option_parts(index: usize) -> Option<(&'static str, String)> {
+    let &px = FONT_SIZE_OPTIONS.get(index)?;
+    Some((FONT_SIZE_TIER_LABELS[index](), format_font_size_value(px)))
+}
+
+/// 返回「行高」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
+pub fn line_height_option_parts(index: usize) -> Option<(&'static str, String)> {
+    let &v = LINE_HEIGHT_OPTIONS.get(index)?;
+    Some((LINE_HEIGHT_TIER_LABELS[index](), format_number(v)))
+}
+
+/// 返回「字间距」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
+pub fn letter_spacing_option_parts(index: usize) -> Option<(&'static str, String)> {
+    let &value = LETTER_SPACING_OPTIONS.get(index)?;
+    Some((
+        LETTER_SPACING_TIER_LABELS[index](),
+        format_letter_spacing_value(value),
+    ))
+}
+
+/// 返回「内容宽度」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
+pub fn content_width_option_parts(index: usize) -> Option<(&'static str, String)> {
+    let &px = CONTENT_WIDTH_OPTIONS.get(index)?;
+    Some((
+        CONTENT_WIDTH_TIER_LABELS[index](),
+        format_content_width_value(px),
+    ))
+}
+
+/// 返回「内容宽度」全宽档位的（档位名, 数值）文本对，用于菜单对齐分列显示。
+pub fn content_width_full_parts() -> (&'static str, String) {
+    (t!("settings-content-width-full"), "100%".to_owned())
+}
+
+/// 返回「段落间距」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
+pub fn paragraph_spacing_option_parts(index: usize) -> Option<(&'static str, String)> {
+    let &em = PARAGRAPH_SPACING_OPTIONS.get(index)?;
+    Some((
+        PARAGRAPH_SPACING_TIER_LABELS[index](),
+        format_paragraph_spacing_value(em),
+    ))
+}
+
+/// 格式化字体大小选项的显示文本。
+pub fn font_size_label(value: Option<f32>) -> String {
+    match value {
+        None => t!("settings-follow-theme").to_owned(),
+        Some(px) => {
+            let formatted = format_font_size_value(px);
+            match match_f32_preset(&FONT_SIZE_OPTIONS, px, 0.05) {
+                Some(i) => format!("{} ({formatted})", FONT_SIZE_TIER_LABELS[i]()),
+                None => formatted,
+            }
+        }
+    }
+}
 
 /// 格式化字间距选项的显示文本。
 pub fn letter_spacing_label(value: Option<f32>) -> String {
     match value {
         None => t!("settings-follow-theme").to_owned(),
-        Some(value) if value.abs() < 0.0005 => "0 em".to_owned(),
         Some(value) => {
-            let sign = if value > 0.0 { "+" } else { "" };
-            format!("{sign}{} em", format_number(value))
+            let formatted = format_letter_spacing_value(value);
+            match match_f32_preset(&LETTER_SPACING_OPTIONS, value, 0.0005) {
+                Some(i) => format!("{} ({formatted})", LETTER_SPACING_TIER_LABELS[i]()),
+                None => formatted,
+            }
         }
     }
 }
-
-/// 外观页「内容宽度」的可选预设值（逻辑像素）。
-pub const CONTENT_WIDTH_OPTIONS: [u16; 6] = [640, 720, 800, 900, 1000, 1200];
-/// 外观页「段落间距」的可选预设值（em）。
-pub const PARAGRAPH_SPACING_OPTIONS: [f32; 5] = [0.5, 0.75, 1.0, 1.25, 1.5];
 
 /// 格式化行高选项的显示文本。
 pub fn line_height_label(value: Option<f32>) -> String {
     match value {
         None => t!("settings-follow-theme").to_owned(),
-        Some(v) => format_number(v),
+        Some(v) => {
+            let formatted = format_number(v);
+            match match_f32_preset(&LINE_HEIGHT_OPTIONS, v, 0.0005) {
+                Some(i) => format!("{} ({formatted})", LINE_HEIGHT_TIER_LABELS[i]()),
+                None => formatted,
+            }
+        }
     }
 }
 
+/// 返回「内容宽度」全宽档位的显示文本。
+pub fn content_width_full_label() -> String {
+    let (tier, value) = content_width_full_parts();
+    format!("{tier} ({value})")
+}
+
 /// 格式化内容宽度选项的显示文本。
-pub fn content_width_label(value: Option<u16>) -> String {
-    match value {
-        None => t!("settings-follow-theme").to_owned(),
-        Some(px) => format!("{px} px"),
+pub fn content_width_label(
+    px: Option<u16>,
+    text_width: Option<plinth_config::TextWidth>,
+) -> String {
+    match px {
+        Some(px) => {
+            let formatted = format_content_width_value(px);
+            match CONTENT_WIDTH_OPTIONS.iter().position(|&opt| opt == px) {
+                Some(i) => format!("{} ({formatted})", CONTENT_WIDTH_TIER_LABELS[i]()),
+                None => formatted,
+            }
+        }
+        None => match text_width {
+            Some(plinth_config::TextWidth::Full) => content_width_full_label(),
+            Some(choice) => text_width_label(choice).to_owned(),
+            None => t!("settings-follow-theme").to_owned(),
+        },
     }
 }
 
@@ -67,14 +218,24 @@ pub fn content_width_label(value: Option<u16>) -> String {
 pub fn paragraph_spacing_label(value: Option<f32>) -> String {
     match value {
         None => t!("settings-follow-theme").to_owned(),
-        Some(em) => format!("{} em", format_number(em)),
+        Some(em) => {
+            let formatted = format_paragraph_spacing_value(em);
+            match match_f32_preset(&PARAGRAPH_SPACING_OPTIONS, em, 0.0005) {
+                Some(i) => format!("{} ({formatted})", PARAGRAPH_SPACING_TIER_LABELS[i]()),
+                None => formatted,
+            }
+        }
     }
 }
 
 fn format_number(value: f32) -> String {
-    let text = format!("{value:.2}");
+    let text = format!("{value:.3}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
-    trimmed.to_owned()
+    if trimmed == "-0" {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 /// 一个设置项。
@@ -143,9 +304,7 @@ pub enum Setting {
     BodyFont,
     /// 代码字体（Markdown 代码块、行内代码与源码）。
     CodeFont,
-    /// 是否使用自定义字体大小。
-    CustomFontSize,
-    /// 编辑器字体大小（仅在开启自定义字体大小时显示）。
+    /// 字体大小。
     MarkdownFontSize,
     /// 正文行高。
     LineHeight,
@@ -165,8 +324,6 @@ pub enum Setting {
     AutoSave,
     /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。
     HotExit,
-    /// 多标签页：默认开启，打开多个文档时保留已有标签页并显示标签栏；关闭后改为覆盖当前文档。
-    PersistentTabs,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
     /// 启动时打开上次退出时打开的目录和标签。
@@ -282,8 +439,8 @@ impl Setting {
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
     /// [`search_sections`]）；键盘上下移动按此顺序进行。
-    pub fn found(query: &str, custom_font_size: bool, modules: Modules) -> Vec<Setting> {
-        (search_sections(query, custom_font_size, modules).into_iter())
+    pub fn found(query: &str, modules: Modules) -> Vec<Setting> {
+        (search_sections(query, modules).into_iter())
             .flat_map(|(_, section)| section.items)
             .collect()
     }
@@ -292,13 +449,13 @@ impl Setting {
     /// 每页从上到下。
     ///
     /// 键盘上下移动按此顺序进行，越过一页的首尾时切换到相邻页。
-    pub fn all(custom_font_size: bool, modules: Modules) -> Vec<Setting> {
+    pub fn all(modules: Modules) -> Vec<Setting> {
         SettingsPage::listed(modules)
             .flat_map(|page| match page {
                 // 「快捷键」页没有设置项，移动到该页即选中该页的搜索框。
                 SettingsPage::Keys => vec![Setting::KeySearch],
                 page => page
-                    .sections(custom_font_size)
+                    .sections()
                     .into_iter()
                     .flat_map(|section| section.items)
                     .collect(),
@@ -314,7 +471,7 @@ impl Setting {
                 let mut seen = std::collections::HashSet::from([Setting::KeySearch]);
                 for page in SettingsPage::ALL {
                     // 收录平台专属项和条件项的固定归属，显示时再按当前配置过滤。
-                    for section in page.sections_for_platform(true, macos) {
+                    for section in page.sections_for_platform(macos) {
                         for setting in section.items {
                             debug_assert!(seen.insert(setting), "设置项被重复分组：{setting:?}");
                             if let Some(previous) = pages.insert(setting, page) {
@@ -335,8 +492,6 @@ impl Setting {
 pub enum SettingControl {
     /// 字体名输入框。
     Font,
-    /// 紧凑数字输入框（「编辑器字体大小」）。
-    Number,
     /// 普通文本输入框。
     Text,
     /// 加减数值。

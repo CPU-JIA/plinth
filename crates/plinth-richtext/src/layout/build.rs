@@ -346,6 +346,8 @@ impl Laid {
             height: y,
             left: 0.0,
             pad: 0.0,
+            bleed_left: 0.0,
+            bleed_right: key.width,
             hscroll: HashMap::new(),
             followed: None,
             stale,
