@@ -93,6 +93,22 @@ fn panel_messages_match_appkit_signatures() {
     );
     assert_eq!(encoding(c"NSMenu", sel!(addItem:), true), "v@:@");
     assert_eq!(encoding(c"NSMenu", sel!(setMinimumWidth:), true), "v@:d");
+    assert_eq!(encoding(c"NSMenu", sel!(size), true), "{CGSize=dd}@:");
+    assert_eq!(encoding(c"NSView", sel!(window), true), "@@:");
+    assert_eq!(
+        encoding(c"NSView", sel!(convertPoint:toView:), true),
+        "{CGPoint=dd}@:{CGPoint=dd}@"
+    );
+    assert_eq!(
+        encoding(c"NSWindow", sel!(convertPointToScreen:), true),
+        "{CGPoint=dd}@:{CGPoint=dd}"
+    );
+    assert_eq!(encoding(c"NSWindow", sel!(screen), true), "@@:");
+    assert_eq!(encoding(c"NSScreen", sel!(mainScreen), false), "@@:");
+    assert_eq!(
+        encoding(c"NSScreen", sel!(visibleFrame), true),
+        "{CGRect={CGPoint=dd}{CGSize=dd}}@:"
+    );
     assert_eq!(
         encoding(
             c"NSMenu",
@@ -245,4 +261,16 @@ fn application_icon_pixels_renders_32px_rgba_and_caches_by_path() {
         std::sync::Arc::ptr_eq(&first, &second),
         "同一路径第二次查询应直接复用进程内缓存"
     );
+}
+
+#[test]
+fn popup_menu_flips_above_when_bottom_space_is_tight() {
+    // Fits comfortably below cursor: keep top at trigger y.
+    assert_eq!(flip_popup_y(200.0, 180.0, 300.0, 200.0), 200.0);
+    // Tight below, roomy above: flip upward by full menu height.
+    assert_eq!(flip_popup_y(600.0, 240.0, 90.0, 500.0), 360.0);
+    // Tight below, menu taller than space_above: clamp upward shift to space_above.
+    assert_eq!(flip_popup_y(300.0, 400.0, 80.0, 260.0), 40.0);
+    // Tight on both sides, but bottom still has more room: stay below.
+    assert_eq!(flip_popup_y(100.0, 240.0, 180.0, 90.0), 100.0);
 }
