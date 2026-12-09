@@ -60,6 +60,9 @@ impl App {
         still: Option<(usize, f32)>,
         laid: &super::laid::Laid,
     ) {
+        if self.is_pane_gliding(ScrollTarget::Markdown) {
+            return;
+        }
         let Some((source, before)) = still else {
             return;
         };

@@ -941,7 +941,14 @@ impl App {
         self.panels.outline.selected = None;
         self.panels.outline.revealed = Some(i);
         match &self.panels.outline.kind {
-            OutlineKind::Symbols => self.jump_to(line, col, len),
+            OutlineKind::Symbols => {
+                if self.markdown_shown_area() == Some(self.layout.editor) {
+                    self.focus = Focus::Editor;
+                    self.when_loaded(move |app| app.jump_to_markdown_heading(line, col, len));
+                } else {
+                    self.jump_to(line, col, len);
+                }
+            }
             // PDF 的书签、EPUB 的目录：转到指向的位置；指向书外（网址、别的文件）的不动。
             OutlineKind::Pages(tops) => {
                 if line != usize::MAX {

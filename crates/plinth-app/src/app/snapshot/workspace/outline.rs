@@ -649,3 +649,120 @@ fn cold_launch_recorded_workspace_opens_workspace_and_outline_for_markdown() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 在全文 Markdown 预览中点击侧栏大纲标题时：
+/// - 即使目标标题当前已在视口内（如贴近视口底部），仍滚到视口上方并保留顶部留白 `pad`；
+/// - 点击文首一级标题时滚动到 `0.0`，保留完整顶部留白而非贴边裁剪；
+/// - 跳转选中标题文字并收起原先的实时语法展开态；
+/// - 只读 Markdown 预览下同样定位准确。
+#[test]
+fn clicking_markdown_outline_positions_headings_with_top_padding_and_recovers_after_live_edit() {
+    let dir = sample_folder("outline-markdown-jump");
+    let file = dir.join("doc.md");
+    let filler =
+        "占位正文段落，用于拉开文档高度，确保各标题都能完整滚动到视口顶部附近。\n\n".repeat(35);
+    let source = format!(
+        "# Title One\n\n开头摘要。\n\n{filler}## Section Two\n\n中间正文。\n\n{filler}## Section Three\n\n结尾正文。\n\n{filler}"
+    );
+    std::fs::write(&file, &source).unwrap();
+
+    let mut app = blank_app(false);
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&file);
+    app.run_action(Action::ShowOutline);
+    let settle_md = |app: &mut App| {
+        for _ in 0..4 {
+            app.wait_for_markdown();
+            paint(app);
+        }
+    };
+    settle_md(&mut app);
+
+    assert_eq!(
+        row_names(&app),
+        ["Title One", "Section Two", "Section Three"]
+    );
+    assert_eq!(app.markdown_shown_area(), Some(app.layout.editor));
+
+    let click_row = |app: &mut App, row_index: usize| {
+        let row = app
+            .hits
+            .outline
+            .iter()
+            .find(|(_, t)| *t == OutlineTarget::Row(row_index))
+            .expect("大纲行命中矩形应存在")
+            .0;
+        click(app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+        settle_md(app);
+    };
+
+    let heading_scroll_target = |app: &App, heading: &str| -> f32 {
+        let byte = source.find(heading).unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        laid.content_y(laid.source_top(byte).unwrap()).max(0.0)
+    };
+    let expected_two = heading_scroll_target(&app, "## Section Two");
+    let expected_three = heading_scroll_target(&app, "## Section Three");
+    assert!(expected_two > 100.0, "{expected_two}");
+    assert!(expected_three > expected_two + 100.0, "{expected_three}");
+
+    // 1. 从文首跳到 `## Section Two`：定位到 `expected_two`（保留顶部 `pad` 留白），且选中标题文字。
+    click_row(&mut app, 1);
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(!app.live_editing());
+    let doc = app.editor.active().unwrap();
+    let (from, to) = (doc.selection.from(), doc.selection.to());
+    assert_eq!(doc.text_range(from, to).as_deref(), Some("Section Two"));
+    assert!(
+        (app.preview.markdown.scroll() - expected_two).abs() < 1.0,
+        "scroll={}, expected={expected_two}",
+        app.preview.markdown.scroll()
+    );
+    assert_eq!(app.outline_current(&app.outline_rows()), Some(1));
+
+    // 2. 先滚到 `## Section Three` 刚好落在视口底部的范围，再点击它：
+    //    即使它已在视口内，仍滚到视口顶部并保留 `pad` 留白。
+    let near_bottom = (expected_three - (app.preview.markdown.area.h - 80.0)).max(0.0);
+    app.scroll_markdown_to(near_bottom);
+    paint(&mut app);
+    assert!(app.preview.markdown.scroll() < expected_three - 50.0);
+    click_row(&mut app, 2);
+    assert!(
+        (app.preview.markdown.scroll() - expected_three).abs() < 1.0,
+        "scroll={}, expected={expected_three}",
+        app.preview.markdown.scroll()
+    );
+    assert_eq!(app.outline_current(&app.outline_rows()), Some(2));
+
+    // 3. 点击文首一级标题 `# Title One`：回到 `0.0`，完整保留文档上边距，不贴边。
+    click_row(&mut app, 0);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert_eq!(app.outline_current(&app.outline_rows()), Some(0));
+
+    // 4. 在文首标题处进入实时语法展开后再跳 `## Section Two`：
+    //    先退出实时展开并等重排收起，再落到收起后的精确位置。
+    app.start_live_editing();
+    settle_md(&mut app);
+    assert!(app.live_editing());
+    click_row(&mut app, 1);
+    assert!(!app.live_editing());
+    assert!(
+        (app.preview.markdown.scroll() - expected_two).abs() < 1.0,
+        "scroll={}, expected={expected_two}",
+        app.preview.markdown.scroll()
+    );
+
+    // 5. 只读 Markdown 预览同样按标题顶部留白定位，点击文首一级标题回到 `0.0`。
+    app.editor.active_mut().unwrap().readonly = true;
+    paint(&mut app);
+    click_row(&mut app, 0);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    click_row(&mut app, 2);
+    assert!(
+        (app.preview.markdown.scroll() - expected_three).abs() < 1.0,
+        "scroll={}, expected={expected_three}",
+        app.preview.markdown.scroll()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
