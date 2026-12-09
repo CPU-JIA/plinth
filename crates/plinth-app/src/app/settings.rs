@@ -1087,7 +1087,8 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap
+            Setting::PersistentTabs
+                | Setting::Minimap
                 | Setting::LineNumbers
                 | Setting::Outline
                 | Setting::StatusBar

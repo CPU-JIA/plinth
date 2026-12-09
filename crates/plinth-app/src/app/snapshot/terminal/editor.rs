@@ -1330,7 +1330,8 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     let button = app.layout.terminal_button;
     assert!(button.w > 0.0);
     assert!(app.layout.top_bar.contains(button.x + 1.0, button.y + 1.0));
-    assert!(button.right() <= app.tabs.new_tab.x);
+    assert!(button.right() <= app.layout.settings_button.x);
+    assert!(app.tabs.new_tab.right() <= button.x);
 
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     app.on_mouse_move(center.0, center.1);
@@ -1346,7 +1347,7 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     paint(&mut app);
     assert!(!app.terminal.open);
 
-    // 单文档 Markdown 模式下按从左到右依次为：专注模式 -> 终端 -> 新建(+)。
+    // 写作模式下按从左到右依次为：专注模式 -> 终端 -> 设置，且覆盖模式下不显示右上角「+」。
     let mut md_app = app_with(&note, false);
     md_app.panels.sidebar.legacy_chrome = false;
     md_app.config.terminal_enabled = Some(true);
@@ -1354,16 +1355,23 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     assert!(md_app.markdown_writing());
     assert!(md_app.hits.focus_mode.w > 0.0);
     assert!(md_app.layout.terminal_button.w > 0.0);
-    assert!(md_app.tabs.new_tab.w > 0.0);
+    assert!(md_app.layout.settings_button.w > 0.0);
     assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
-    assert!(md_app.layout.terminal_button.right() <= md_app.tabs.new_tab.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.layout.settings_button.x);
+
+    md_app.config.ui_persistent_tabs = Some(false);
+    md_app.relayout();
+    paint(&mut md_app);
+    assert_eq!(md_app.tabs.new_tab, Rect::default());
+    assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.layout.settings_button.x);
 
     md_app.settings_toggle(crate::layout::Setting::TerminalModule);
     paint(&mut md_app);
     assert_eq!(md_app.layout.terminal_button, Rect::default());
-    assert!(md_app.hits.focus_mode.right() <= md_app.tabs.new_tab.x);
+    assert!(md_app.hits.focus_mode.right() <= md_app.layout.settings_button.x);
     assert_eq!(
-        md_app.tabs.new_tab.x - md_app.hits.focus_mode.right(),
+        md_app.layout.settings_button.x - md_app.hits.focus_mode.right(),
         crate::theme::BUTTON_GAP
     );
 

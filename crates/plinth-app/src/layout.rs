@@ -61,6 +61,8 @@ pub struct Layout {
     pub terminal_button: Rect,
     /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
     pub settings_button: Rect,
+    /// 顶栏右端的 Markdown 专注模式切换按钮；由 `App::relayout` 放置。
+    pub focus_mode_button: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -220,6 +222,7 @@ impl Layout {
             controls: Rect::default(),
             terminal_button: Rect::default(),
             settings_button: Rect::default(),
+            focus_mode_button: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),

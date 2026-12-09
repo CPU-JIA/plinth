@@ -95,7 +95,7 @@ settings-editor-font = Source Font
 settings-editor-size = Source Font Size
 settings-tab-width = Tab Width
 settings-auto-save = Auto Save
-settings-persistent-tabs = Persistent Tabs
+settings-persistent-tabs = Multiple Tabs
 settings-hot-exit = Restore Unsaved Changes
 settings-confirm-close = Confirm Before Closing
 settings-restore-folder = Restore Last Folder
@@ -141,7 +141,7 @@ settings-key-search = Search Shortcuts
 ## Setting descriptions.
 
 settings-auto-save-desc = Automatically save modified files 1 second after typing or when switching focus
-settings-persistent-tabs-desc = Always keep the tab bar visible even with a single document, and open sidebar files in new tabs
+settings-persistent-tabs-desc = Open documents in new tabs and keep the tab bar visible; turn off to replace the current document
 settings-hot-exit-desc = Quit without confirming each file and restore unsaved changes on next launch (Hot Exit)
 settings-confirm-close-desc = Ask before closing a window or quitting
 settings-restore-folder-desc = Reopen the last folder and its tabs on launch

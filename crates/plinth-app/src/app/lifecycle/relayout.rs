@@ -112,18 +112,9 @@ impl App {
         self.place_terminal();
         self.place_window_controls();
         self.place_settings_button();
-        let single_doc = self.writing_workspace()
-            && !self.persistent_tabs()
-            && self.editor.documents.len() <= 1
-            && !self.editor.panes.is_split();
-        if !single_doc {
-            self.place_terminal_button();
-        }
+        self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
-        if single_doc {
-            self.place_single_doc_terminal_button();
-        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_property_picker();
@@ -149,6 +140,7 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        self.place_focus_mode_button();
         self.place_preview_button();
         self.place_browser_button();
         self.place_split();
@@ -214,25 +206,25 @@ impl App {
         l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
     }
 
-    /// 单文档写作模式下，把终端面板开关按钮放在顶栏右端「+」新建按钮左侧。
-    fn place_single_doc_terminal_button(&mut self) {
-        let enabled = self.terminal_enabled();
-        let share = self.motion.module_fx.terminal.share(enabled);
+    /// 写作窗口编辑 Markdown 文档时，在顶栏右端（设置与终端按钮左侧）放置专注模式开关按钮。
+    fn place_focus_mode_button(&mut self) {
+        let show = self.writing_workspace()
+            && !self.settings.standalone
+            && self.markdown_writing()
+            && !self.library_shown();
         let l = &mut self.layout;
-        l.terminal_button = Rect::default();
-        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 + BUTTON_GAP + 8.0 {
+        l.focus_mode_button = Rect::default();
+        if !show || l.tabs.w < BUTTON * 2.0 {
             return;
         }
         let tabs = l.tabs;
-        let new_tab_x = tabs.right() - BUTTON;
-        let slot = (BUTTON + BUTTON_GAP) * share;
-        let w = BUTTON * share;
-        l.terminal_button = Rect::new(
-            new_tab_x - slot,
+        l.focus_mode_button = Rect::new(
+            tabs.right() - BUTTON,
             tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
+            BUTTON,
             BUTTON,
         );
+        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

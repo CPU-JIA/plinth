@@ -279,8 +279,7 @@ impl App {
 
         let was_start_home = self.is_start_home();
         let writing = self.writing_workspace();
-        let multi_tab = force_new_tab
-            || (writing && (self.persistent_tabs() || self.editor.documents.len() > 1));
+        let multi_tab = force_new_tab || (writing && self.persistent_tabs());
         let pristine_untitled = if multi_tab && !force_new_tab {
             let canonical = plinth_editor::canonical_path(path);
             let already_open = self
@@ -382,7 +381,7 @@ impl App {
         keep: Option<DocumentId>,
         pending: Option<CloseRequest>,
     ) -> bool {
-        if !self.writing_workspace() {
+        if !self.writing_workspace() || self.persistent_tabs() {
             return true;
         }
         let closing: Vec<_> = self
@@ -1015,9 +1014,9 @@ impl App {
         self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
     }
 
-    /// 是否开启「常驻标签页」：即使只有一篇文档也显示标签栏，侧栏点击在新标签页打开。
+    /// 是否开启「多标签页」：默认开启，打开多个文档时保留已有标签页并始终显示标签栏；关闭后在覆盖模式下打开。
     pub(crate) fn persistent_tabs(&self) -> bool {
-        self.config.ui_persistent_tabs == Some(true)
+        self.config.ui_persistent_tabs != Some(false)
     }
 
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有

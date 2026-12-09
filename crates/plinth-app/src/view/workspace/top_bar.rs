@@ -14,6 +14,7 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             draw_tabs(app, frame);
         }
+        draw_focus_mode_button(app, frame);
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
@@ -28,19 +29,6 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
     let bar = app.layout.tabs;
     let p = &app.palette;
     let button_y = bar.y + (bar.h - BUTTON) / 2.0;
-
-    // 单文档 / 主页模式下在顶栏右侧提供「+」新建标签页图标按钮；点击后立即切换到多标签栏。
-    let new_tab = if bar.w >= BUTTON + 8.0 {
-        let rect = Rect::new(bar.right() - BUTTON, button_y, BUTTON, BUTTON);
-        let hovered = app.pointer.hover == Hover::NewTab;
-        draw_button(frame, p, rect, bar, hovered, false);
-        let color = if hovered { p.text } else { p.text_muted };
-        icons::plus(frame, center(rect), 9.0, color, bar);
-        app.tabs.new_tab = rect.intersect(bar);
-        rect
-    } else {
-        Rect::default()
-    };
 
     if app.editor.active().is_none() && !app.library_shown() {
         return;
@@ -73,29 +61,6 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
     let Some(doc) = app.editor.active().filter(|_| !app.library_shown()) else {
         return;
     };
-    let terminal_left = (app.layout.terminal_button.w > 0.0
-        && app.layout.terminal_button.right() <= new_tab.x)
-        .then_some(app.layout.terminal_button.x);
-    let right_anchor = terminal_left.unwrap_or(new_tab.x);
-    let focus_x = right_anchor - BUTTON_GAP - BUTTON;
-    let focus_button = if app.markdown_writing() && new_tab.w > 0.0 && focus_x >= bar.x + 12.0 {
-        let rect = Rect::new(focus_x, button_y, BUTTON, BUTTON);
-        let hovered = app.pointer.hover == Hover::FocusMode;
-        let active = app.markdown_focus();
-        draw_button(frame, p, rect, bar, hovered, active);
-        let color = if active {
-            p.accent
-        } else if hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::focus_mode(frame, center(rect), color, bar);
-        app.hits.focus_mode = rect.intersect(bar);
-        rect
-    } else {
-        Rect::default()
-    };
     let raw_name = doc
         .path
         .as_deref()
@@ -123,15 +88,7 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
     let dirty = doc.is_dirty();
     let dirty_space = if dirty { 10.0 } else { 0.0 };
     let pad_right = 9.0;
-    let right_limit = if focus_button.w > 0.0 {
-        focus_button.x - 10.0
-    } else if let Some(tx) = terminal_left {
-        tx - 10.0
-    } else if new_tab.w > 0.0 {
-        new_tab.x - 10.0
-    } else {
-        bar.right() - 8.0
-    };
+    let right_limit = bar.right() - 8.0;
     let text_x = pill_x + leading_w;
     let room = right_limit - text_x - dirty_space - pad_right;
     if room <= 0.0 {
@@ -638,6 +595,29 @@ pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
         let clip = button.intersect(app.layout.top_bar);
         icons::gear(frame, center(button), color, clip);
     });
+}
+
+/// 绘制顶栏右端（设置与终端按钮左侧）的 Markdown 专注模式切换按钮（`Layout::focus_mode_button`）。
+fn draw_focus_mode_button(app: &mut App, frame: &mut Frame<'_>) {
+    let rect = app.layout.focus_mode_button;
+    if rect.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let bar = app.layout.top_bar;
+    let hovered = app.pointer.hover == Hover::FocusMode;
+    let active = app.markdown_focus();
+    draw_button(frame, p, rect, bar, hovered, active);
+    let color = if active {
+        p.accent
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let clip = rect.intersect(bar);
+    icons::focus_mode(frame, center(rect), color, clip);
+    app.hits.focus_mode = clip;
 }
 
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入

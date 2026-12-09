@@ -55,6 +55,7 @@ fn notebook_places_icloud_badges_to_the_right_and_marks_an_opening_file() {
 #[test]
 fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     let (mut app, root) = note_app("minc-folder-arrow");
+    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
@@ -93,6 +94,8 @@ fn notebook_toolbar_steps_through_visited_files_and_folders() {
     use crate::app::workspace::library::LibraryTarget;
 
     let (mut app, root) = note_app("minc-path-history");
+    app.config.ui_persistent_tabs = Some(false);
+    app.relayout();
     let folder = root.join("Recipes");
     let tea = folder.join("茶.md");
     let mint = root.join("薄荷.md");
@@ -595,6 +598,7 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
 
     use_vscode_keys();
     let (mut app, root) = note_app("minc-writing-manual-save");
+    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
@@ -640,6 +644,7 @@ fn notebook_saves_within_one_second_and_flushes_the_latest_edit_before_switching
     let (mut app, root) = note_app("minc-writing-autosave");
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
+    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
     app.open_path(&tea);
     let tea_id = app.editor.active().unwrap().id;
@@ -680,6 +685,7 @@ fn notebook_saves_within_one_second_and_flushes_the_latest_edit_before_switching
 #[test]
 fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
     let (mut app, root) = note_app("minc-writing-conflict");
+    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
@@ -724,6 +730,7 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
 #[test]
 fn notebook_switch_prompts_to_save_when_auto_save_is_off() {
     let (mut app, root) = note_app("minc-switch-confirm");
+    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
@@ -788,16 +795,28 @@ fn notebook_restores_only_the_active_file_from_a_clean_legacy_session() {
     let (mut app, root) = note_app("minc-writing-session");
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
-    app.state.set_session(Session {
+    let session = Session {
         folder: root.clone(),
         tabs: vec![Tab::File(tea), Tab::File(mint.clone())],
         active: Some(1),
         ..Session::default()
-    });
+    };
+    app.state.set_session(session.clone());
     app.open_folder_now(&root);
-    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(app.editor.documents.len(), 2);
     assert_eq!(
         app.editor.active().unwrap().path.as_deref(),
+        Some(mint.as_path())
+    );
+
+    let mut overwrite = blank_app(false);
+    overwrite.panels.sidebar.legacy_chrome = false;
+    overwrite.config.ui_persistent_tabs = Some(false);
+    overwrite.state.set_session(session);
+    overwrite.open_folder_now(&root);
+    assert_eq!(overwrite.editor.documents.len(), 1);
+    assert_eq!(
+        overwrite.editor.active().unwrap().path.as_deref(),
         Some(mint.as_path())
     );
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
@@ -1392,13 +1411,21 @@ fn auto_save_defaults_on_and_persistent_tabs_and_status_behave_as_configured() {
     let mint = root.join("薄荷.md");
     let tea = root.join("Recipes/茶.md");
 
-    // Auto-Save defaults to ON (AfterDelay), and Settings toggle switches Off <-> AfterDelay.
+    // Auto-Save and Multiple Tabs default ON, and Settings switches them ON <-> OFF.
     assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
     assert!(app.switch_on(crate::layout::Setting::AutoSave));
-    assert!(!app.persistent_tabs());
+    assert!(app.persistent_tabs());
+    assert!(app.switch_on(crate::layout::Setting::PersistentTabs));
     app.open_path(&mint);
     paint(&mut app);
-    assert!(app.hits.tabs.is_empty());
+    assert_eq!(app.hits.tabs.len(), 1);
+    app.open_path(&tea);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.hits.tabs.len(), 2);
+    app.new_file();
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 3);
 
     app.settings_toggle(crate::layout::Setting::AutoSave);
     assert_eq!(app.config.auto_save, Some(AutoSave::Off));
@@ -1409,15 +1436,21 @@ fn auto_save_defaults_on_and_persistent_tabs_and_status_behave_as_configured() {
     assert_eq!(app.config.auto_save, Some(AutoSave::AfterDelay));
     assert!(app.switch_on(crate::layout::Setting::AutoSave));
 
-    // Persistent Tabs keeps the tab bar visible even for 1 doc and opens sidebar clicks in new tabs.
+    // Turning Multiple Tabs OFF switches back to single-document overwrite mode without a top-right `+` button.
+    app.settings_toggle(crate::layout::Setting::PersistentTabs);
+    assert_eq!(app.config.ui_persistent_tabs, Some(false));
+    assert!(!app.persistent_tabs());
+    assert!(!app.switch_on(crate::layout::Setting::PersistentTabs));
+    app.open_path(&mint);
+    paint(&mut app);
+    assert_eq!(app.editor.documents.len(), 1);
+    assert!(app.hits.tabs.is_empty());
+    assert_eq!(app.tabs.new_tab, Rect::default());
+
     app.settings_toggle(crate::layout::Setting::PersistentTabs);
     assert!(app.persistent_tabs());
     paint(&mut app);
     assert_eq!(app.hits.tabs.len(), 1);
-    app.open_path(&tea);
-    paint(&mut app);
-    assert_eq!(app.editor.documents.len(), 2);
-    assert_eq!(app.hits.tabs.len(), 2);
 
     // Status state reflects Editing (auto-save ON), Unsaved (auto-save OFF), and Saved notice.
     app.run(Command::Insert("hello ".into()));
