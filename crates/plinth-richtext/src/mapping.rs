@@ -351,6 +351,11 @@ impl<'a> SourceBridge<'a> {
             let (quote, _) = markdown::enter::margins(&text);
             !text[quote..].trim().is_empty()
         };
+        let row_is_quote_blank = || {
+            let text = Cow::<str>::from(row);
+            let (quote, _) = markdown::enter::margins(&text);
+            quote > 0 && text[quote..].trim().is_empty()
+        };
         let block_of = |at: usize| {
             self.parsed
                 .ranges
@@ -367,15 +372,23 @@ impl<'a> SourceBridge<'a> {
                     false,
                 )
             }
-            // 光标在块的标记上（引用的 `>`、提示块的 `[!NOTE]`、列表的序号），尚未到达其第一个
-            // 叶子块：取该叶子块，从光标所在行显示原文。空行留给前一叶子块的空行布局。
+            // 光标在块的标记上（引用的 `>`、提示块的 `[!NOTE]`、列表的序号）或引用开头的空行上，
+            // 尚未到达其第一个叶子块：取该叶子块，从当前空引用行/块起点显示原文。
             (_, Some(leaf))
                 if block_of(leaf.range.start)
                     .is_some_and(|block| block_of(parsed_caret) == Some(block))
-                    && row_has_content() =>
+                    && (row_has_content()
+                        || (row_is_quote_blank()
+                            && prev.is_none_or(|p| {
+                                block_of(p.range.start) != block_of(leaf.range.start)
+                            }))) =>
             {
                 let start = leaf.range.start;
-                let raw_start = if leaf.prose
+                let raw_start = if row_is_quote_blank() {
+                    block_of(leaf.range.start).map_or(start, |block| {
+                        self.parsed.ranges[block].start.min(line_start).min(start)
+                    })
+                } else if leaf.prose
                     && (line_start..=line_end).contains(&start)
                     && markdown::enter::task_body_start(
                         Cow::<str>::from(row).trim_end_matches(['\r', '\n']),

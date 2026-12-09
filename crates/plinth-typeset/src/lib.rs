@@ -844,14 +844,21 @@ impl Cx<'_, '_> {
         match self.raw_state(block) {
             RawState::Laid => {}
             RawState::Show => return self.raw_with_preview(block, x, y, width, env, out),
-            RawState::Reveal(revealed, blanks) => {
+            RawState::Reveal {
+                leading_blanks,
+                blocks,
+                blanks,
+            } => {
+                let lead = self.leading_quote_blanks(&leading_blanks, x, y, env, out);
                 let raw = self.raw.take();
-                let mut flow = self.revealed_blocks(&revealed, x, y, width, env, out);
+                let mut body = self.revealed_blocks(&blocks, x, y + lead.height, width, env, out);
                 self.raw = raw;
-                let extra = self.blank_lines(&blanks, x, y + flow.height, width, out);
+                body.height += lead.height;
+                body.first_baseline = lead.first_baseline.or(body.first_baseline);
+                let extra = self.blank_lines(&blanks, x, y + body.height, width, out);
                 out.editing_blank_height += extra;
-                flow.height += extra;
-                return flow;
+                body.height += extra;
+                return body;
             }
             RawState::Skip => {
                 return Flow::default();
