@@ -89,6 +89,9 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     };
     let top_bar = match app.panes.card {
         Some(card) => Rect::new(card.x, app.panes.area.y, card.w, TOP_BAR),
+        None if !tab_strip_shown(app) => {
+            Rect::new(l.top_bar.x, 0.0, l.top_bar.w, l.top_bar.bottom())
+        }
         None => l.top_bar,
     };
     [
@@ -453,24 +456,21 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
         }
         return;
     }
-    let active_tab = tab_strip_shown(app)
-        .then(|| {
-            app.editor
-                .active
-                .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
-                .map(|h| h.tab)
-        })
-        .flatten();
-    let sheet = if tab_strip_shown(app) {
-        l.editor
-    } else {
-        Rect::new(
-            l.top_bar.x,
-            l.top_bar.y,
-            l.top_bar.w,
-            l.editor.bottom() - l.top_bar.y,
-        )
-    };
+    if !tab_strip_shown(app) {
+        if l.top_bar.x >= 1.0 {
+            frame.rect(
+                Rect::new(l.top_bar.x - 1.0, 0.0, 1.0, l.window.bottom()),
+                border,
+            );
+        }
+        return;
+    }
+    let active_tab = app
+        .editor
+        .active
+        .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+        .map(|h| h.tab);
+    let sheet = l.editor;
     let [full_tl, ..] = app.island_corners(sheet);
     let tl = if sheet.x > 0.5 && !active_tab.is_some_and(|t| t.x - sheet.x < full_tl + 7.0) {
         full_tl
@@ -508,26 +508,19 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
 
     let top_start = sheet.x + tl;
     let top_y = (sheet.y - 1.0).max(0.0);
-    if tab_strip_shown(app) {
-        if let Some(tab) = active_tab {
-            let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
-            let gap_left = (tab.x - r).clamp(top_start, sheet.right());
-            let gap_right = (tab.right() + r).clamp(top_start, sheet.right());
-            if gap_left > top_start {
-                frame.rect(
-                    Rect::new(top_start, top_y, gap_left - top_start, 1.0),
-                    border,
-                );
-            }
-            if sheet.right() > gap_right {
-                frame.rect(
-                    Rect::new(gap_right, top_y, sheet.right() - gap_right, 1.0),
-                    border,
-                );
-            }
-        } else if sheet.right() > top_start {
+    if let Some(tab) = active_tab {
+        let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
+        let gap_left = (tab.x - r).clamp(top_start, sheet.right());
+        let gap_right = (tab.right() + r).clamp(top_start, sheet.right());
+        if gap_left > top_start {
             frame.rect(
-                Rect::new(top_start, top_y, sheet.right() - top_start, 1.0),
+                Rect::new(top_start, top_y, gap_left - top_start, 1.0),
+                border,
+            );
+        }
+        if sheet.right() > gap_right {
+            frame.rect(
+                Rect::new(gap_right, top_y, sheet.right() - gap_right, 1.0),
                 border,
             );
         }
