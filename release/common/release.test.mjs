@@ -10,6 +10,7 @@ import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
 import { shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
+import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
 
 test("main publication requires the approved version, commit and dispatch context", () => {
   const sha = "a".repeat(40);
@@ -192,4 +193,59 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update releases.ts", () => {
+  assert.equal(isStableReleaseTag("v0.0.6"), true);
+  assert.equal(isStableReleaseTag("v0.1.0-beta.1"), false);
+  assert.equal(isStableReleaseTag("0.0.6"), false);
+
+  const lockVersion = wasmBindgenVersion(readFileSync(join(root, "Cargo.lock"), "utf8"));
+  assert.match(lockVersion, /^\d+\.\d+\.\d+$/);
+  assert.throws(() => wasmBindgenVersion('[[package]]\nname = "other"\nversion = "1.0.0"\n'), /wasm-bindgen/);
+
+  const assets = [
+    { name: "Plinth-0.0.7-macos-arm64.dmg", size: 9500001 },
+    { name: "Plinth-0.0.7-macos-x64.dmg", size: 10500002 },
+    { name: "Plinth-0.0.7-linux-x64.AppImage", size: 9400003 },
+    { name: "Plinth-0.0.7-linux-x64.deb", size: 7000004 },
+    { name: "Plinth-0.0.7-linux-x64.rpm", size: 7000005 },
+    { name: "plinth-0.0.7-1-x86_64.pkg.tar.zst", size: 8900006 },
+    { name: "Plinth-0.0.7-windows-x64-setup.exe", size: 6300007 },
+    { name: "Plinth-0.0.7-windows-x64.msi", size: 8900008 },
+    { name: "Plinth-0.0.7-windows-x64-portable.zip", size: 8400009 },
+    { name: "SHA256SUMS", size: 1223 },
+  ];
+  const sizes = extractAssetSizes(assets);
+  assert.equal(sizes["macos-arm64"], 9500001);
+  assert.equal(sizes.sha256, 1223);
+  assert.throws(() => extractAssetSizes(assets.slice(0, 9)), /Missing required release asset/);
+
+  const sampleReleasesTs = [
+    'const GITHUB_RAW_BASE = "https://example.invalid";',
+    'const FALLBACK_VERSION = "0.0.6";',
+    'const FALLBACK_PUBLISHED_AT = "2026-12-08T15:32:49Z";',
+    "",
+    "const FALLBACK_SIZES: Record<AssetKey, number> = {",
+    '  "macos-arm64": 1,',
+    "  sha256: 2,",
+    "};",
+    "",
+    "export function keepFooter() {}",
+  ].join("\n");
+
+  const updated = updateReleasesTs(sampleReleasesTs, {
+    version: "0.0.7",
+    publishedAt: "2026-12-10T01:02:03Z",
+    sizes,
+  });
+  assert.match(updated, /const FALLBACK_VERSION = "0\.0\.7";/);
+  assert.match(updated, /const FALLBACK_PUBLISHED_AT = "2026-12-10T01:02:03Z";/);
+  assert.match(updated, /"windows-zip": 8400009,/);
+  assert.match(updated, /sha256: 1223,/);
+  assert.match(updated, /export function keepFooter\(\) \{\}/);
+  assert.throws(
+    () => updateReleasesTs("export const empty = true;", { version: "0.0.7", publishedAt: "2026-12-10T00:00:00Z", sizes }),
+    /FALLBACK_VERSION/,
+  );
 });
