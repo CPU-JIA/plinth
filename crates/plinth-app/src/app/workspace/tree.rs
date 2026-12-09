@@ -308,6 +308,10 @@ impl App {
                 self.panels.sidebar.motion = None;
             }
         }
+        if std::mem::take(&mut self.panels.sidebar.quick_open_outline) {
+            self.open_sidebar_outline_for_markdown();
+            self.panels.sidebar.motion = None;
+        }
     }
 
     /// 焦点是否在侧栏里（文件树、搜索面板或提交视图）。

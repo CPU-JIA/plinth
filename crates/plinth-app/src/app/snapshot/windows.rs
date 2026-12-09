@@ -901,3 +901,104 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn quick_open_and_drop_markdown_locate_recorded_workspace_and_open_outline() {
+    use crate::layout::SidebarView;
+    use plinth_config::Session;
+
+    let base = sample_folder("quick-open-recorded-ws");
+    std::fs::create_dir_all(base.join("Vault")).unwrap();
+    std::fs::create_dir_all(base.join("Other")).unwrap();
+    let vault = plinth_config::files::canonicalize(base.join("Vault")).unwrap();
+    let other_ws = plinth_config::files::canonicalize(base.join("Other")).unwrap();
+    let nested_dir = vault.join("topic");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    let note = nested_dir.join("entry.md");
+    let second_note = vault.join("second.md");
+    std::fs::write(&note, "# Entry\n\n## Alpha\n").unwrap();
+    std::fs::write(&second_note, "# Second\n\n## Beta\n").unwrap();
+
+    let target = |path: &Path| crate::cli::Target {
+        path: path.to_path_buf(),
+        line: None,
+        col: None,
+    };
+
+    // 1. Blank window receiving external `open_files` for a file inside a recorded workspace
+    //    (even with `sidebar_hidden: true` saved in session) locates `Vault` and opens Outline.
+    let mut plinth = Plinth::new(None, None);
+    let mut blank = blank_app(false);
+    blank.panels.sidebar.legacy_chrome = false;
+    blank.state.register_notebook(&vault);
+    blank.state.set_session(Session {
+        folder: vault.clone(),
+        sidebar_hidden: true,
+        ..Session::default()
+    });
+    let blank_key = plinth.add_detached(blank);
+    plinth.set_active(blank_key);
+    assert_eq!(plinth.window_for_test(&[target(&note)]), Ok(blank_key));
+    plinth.app(blank_key).open_files(&[target(&note)]);
+    plinth.app(blank_key).editor.load_active();
+    plinth.app(blank_key).poll_loads();
+    paint(plinth.app(blank_key));
+    assert_eq!(plinth.app(blank_key).editor.root(), Some(vault.as_path()));
+    assert!(plinth.app(blank_key).sidebar_open());
+    assert_eq!(
+        plinth.app(blank_key).panels.sidebar.view,
+        SidebarView::Outline
+    );
+
+    // 2. When `Vault` is open in `vault_key`, dropping a file from `Vault` into `other_key`
+    //    requests opening it in `vault_key` (`Request::OpenFileIn`).
+    let mut other_app = blank_app(false);
+    other_app.panels.sidebar.legacy_chrome = false;
+    other_app.state.register_notebook(&vault);
+    other_app.open_folder_now(&other_ws);
+    let other_key = plinth.add_detached(other_app);
+    plinth.set_active(other_key);
+    plinth.settle_for_test();
+
+    plinth.app(other_key).drop_plain(&second_note, None);
+    let (requests, _) = plinth.settle_for_test();
+    assert_eq!(
+        requests,
+        vec![crate::plinth::Request::OpenFileIn(
+            blank_key,
+            second_note.clone()
+        )]
+    );
+
+    // 3. Dropping a recorded workspace file onto a single window on `other_ws` switches into `Vault`
+    //    and enters Outline mode.
+    let mut single = Plinth::new(None, None);
+    let mut single_app = blank_app(false);
+    single_app.panels.sidebar.legacy_chrome = false;
+    single_app.state.register_notebook(&vault);
+    single_app.open_folder_now(&other_ws);
+    let single_key = single.add_detached(single_app);
+    single.set_active(single_key);
+    single.settle_for_test();
+
+    single.app(single_key).drop_plain(&note, None);
+    single.app(single_key).editor.load_active();
+    single.app(single_key).poll_loads();
+    paint(single.app(single_key));
+    assert_eq!(single.app(single_key).editor.root(), Some(vault.as_path()));
+    assert_eq!(
+        single
+            .app(single_key)
+            .editor
+            .active()
+            .and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
+    assert!(single.app(single_key).sidebar_open());
+    assert_eq!(
+        single.app(single_key).panels.sidebar.view,
+        SidebarView::Outline
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

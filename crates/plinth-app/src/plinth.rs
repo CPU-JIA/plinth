@@ -101,6 +101,8 @@ pub enum Request {
     RestoreWindow(PathBuf),
     /// 把这个窗口切到前台（它开着要打开的目录）。
     Focus(WindowKey),
+    /// 把外部或拖入的文件交由已开着其所属工作区的窗口打开并切到前台。
+    OpenFileIn(WindowKey, PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, PathBuf),
@@ -694,6 +696,34 @@ impl Plinth {
                         }
                         self.active = Some(key);
                     }
+                    Request::OpenFileIn(key, path) => {
+                        let need_activation = self
+                            .by_key(key)
+                            .is_some_and(|app| app.is_wayland_window() && !app.window.focused);
+                        let target = Target {
+                            path,
+                            line: None,
+                            col: None,
+                        };
+                        if need_activation
+                            && let Some(source) = self.active_key()
+                            && self.request_wayland_activation(
+                                source,
+                                #[cfg(all(unix, not(target_os = "macos")))]
+                                ActivationTarget::Window(key),
+                            )
+                        {
+                            self.active = Some(key);
+                            if let Some(app) = self.by_key(key) {
+                                app.open_files(&[target]);
+                            }
+                            continue;
+                        }
+                        if let Some(app) = self.by_key(key) {
+                            app.open_files(&[target]);
+                        }
+                        self.active = Some(key);
+                    }
                     // 已在 `settle` 里处理。
                     Request::Moved(..) => {}
                 }
@@ -767,8 +797,28 @@ impl Plinth {
         }
     }
 
+    /// 从已有窗口或磁盘状态中查找包含 `file` 的已记录工作区目录。
+    fn recorded_workspace_for(&self, file: &Path) -> Option<PathBuf> {
+        if let Some(key) = self.active_key()
+            && let Some(slot) = self.windows.iter().find(|s| s.key == key)
+            && let Some(root) = slot.app.state.recorded_workspace_for(file)
+        {
+            return Some(root);
+        }
+        for slot in &self.windows {
+            if let Some(root) = slot.app.state.recorded_workspace_for(file) {
+                return Some(root);
+            }
+        }
+        self.template
+            .as_ref()
+            .and_then(|t| t.state_path.as_deref())
+            .map(State::load_from)
+            .and_then(|s| s.recorded_workspace_for(file))
+    }
+
     /// 选出打开 `targets` 的窗口：有目录的切到开着它的窗口；只有文件的，交给开着它所在目录的
-    /// 窗口，没有时交给当前窗口，不打开文件所在的目录；没有目标时是当前窗口。
+    /// 窗口，否则查找是否属于已记录的工作区；没有时交给当前窗口，不打开文件所在的目录；没有目标时是当前窗口。
     ///
     /// 都没有时，有停在开始页上的空窗口就用它，在里面打开目录；否则返回 `Err(目录)`，由调用方
     /// 新建窗口。
@@ -783,7 +833,31 @@ impl Plinth {
             .map(|t| t.path.clone());
         let key = match (&folder, &file) {
             (Some(folder), _) => self.shared.window_with(folder, None),
-            (None, Some(file)) => (self.shared.window_containing(file)).or(self.active_key()),
+            (None, Some(file)) => {
+                if let Some(key) = self.shared.window_containing(file) {
+                    Some(key)
+                } else if let Some(ws_root) = self.recorded_workspace_for(file) {
+                    if let Some(key) = self.shared.window_with(&ws_root, None) {
+                        Some(key)
+                    } else if let Some(key) = self.blank_window() {
+                        if let Some(app) = self.by_key(key) {
+                            app.open_folder_now(&ws_root);
+                        }
+                        Some(key)
+                    } else if let Some(key) = self.active_key()
+                        && self.by_key(key).is_some_and(|app| app.writing_workspace())
+                    {
+                        if let Some(app) = self.by_key(key) {
+                            app.switch_folder(&ws_root);
+                        }
+                        Some(key)
+                    } else {
+                        return Err(Some(ws_root));
+                    }
+                } else {
+                    self.active_key()
+                }
+            }
             (None, None) => self.active_key(),
         };
         if let Some(key) = key {
