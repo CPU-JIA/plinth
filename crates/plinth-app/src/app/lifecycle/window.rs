@@ -177,6 +177,20 @@ impl App {
         }
     }
 
+    /// 在 Wayland 上从当前窗口请求激活令牌，用于随后把另一个窗口切到前台。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn request_wayland_activation_token(
+        &self,
+    ) -> Option<winit::event_loop::AsyncRequestSerial> {
+        use winit::platform::startup_notify::WindowExtStartupNotify;
+        let window = self
+            .window
+            .handle
+            .as_ref()
+            .filter(|window| crate::wayland::is_wayland(window))?;
+        window.request_activation_token().ok()
+    }
+
     /// 释放系统窗口句柄与渲染表面，但保留 `App` 内部界面状态（用于 Wayland 下重建设置窗口并置顶）。
     pub(crate) fn detach_window(&mut self) {
         if self.opening.glyphs_from.is_none() {

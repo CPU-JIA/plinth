@@ -6,8 +6,6 @@
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
 use std::cell::{Cell, RefCell};
-#[cfg(all(unix, not(target_os = "macos")))]
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -276,7 +274,7 @@ pub struct Plinth {
     /// plinth 已经在等、或者不能新建窗口时没有。
     launches: Option<(Listener, AppLock)>,
     #[cfg(all(unix, not(target_os = "macos")))]
-    pending_activations: HashMap<AsyncRequestSerial, ActivationTarget>,
+    pending_activations: Vec<(AsyncRequestSerial, ActivationTarget)>,
 }
 
 impl Plinth {
@@ -296,7 +294,7 @@ impl Plinth {
             quitting: None,
             launches: None,
             #[cfg(all(unix, not(target_os = "macos")))]
-            pending_activations: HashMap::new(),
+            pending_activations: Vec::new(),
         }
     }
 
@@ -1049,18 +1047,13 @@ impl Plinth {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     fn request_wayland_activation(&mut self, from: WindowKey, target: ActivationTarget) -> bool {
-        use winit::platform::startup_notify::WindowExtStartupNotify;
-        let Some(window) = self
+        let Some(serial) = self
             .by_key(from)
-            .and_then(|app| app.window.handle.as_ref())
-            .filter(|window| crate::wayland::is_wayland(window))
+            .and_then(|app| app.request_wayland_activation_token())
         else {
             return false;
         };
-        let Ok(serial) = window.request_activation_token() else {
-            return false;
-        };
-        self.pending_activations.insert(serial, target);
+        self.pending_activations.push((serial, target));
         true
     }
 
@@ -1152,8 +1145,12 @@ impl ApplicationHandler<Envelope> for Plinth {
         };
         #[cfg(all(unix, not(target_os = "macos")))]
         if let WindowEvent::ActivationTokenDone { serial, token } = &event
-            && let Some(target) = self.pending_activations.remove(serial)
+            && let Some(index) = self
+                .pending_activations
+                .iter()
+                .position(|(pending, _)| pending == serial)
         {
+            let (_, target) = self.pending_activations.remove(index);
             match target {
                 ActivationTarget::Settings(from, page) => {
                     self.open_or_raise_settings(
