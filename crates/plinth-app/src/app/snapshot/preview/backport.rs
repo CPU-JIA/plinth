@@ -784,9 +784,11 @@ fn untitled_doc_renders_abs_and_data_images_and_missing_image_badge() {
 
     let mut app = blank_app(false);
     app.new_tab();
+    let missing = dir.join("missing.png");
     let md = format!(
-        "![abs]({})\n\n![b64]({b64_png})\n\n![missing](/nonexistent/path/bad.png)\n",
-        png.display()
+        "![abs]({})\n\n![b64]({b64_png})\n\n![missing]({})\n",
+        png.display(),
+        missing.display()
     );
     app.run(plinth_editor::Command::Insert(md));
     app.set_preview_mode(PreviewMode::Preview);

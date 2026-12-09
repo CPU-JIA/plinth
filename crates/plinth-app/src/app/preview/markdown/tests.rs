@@ -50,13 +50,30 @@ fn file_links_stay_local() {
         local_target(doc, "guide.md"),
         Some(PathBuf::from("/repo/docs/guide.md"))
     );
+    let (abs_guide, abs_file_url, abs_app, abs_img, abs_img_url) = if cfg!(windows) {
+        (
+            "C:/abs/path/guide.md",
+            "file:///C:/Applications/Calculator.app",
+            "C:/Applications/Calculator.app",
+            "C:/abs/img.png",
+            "file:///C:/abs/img.png",
+        )
+    } else {
+        (
+            "/abs/path/guide.md",
+            "file:///Applications/Calculator.app",
+            "/Applications/Calculator.app",
+            "/abs/img.png",
+            "file:///abs/img.png",
+        )
+    };
     assert_eq!(
-        local_target(None, "/abs/path/guide.md"),
-        Some(PathBuf::from("/abs/path/guide.md"))
+        local_target(None, abs_guide),
+        Some(PathBuf::from(abs_guide))
     );
     assert_eq!(
-        local_target(None, "file:///Applications/Calculator.app"),
-        Some(PathBuf::from("/Applications/Calculator.app"))
+        local_target(None, abs_file_url),
+        Some(PathBuf::from(abs_app))
     );
     assert_eq!(local_target(None, "guide.md"), None);
     for url in [
@@ -68,8 +85,8 @@ fn file_links_stay_local() {
     ] {
         assert_eq!(local_target(doc, url), None, "{url}");
     }
-    assert!(image_path(None, "/abs/img.png", false).is_some());
-    assert!(image_path(None, "file:///abs/img.png", false).is_some());
+    assert!(image_path(None, abs_img, false).is_some());
+    assert!(image_path(None, abs_img_url, false).is_some());
     assert_eq!(image_path(None, "./rel.png", false), None);
     let data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     assert!(image_path(None, data, false).is_some());
