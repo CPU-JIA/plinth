@@ -173,9 +173,18 @@ impl App {
             }
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::TableHandle {
-                block, range, kind, ..
+                doc,
+                revision,
+                block,
+                range,
+                kind,
             } => {
-                if let MenuCommand::Table(op) = command {
+                if let MenuCommand::Table(op) = command
+                    && self
+                        .editor
+                        .active()
+                        .is_some_and(|d| d.id == doc && d.revision == revision)
+                {
                     if op == "reset-widths" {
                         self.reset_table_col_widths(block);
                     } else {

@@ -745,8 +745,10 @@ pub enum MenuTarget {
         revision: u64,
         unit: plinth_preview::markdown::blocks::BlockUnit,
     },
-    /// 实时表格边缘控件弹出的菜单。
+    /// 实时表格边缘控件弹出的菜单，绑定打开时的文档与版本号。
     TableHandle {
+        doc: DocumentId,
+        revision: u64,
         block: usize,
         range: std::ops::Range<usize>,
         kind: TableMenuKind,

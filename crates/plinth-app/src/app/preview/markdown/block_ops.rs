@@ -277,6 +277,17 @@ impl App {
         self.preview.markdown.blocks.drag = None;
         self.preview.markdown.blocks.marquee = None;
         self.pointer.drag = Drag::None;
+        if self.active_block_selection().is_none()
+            && matches!(
+                self.preview.markdown.session.overlays.active,
+                plinth_richtext::overlay::ActiveOverlay::BlockSelection(_)
+            )
+        {
+            self.preview
+                .markdown
+                .session
+                .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+        }
         self.refresh_pointer_hover();
         self.update_cursor_icon();
         self.request_redraw();

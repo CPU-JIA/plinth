@@ -75,6 +75,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
+        let readonly = doc.readonly_reason().is_some();
         let Some(rope) = doc.text().rope() else {
             return false;
         };
@@ -119,6 +120,9 @@ impl App {
                 return false;
             }
             "cut-row" => {
+                if readonly {
+                    return false;
+                }
                 if let Some(row_text) = copy_table_row(&text, row)
                     && let Some(plan) = commands::plan_table_op(rope, range, row, col, "delete-row")
                 {
@@ -133,6 +137,9 @@ impl App {
                 return false;
             }
             "cut-column" => {
+                if readonly {
+                    return false;
+                }
                 if let Some(col_text) = copy_table_column(&text, col)
                     && let Some(plan) =
                         commands::plan_table_op(rope, range, row, col, "delete-column")
@@ -191,6 +198,9 @@ impl App {
                 return true;
             }
             _ => {}
+        }
+        if readonly {
+            return false;
         }
         let Some(plan) = commands::plan_table_op(rope, range, row, col, op) else {
             return false;

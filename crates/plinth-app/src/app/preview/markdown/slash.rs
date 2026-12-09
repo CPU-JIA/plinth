@@ -346,9 +346,11 @@ impl App {
 
     /// 可编辑预览中当前聚焦的空正文行是否应显示 `Type [/] for commands...` 占位提示。
     pub(crate) fn slash_hint_visible(&self) -> bool {
-        if !self.markdown_live()
+        if !self.window.focused
+            || !self.markdown_live()
             || !self.live_caret_shown()
             || self.focus != Focus::Editor
+            || !self.preview.markdown.session.overlays.is_none()
             || self.preview.markdown.suggest.at.is_some()
             || !self.preedit_at(Focus::Editor).is_empty()
         {
@@ -357,7 +359,10 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+        if doc.readonly_reason().is_some()
+            || !doc.selection.is_empty()
+            || !doc.extra_selections().is_empty()
+        {
             return false;
         }
         let Some(rope) = doc.text().rope() else {

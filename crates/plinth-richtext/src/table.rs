@@ -221,7 +221,11 @@ impl<D> TableColResize<D> {
 
 /// 拖动表格行或列手柄调整顺序时的状态。
 #[derive(Debug, Clone)]
-pub struct TableHandleDrag {
+pub struct TableHandleDrag<D> {
+    /// 所属文档标识。
+    pub doc: D,
+    /// 创建拖拽句柄时的文档版本号。
+    pub revision: u64,
     /// 表格所在顶层块序号。
     pub block: usize,
     /// 表格在原文中的 UTF-8 字节范围。
@@ -242,9 +246,19 @@ pub struct TableHandleDrag {
     pub link_index: usize,
 }
 
-impl TableHandleDrag {
+impl<D> TableHandleDrag<D> {
+    /// 判断句柄是否仍属于当前文档及版本号。
+    pub fn matches(&self, doc: D, revision: u64) -> bool
+    where
+        D: Eq,
+    {
+        self.doc == doc && self.revision == revision
+    }
+
     /// 若点中的是可拖拽的数据行手柄（`row >= 1`）或列手柄且行/列数允许重排，创建拖拽状态。
     pub fn start_for_control(
+        doc: D,
+        revision: u64,
         hit: &TableHit,
         action: TableControl,
         start: (f32, f32),
@@ -259,6 +273,8 @@ impl TableHandleDrag {
             return None;
         }
         Some(Self {
+            doc,
+            revision,
             block: hit.block,
             range: hit.range.clone(),
             is_row,
@@ -784,9 +800,17 @@ mod tests {
         assert!(sel.matches(7, 3));
         assert!(!sel.matches(7, 4));
 
-        let mut row_drag =
-            TableHandleDrag::start_for_control(&hit, TableControl::Row(1), (100.0, 110.0), 0)
-                .unwrap();
+        let mut row_drag = TableHandleDrag::start_for_control(
+            7u64,
+            3,
+            &hit,
+            TableControl::Row(1),
+            (100.0, 110.0),
+            0,
+        )
+        .unwrap();
+        assert!(row_drag.matches(7, 3));
+        assert!(!row_drag.matches(7, 4));
         row_drag.update(Some(&hit), 100.0, 111.0);
         assert!(!row_drag.dragging);
         row_drag.update(Some(&hit), 100.0, 168.0);
