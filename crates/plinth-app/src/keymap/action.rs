@@ -987,6 +987,27 @@ impl Action {
         }
     }
 
+    /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时屏蔽延期模块入口）。
+    pub fn available_in_build(self) -> bool {
+        if cfg!(feature = "experimental-modules") {
+            return true;
+        }
+        if self.module().is_some() {
+            return false;
+        }
+        !matches!(
+            self,
+            Action::EnableTerminal
+                | Action::ImportAuto
+                | Action::ImportNotion
+                | Action::ImportFeishu
+                | Action::ImportDocx
+                | Action::ImportMarkdownFolder
+                | Action::ExportDocx
+                | Action::SyncWorkspace
+        )
+    }
+
     /// 是否在命令面板中列出。
     ///
     /// 不列出的命令：命令面板自身（`ShowCommands`）、`RecordKeys`、剪贴板命令、`Quit`，以及

@@ -213,7 +213,7 @@ impl App {
     }
 
     /// 应用是否在当前的上下文中绑定了按键 `stroke`，含两步组合键的第一步。
-    #[cfg(all(test, unix))]
+    #[cfg(all(test, unix, feature = "experimental-modules"))]
     pub(in crate::app) fn binds(&self, stroke: Stroke) -> bool {
         let lookup = self.lookup_shortcut(stroke, None);
         !matches!(lookup, Lookup::None)

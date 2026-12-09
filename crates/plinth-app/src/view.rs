@@ -34,6 +34,7 @@ mod fields;
 mod note_property;
 mod overlays;
 #[cfg(all(test, unix))]
+#[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use overlays::NOTICE_TEXT_X;
 mod popup_menu;
 pub(crate) mod preview;

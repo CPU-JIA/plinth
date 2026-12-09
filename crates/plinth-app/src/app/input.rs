@@ -657,6 +657,9 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if !action.available_in_build() {
+            return false;
+        }
         match action {
             Action::MoveTabToWindow
                 if cfg!(target_arch = "wasm32")

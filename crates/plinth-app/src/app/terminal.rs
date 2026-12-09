@@ -47,6 +47,7 @@ pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) use shells::shell_quote;
 #[cfg(all(test, unix))]
+#[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use tab::{Point, Selection, Unit};
 pub(crate) use tab::{SETTLE, TabEnd, TermSplit, TermTab, ViewRow};
 
@@ -426,7 +427,7 @@ fn theme_colors(p: &Palette) -> Theme {
 impl App {
     /// 终端模块开着没有。
     pub(crate) fn terminal_enabled(&self) -> bool {
-        self.config.terminal_enabled.unwrap_or(false)
+        cfg!(feature = "experimental-modules") && self.config.terminal_enabled.unwrap_or(false)
     }
 
     /// 对比度保护的最低对比度（`terminal.minimumContrast`，0 表示关）。
