@@ -230,13 +230,24 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
     paint(&mut app);
     let heading = app.panels.sidebar.navigation.folder_menu;
     let footer = app.panels.sidebar.navigation.footer;
-    assert_eq!(
-        heading.bottom() + (footer.h - heading.h) / 2.0,
-        footer.bottom()
-    );
-    assert!(heading.right() < app.panels.sidebar.navigation.view_mode.x);
+    let view_mode = app.panels.sidebar.navigation.view_mode;
+    assert_eq!(heading.x, footer.x);
+    assert_eq!(heading.y, footer.y + 1.0);
+    assert_eq!(heading.bottom(), footer.bottom());
+    assert!(heading.right() < view_mode.x);
+    assert_eq!(view_mode.bottom(), footer.bottom());
+    let corner_pixel = |app: &App| {
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x = ((footer.x + 1.0) * SCALE) as usize;
+        let y = ((footer.bottom() - 1.0) * SCALE) as usize;
+        image.pixels[y * image.width as usize + x]
+    };
+    let idle_corner = corner_pixel(&app);
+    app.on_mouse_move(heading.x + heading.w / 2.0, heading.y + heading.h / 2.0);
+    paint(&mut app);
+    let hover_corner = corner_pixel(&app);
+    assert_ne!(hover_corner, idle_corner);
     if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
-        app.on_mouse_move(heading.x + heading.w / 2.0, heading.y + heading.h / 2.0);
         shoot(&mut app, "notebook-workspace-hover");
     }
     click(

@@ -121,22 +121,14 @@ impl App {
                 )
                 .intersect(side);
                 nav.footer = footer;
-                let mode_btn = Rect::new(
-                    footer.right() - 8.0 - BUTTON,
-                    footer.y + (footer.h - BUTTON) / 2.0,
-                    BUTTON,
-                    BUTTON,
-                )
-                .intersect(side);
+                let body_y = (footer.y + 1.0).min(footer.bottom());
+                let body_h = (footer.bottom() - body_y).max(0.0);
+                let mode_w = FOOTER.min(footer.w);
+                let mode_btn =
+                    Rect::new(footer.right() - mode_w, body_y, mode_w, body_h).intersect(side);
                 nav.view_mode = mode_btn;
-                let folder_w = (mode_btn.x - 4.0 - (footer.x + 8.0)).max(0.0);
-                nav.folder_menu = Rect::new(
-                    footer.x + 8.0,
-                    footer.y + (footer.h - BUTTON) / 2.0,
-                    folder_w,
-                    BUTTON,
-                )
-                .intersect(side);
+                let folder_w = (mode_btn.x - 1.0 - footer.x).max(0.0);
+                nav.folder_menu = Rect::new(footer.x, body_y, folder_w, body_h).intersect(side);
                 if self.panels.sidebar.view == SidebarView::Files {
                     let top = TOP_BAR_END + 4.0;
                     let tree_top = if !flat_list {
@@ -449,7 +441,7 @@ impl App {
             }
             SidebarTarget::FolderMenu => {
                 let menu = self.panels.sidebar.navigation.folder_menu;
-                self.open_notebook_workspaces((menu.x, menu.y - 4.0));
+                self.open_notebook_workspaces((menu.x + 8.0, menu.y - 4.0));
             }
             SidebarTarget::ViewModeToggle => {
                 use super::SidebarFileMode::{FlatList, Tree};
