@@ -324,17 +324,19 @@ impl App {
     pub(crate) fn adopt_restored(&mut self, restored: Restored) {
         if self.writing_workspace() {
             self.unsplit_editor();
-            let active = self.editor.active().map(|doc| doc.id);
-            // Leave recovered edits visible rather than silently dropping a legacy unsaved tab.
-            let clean: Vec<_> = self
-                .editor
-                .documents
-                .iter()
-                .filter(|doc| Some(doc.id) != active && !doc.is_dirty())
-                .map(|doc| doc.id)
-                .collect();
-            for id in clean {
-                self.discard_tab(id);
+            if !self.persistent_tabs() {
+                let active = self.editor.active().map(|doc| doc.id);
+                // Leave recovered edits visible rather than silently dropping a legacy unsaved tab.
+                let clean: Vec<_> = self
+                    .editor
+                    .documents
+                    .iter()
+                    .filter(|doc| Some(doc.id) != active && !doc.is_dirty())
+                    .map(|doc| doc.id)
+                    .collect();
+                for id in clean {
+                    self.discard_tab(id);
+                }
             }
         }
         self.disk.loads.text_scrolls.extend(

@@ -95,7 +95,7 @@ settings-editor-font = 源码字体
 settings-editor-size = 源码字号
 settings-tab-width = 制表符长度
 settings-auto-save = 自动保存
-settings-persistent-tabs = 常驻标签页
+settings-persistent-tabs = 多标签页
 settings-hot-exit = 恢复未保存的改动
 settings-confirm-close = 关闭前确认
 settings-restore-folder = 恢复上次的目录
@@ -141,7 +141,7 @@ settings-key-search = 搜索快捷键
 ## 设置项的说明。
 
 settings-auto-save-desc = 停止输入 1 秒后或切换焦点时自动保存已修改的文件
-settings-persistent-tabs-desc = 即使只打开一篇文档也始终显示标签栏，并在新标签页打开侧栏文档
+settings-persistent-tabs-desc = 在新标签页打开文档并始终显示标签栏；关闭后改为覆盖当前文档
 settings-hot-exit-desc = 退出时不逐个确认保存，下次启动时恢复未保存的修改（热退出）
 settings-confirm-close-desc = 关闭窗口或退出前先确认
 settings-restore-folder-desc = 启动时重新打开上次的目录和标签页

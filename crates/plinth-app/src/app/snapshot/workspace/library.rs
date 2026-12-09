@@ -335,6 +335,7 @@ fn notebook_main_area_browses_all_visible_files_and_follows_the_sidebar() {
 
     let config_card = hit(&app, LibraryTarget::Card(1));
     press(&mut app, config_card);
+    app.config.ui_persistent_tabs = Some(false);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&config));
     app.run(Command::Insert("saved when browsing\n".into()));
