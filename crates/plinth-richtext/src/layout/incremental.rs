@@ -76,6 +76,7 @@ impl Laid {
             .iter()
             .any(|r| self.blocks[r.clone()].iter().any(|(_, b)| b.is_shed()));
         let mut wanted = Vec::new();
+        let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
             let raw = build_live_raw(
@@ -98,6 +99,8 @@ impl Laid {
                     if !self.blocks[i].1.is_shed() {
                         continue;
                     }
+                    let old_h = self.blocks[i].1.height;
+                    let old_chars = self.blocks[i].1.chars;
                     let block = if let (0, Some(panel)) = (i, &properties) {
                         panel
                     } else {
@@ -117,7 +120,12 @@ impl Laid {
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     let laid = cx.layout_block(block, key.width, env, raw_i);
                     cx.table_widths = None;
+                    let dy = laid.height - old_h;
+                    let dc = laid.chars as isize - old_chars as isize;
                     self.blocks[i].1 = Arc::new(laid);
+                    if dy.abs() > 0.0 || dc != 0 {
+                        deltas.push((i, dy, dc));
+                    }
                 }
             }
             wanted = std::mem::take(&mut cx.wanted);
@@ -133,6 +141,17 @@ impl Laid {
                     .iter()
                     .flat_map(|r| self.blocks[r.clone()].iter().map(|(_, b)| &*b.memo)),
             );
+        }
+
+        if !deltas.is_empty() {
+            let mut blank_shifts = Vec::with_capacity(deltas.len());
+            for (i, dy, dc) in deltas {
+                self.apply_block_delta(i, dy, dc, &mut blank_shifts);
+            }
+            if !blank_shifts.is_empty() {
+                self.blanks.shift_blocks(&blank_shifts);
+                self.widgets.shift_blocks(&blank_shifts);
+            }
         }
 
         self.near = Some(near);

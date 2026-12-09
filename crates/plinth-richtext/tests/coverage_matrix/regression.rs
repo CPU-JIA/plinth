@@ -822,3 +822,209 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
     let hit = laid.source_at(0.0, 0.0, 4.0, blank_y + 2.0);
     assert_eq!(hit, Some(blank_byte));
 }
+
+#[test]
+fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
+    use plinth_richtext::{
+        ByteOffset, Decoration, DecorationId, DecorationLayer, DecorationSet, Laid, LayoutInput,
+        Near,
+    };
+
+    let mut doc = String::new();
+    for idx in 0..525 {
+        if idx == 520 {
+            doc.push_str("![sample](img.png)\n\n");
+        } else {
+            doc.push_str(&format!("Paragraph block {idx}\n\n"));
+        }
+    }
+    doc.push('\n');
+    let rope = Rope::from_str(&doc);
+    let parsed = markdown::parse(&doc);
+    assert!(parsed.blocks.len() > 512);
+
+    let trailing_blank_src = doc.len() - 1;
+    let block522_src = doc.find("Paragraph block 522").unwrap();
+    let mut decorations = DecorationSet::new();
+    decorations.upsert(Decoration::block_widget(
+        DecorationId(1),
+        DecorationLayer::Annotation,
+        ByteOffset(block522_src),
+        "after-widget",
+        40.0,
+        true,
+    ));
+
+    let mut renderer = plinth_render::Renderer::offscreen(
+        600.0,
+        400.0,
+        1.0,
+        plinth_render::Color::hex(0xffffff),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut memo = plinth_typeset::Memo::default();
+    let toggled = std::collections::HashSet::new();
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    let key = plinth_richtext::Key {
+        width: 500.0,
+        base: 16.0,
+        line_height: 1.6,
+        paragraph_gap: 0.75,
+        letter_spacing: 0.0,
+        fonts: 0,
+        theme_rev: 0,
+        text: plinth_render::Color::hex(0x202020),
+        background: plinth_render::Color::hex(0xffffff),
+        images: 0,
+        numbers: false,
+        tall: 400.0,
+        horizontal_scroll: true,
+    };
+    let mut images = std::collections::HashMap::new();
+    let img_path = std::path::PathBuf::from("img.png");
+    images.insert(img_path.clone(), plinth_typeset::ImageStatus::Failed);
+    let initial_near = Near {
+        rows: (0.0, 200.0),
+        blocks: std::iter::once(0..5).collect(),
+    };
+
+    let mut laid = None;
+    renderer.draw(|frame| {
+        let input = LayoutInput {
+            style: &style,
+            rope: Some(&rope),
+            preedit: "",
+            surface: plinth_render::Color::hex(0xffffff),
+            accent: plinth_render::Color::hex(0x3574f0),
+            colors: plinth_typeset::Colors::new(
+                plinth_render::Color::hex(0x202020),
+                plinth_render::Color::hex(0x808080),
+                plinth_render::Color::hex(0x3574f0),
+                false,
+            ),
+            dark: false,
+            token: &|_| plinth_render::Color::hex(0x000000),
+            images: &images,
+            image_path: &|_| Some(img_path.clone()),
+            memo: &mut memo,
+            toggled: &toggled,
+            editable: true,
+            checked: true,
+            properties: None,
+            decorations: Some(&decorations),
+            table_widths: None,
+            table_widths_rev: 0,
+        };
+        let (built, _) = Laid::build(
+            input,
+            frame,
+            &parsed,
+            key,
+            1,
+            None,
+            Vec::new(),
+            None,
+            Some(initial_near.clone()),
+        );
+        laid = Some(built);
+    });
+    let mut laid = laid.unwrap();
+
+    let top521_before = laid.iter_blocks().nth(521).unwrap().1;
+    let height_before = laid.height();
+    let (_, blank_y_before, _) = laid.caret_point(trailing_blank_src).unwrap();
+    let widget_y_before = laid.widget_by_id(DecorationId(1)).unwrap().rect.y;
+
+    // Resolve image to tall 120px height and scroll Near down to re-hydrate block 520.
+    images.insert(
+        img_path.clone(),
+        plinth_typeset::ImageStatus::Ready {
+            width: 120,
+            height: 120,
+            density: 1,
+        },
+    );
+    let moved_near = Near {
+        rows: (top521_before - 100.0, top521_before + 100.0),
+        blocks: std::iter::once(518..525).collect(),
+    };
+    renderer.draw(|frame| {
+        let input = LayoutInput {
+            style: &style,
+            rope: Some(&rope),
+            preedit: "",
+            surface: plinth_render::Color::hex(0xffffff),
+            accent: plinth_render::Color::hex(0x3574f0),
+            colors: plinth_typeset::Colors::new(
+                plinth_render::Color::hex(0x202020),
+                plinth_render::Color::hex(0x808080),
+                plinth_render::Color::hex(0x3574f0),
+                false,
+            ),
+            dark: false,
+            token: &|_| plinth_render::Color::hex(0x000000),
+            images: &images,
+            image_path: &|_| Some(img_path.clone()),
+            memo: &mut memo,
+            toggled: &toggled,
+            editable: true,
+            checked: true,
+            properties: None,
+            decorations: Some(&decorations),
+            table_widths: None,
+            table_widths_rev: 0,
+        };
+        let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
+    });
+
+    let top521_after = laid.iter_blocks().nth(521).unwrap().1;
+    let dy = top521_after - top521_before;
+    assert!(dy > 60.0, "expected block 520 growth, got dy={dy}");
+    assert!((laid.height() - height_before - dy).abs() < 0.5);
+    let (_, blank_y_after, _) = laid.caret_point(trailing_blank_src).unwrap();
+    assert!((blank_y_after - blank_y_before - dy).abs() < 0.5);
+    let widget_y_after = laid.widget_by_id(DecorationId(1)).unwrap().rect.y;
+    assert!((widget_y_after - widget_y_before - dy).abs() < 0.5);
+}
+
+#[test]
+fn session_settle_without_edit_sanitizes_decorations_to_utf8_boundaries() {
+    use plinth_richtext::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
+
+    let mut session = plinth_richtext::DocumentSession::default();
+    session.reset(Some(1));
+    let initial = Rope::from_str("first long line with plenty of ascii bytes\n");
+    session.dispatch(plinth_richtext::SessionInput::Settle {
+        rope: &initial,
+        edit: None,
+    });
+    session.decorations.upsert(Decoration::mark(
+        DecorationId(1),
+        DecorationLayer::Annotation,
+        ByteOffset::range(4..30),
+        MarkStyle::SolidUnderline(plinth_render::Color::hex(0x3366ff)),
+    ));
+    session.decorations.upsert(Decoration::mark(
+        DecorationId(2),
+        DecorationLayer::Annotation,
+        ByteOffset::range(20..35),
+        MarkStyle::SolidUnderline(plinth_render::Color::hex(0x3366ff)),
+    ));
+
+    // Settle onto a shorter multibyte document without an explicit edit range.
+    let shorter = Rope::from_str("中文🦀");
+    session.dispatch(plinth_richtext::SessionInput::Settle {
+        rope: &shorter,
+        edit: None,
+    });
+    let surviving = session
+        .decorations
+        .get(DecorationId(1))
+        .unwrap()
+        .range
+        .clone();
+    assert_eq!(surviving, ByteOffset::range(3..shorter.len_bytes()));
+    assert!(session.decorations.get(DecorationId(2)).is_none());
+}
