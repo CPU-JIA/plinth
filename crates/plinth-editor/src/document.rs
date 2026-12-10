@@ -234,6 +234,8 @@ pub enum Unsupported {
     Workbook,
     /// docx 文字文档：编辑区显示转换成 Markdown 后排版的阅读视图，由界面读取和转换。
     Docx,
+    /// 飞书 / Quiet `DocxXML` 文档：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
+    DocxXml,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     Epub,
     /// PDF（只在能预览 PDF 的平台上，见 `plinth_preview::pdf::supported`）：
@@ -248,9 +250,12 @@ pub enum Unsupported {
 }
 
 impl Unsupported {
-    /// 是否显示转换成 Markdown 后排版的阅读视图（docx、EPUB）。
+    /// 是否显示转换成 Markdown 后排版的阅读视图（docx、DocxXML、EPUB）。
     pub fn reads_as_markdown(&self) -> bool {
-        matches!(self, Unsupported::Docx | Unsupported::Epub)
+        matches!(
+            self,
+            Unsupported::Docx | Unsupported::DocxXml | Unsupported::Epub
+        )
     }
 }
 
@@ -274,6 +279,7 @@ impl std::fmt::Display for Unsupported {
             Unsupported::Image => f.write_str(t!("editor-unsupported-image")),
             Unsupported::Workbook => f.write_str(t!("editor-unsupported-workbook")),
             Unsupported::Docx => f.write_str(t!("editor-unsupported-docx")),
+            Unsupported::DocxXml => f.write_str(t!("editor-unsupported-docxml")),
             Unsupported::Epub => f.write_str(t!("editor-unsupported-epub")),
             Unsupported::Pdf => f.write_str(t!("editor-unsupported-pdf")),
             Unsupported::Binary(size) => {

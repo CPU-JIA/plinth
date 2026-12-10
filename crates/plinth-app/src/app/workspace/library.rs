@@ -29,6 +29,7 @@ const CACHED_FOLDERS: usize = 6;
 const CACHED_CARDS_PER_FOLDER: usize = 4096;
 const CACHED_PREVIEW_BYTES_PER_FOLDER: usize = 8 * 1024 * 1024;
 const PREVIEW_BYTES: u64 = 4096;
+const DOCXML_PREVIEW_BYTES: u64 = 256 * 1024;
 const PREVIEW_LINES: usize = 14;
 const LINE_CHARS: usize = 200;
 const PREVIEW_TABLE_ROWS: usize = 3;
@@ -712,7 +713,9 @@ impl App {
                         || p.parent() == Some(folder)
                         || p.parent().and_then(Path::parent) == Some(folder)
                         || (p.starts_with(folder)
-                            && (is_markdown(p) || AttachmentKind::of(p).is_some()))
+                            && (is_markdown(p)
+                                || is_docxml_candidate(p)
+                                || AttachmentKind::of(p).is_some()))
                 })
         }) {
             self.refresh_library();
@@ -1034,9 +1037,13 @@ fn scan_library(
     Ok(snapshot)
 }
 
+fn is_docxml_candidate(path: &Path) -> bool {
+    plinth_preview::docxml::is_docxml_extension(path)
+}
+
 fn file_card(root: &Path, entry: DirEntry) -> Card {
     let (name, content) = if !entry.symlink
-        && is_markdown(&entry.path)
+        && (is_markdown(&entry.path) || is_docxml_candidate(&entry.path))
         && let Some(lines) = read_page(root, &entry.path)
     {
         (note_name(&entry), CardContent::Note(lines))
@@ -1106,7 +1113,9 @@ fn folder_preview(root: &Path, folder: &Path, show_hidden: bool) -> Option<Folde
                     pending.push_back((children, depth + 1));
                 }
             } else if entry.kind == EntryKind::File
-                && (is_markdown(&entry.path) || AttachmentKind::of(&entry.path).is_some())
+                && (is_markdown(&entry.path)
+                    || plinth_preview::docxml::is_docxml_file(&entry.path)
+                    || AttachmentKind::of(&entry.path).is_some())
                 && let Ok(meta) = plinth_backend::fs::symlink_metadata(&entry.path)
                 && meta.is_file()
             {
@@ -1145,6 +1154,7 @@ fn folder_preview(root: &Path, folder: &Path, show_hidden: bool) -> Option<Folde
     reason = "笔记库只浏览本机目录，按字节上限读取缩略页"
 )]
 fn read_page(root: &Path, path: &Path) -> Option<Vec<PreviewLine>> {
+    let docxml = is_docxml_candidate(path);
     #[cfg(target_arch = "wasm32")]
     {
         let meta = plinth_backend::fs::symlink_metadata(path).ok()?;
@@ -1154,6 +1164,10 @@ fn read_page(root: &Path, path: &Path) -> Option<Vec<PreviewLine>> {
             return None;
         }
         let text = plinth_backend::fs::read_to_string(path).ok()?;
+        if docxml {
+            let converted = plinth_preview::docxml::convert(text.as_bytes()).ok()?;
+            return Some(preview_lines(&converted.markdown));
+        }
         return Some(preview_lines(&text));
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1165,12 +1179,24 @@ fn read_page(root: &Path, path: &Path) -> Option<Vec<PreviewLine>> {
         {
             return None;
         }
+        let limit = if docxml {
+            DOCXML_PREVIEW_BYTES
+        } else {
+            PREVIEW_BYTES
+        };
         let mut bytes = Vec::new();
         File::open(path)
             .ok()?
-            .take(PREVIEW_BYTES)
+            .take(limit)
             .read_to_end(&mut bytes)
             .ok()?;
+        if docxml {
+            if !plinth_preview::docxml::is_docxml_bytes(&bytes) {
+                return None;
+            }
+            let converted = plinth_preview::docxml::convert(&bytes).ok()?;
+            return Some(preview_lines(&converted.markdown));
+        }
         let text =
             plinth_editor::encoding::decode_prefix(&bytes, metadata.len() > bytes.len() as u64);
         Some(preview_lines(&text))
@@ -1314,4 +1340,48 @@ fn collect_lines(
             Block::Footnote(..) => {}
         }
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn library_cards_preview_docxml_but_keep_pom_as_file() {
+    let dir = std::env::temp_dir().join(format!("plinth-lib-docxml-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = plinth_config::files::canonicalize(&dir).unwrap();
+
+    let guide = root.join("欢迎使用 Quiet.xml");
+    std::fs::write(
+        &guide,
+        "<title>欢迎使用 Quiet</title><p>这是一个正文段落。</p>",
+    )
+    .unwrap();
+    let pom = root.join("pom.xml");
+    std::fs::write(
+        &pom,
+        "<project><modelVersion>4.0.0</modelVersion></project>",
+    )
+    .unwrap();
+
+    let entries = list_dir(&root).unwrap();
+    let guide_entry = entries
+        .iter()
+        .find(|e| e.name == "欢迎使用 Quiet.xml")
+        .unwrap()
+        .clone();
+    let pom_entry = entries
+        .iter()
+        .find(|e| e.name == "pom.xml")
+        .unwrap()
+        .clone();
+
+    let guide_card = file_card(&root, guide_entry);
+    assert_eq!(guide_card.name, "欢迎使用 Quiet");
+    assert!(matches!(guide_card.content, CardContent::Note(ref lines) if !lines.is_empty()));
+
+    let pom_card = file_card(&root, pom_entry);
+    assert_eq!(pom_card.name, "pom.xml");
+    assert!(matches!(pom_card.content, CardContent::File));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

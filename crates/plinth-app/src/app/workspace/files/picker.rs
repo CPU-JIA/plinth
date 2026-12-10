@@ -107,7 +107,7 @@ impl App {
                         directories: true,
                         dir: None,
                         extensions: Some(&[
-                            "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
+                            "zip", "docx", "docm", "xml", "md", "markdown", "html", "htm", "epub",
                         ]),
                     },
                 },

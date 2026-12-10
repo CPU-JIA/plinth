@@ -421,7 +421,7 @@ fn draw_card_content<'a>(
         }
         CardContent::File => {
             brush.sheet(frame, rect, brush.edge(), 16.0);
-            brush.file(frame, rect, &card.name);
+            brush.file(frame, rect, &card.name, false);
         }
         CardContent::Attachment(kind) => {
             brush.sheet(frame, rect, brush.edge(), 16.0);
@@ -708,28 +708,59 @@ impl CardBrush<'_> {
         }
     }
 
-    fn file(&self, frame: &mut Frame<'_>, rect: Rect, name: &str) {
+    fn file(&self, frame: &mut Frame<'_>, rect: Rect, name: &str, inset: bool) {
         let margin = (rect.w * 0.075).clamp(10.0, 22.0);
         let body = rect.inset(margin, margin);
         let clip = self.clip.intersect(body);
-        let icon = Rect::new(body.x, body.y, 32.0, 32.0);
-        frame.rect_clipped(icon, self.p.hover, 8.0, clip);
-        draw_file_icon(
-            frame,
-            self.p,
-            (center(icon).0 - icons::FILE_WIDTH / 2.0, center(icon).1),
-            name,
+        let title_size = (rect.w * 0.065).clamp(12.0, 17.0);
+        let height = if inset {
+            body.h * 0.62
+        } else {
+            body.h - title_size - 12.0
+        };
+        let panel = Rect::new(body.x, body.y, body.w, height.max(0.0));
+        if panel.w > 0.0 && panel.h > 0.0 {
+            let panel_clip = clip.intersect(panel);
+            frame.rect_clipped(panel, self.p.hover, 8.0, panel_clip);
+            let ext = Path::new(name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .filter(|e| !e.is_empty())
+                .map_or_else(|| "FILE".to_owned(), str::to_ascii_uppercase);
+            let ext_size = (panel.w * 0.115).clamp(10.5, 16.0);
+            let ext_text = ellipsize(frame, &ext, ext_size, (panel.w - 16.0).max(0.0));
+            let ext_w = frame.measure_faux(FontKind::Ui, BOLD, ext_size, &ext_text);
+            let (cx, cy) = center(panel);
+            draw_file_icon(
+                frame,
+                self.p,
+                (cx - icons::FILE_WIDTH / 2.0, cy - ext_size * 0.65),
+                name,
+                panel_clip,
+            );
+            frame.text_faux(
+                FontKind::Ui,
+                BOLD,
+                ext_size,
+                cx - ext_w * 0.5,
+                cy + ext_size * 0.95,
+                &ext_text,
+                self.p.text_muted,
+                panel_clip,
+            );
+        }
+        let title = ellipsize(frame, name, title_size, (body.w - 3.0).max(0.0));
+        let title_y = panel.bottom() + 9.0 + title_size;
+        frame.text_faux(
+            FontKind::Ui,
+            BOLD,
+            title_size,
+            body.x,
+            title_y,
+            &title,
+            self.p.text,
             clip,
         );
-        let size = (rect.w * 0.065).clamp(12.0, 17.0);
-        let lines = crate::layout::wrap_text(name, body.w, |s| {
-            frame.measure_faux(FontKind::Ui, BOLD, size, s)
-        });
-        let mut y = icon.bottom() + 9.0 + size;
-        for line in lines.iter().take(2) {
-            frame.text_faux(FontKind::Ui, BOLD, size, body.x, y, line, self.p.text, clip);
-            y += size * 1.18;
-        }
     }
 
     fn attachment(
@@ -1049,7 +1080,7 @@ impl CardBrush<'_> {
                     {
                         self.attachment(frame, sheet, &card.name, kind, Some(preview), true);
                     } else {
-                        self.file(frame, sheet, &card.name);
+                        self.file(frame, sheet, &card.name, true);
                     }
                 }
             }
