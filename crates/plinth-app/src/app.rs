@@ -127,6 +127,7 @@ pub enum UserEvent {
     ThemeFilesChanged,
     /// 用户扩展目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
     ExtensionFilesChanged,
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
