@@ -1028,3 +1028,50 @@ fn block_widget_with_actions_renders_via_cpui_and_collects_hits() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn markdown_vertical_spacing_keeps_uniform_block_rhythm() {
+    let source = concat!(
+        "Paragraph one.\n\n",
+        "Paragraph two.\n\n",
+        "- List item\n\n",
+        "> Quote block\n\n",
+        "```js\nlet x = 1;\n```\n\n",
+        "## Heading section\n\n",
+        "After heading.\n",
+    );
+    let (mut app, dir) = live_doc("md-vertical-rhythm", source);
+    paint(&mut app);
+
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    assert_eq!(laid.block_count(), 7);
+
+    let gap = |i: usize| {
+        let bottom = laid.top(i) + laid.block_at(i).unwrap().height;
+        laid.top(i + 1) - bottom
+    };
+    for (label, g) in [
+        ("para->para", gap(0)),
+        ("para->list", gap(1)),
+        ("list->quote", gap(2)),
+        ("quote->code", gap(3)),
+    ] {
+        assert!(
+            (g - 8.0).abs() <= 0.5,
+            "expected ~8px gap for {label}, got {g}"
+        );
+    }
+
+    let before_heading = gap(4);
+    assert!(
+        before_heading >= 16.0 && before_heading > gap(0) + 6.0,
+        "heading should retain a distinct top section break, got {before_heading}"
+    );
+    let after_heading = gap(5);
+    assert!(
+        (after_heading - 8.0).abs() <= 0.5,
+        "expected ~8px gap after heading, got {after_heading}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

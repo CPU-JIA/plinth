@@ -165,10 +165,7 @@ impl Cx<'_, '_> {
             ),
         };
         let inner = self.style.quote_indent.map_or_else(
-            || {
-                x + if has_bar { bar } else { 0.0 }
-                    + if alert.is_some() { base * 0.85 } else { base }
-            },
+            || x + if has_bar { bar } else { 0.0 } + base * 0.75,
             |indent| x + indent,
         );
         let room = (width - (inner - x) - pad_x).max(1.0);
@@ -356,7 +353,7 @@ impl Cx<'_, '_> {
         }
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
-        let indent = (base * 1.25).round();
+        let indent = (base * self.style.list_indent.unwrap_or(1.5)).round();
         let flow = self.flow(summary, x + indent, y, width - indent, para, &mut out.items);
         let arrow = if open { "▾" } else { "▸" };
         out.items
@@ -371,7 +368,7 @@ impl Cx<'_, '_> {
             return flow;
         }
         let top = y + flow.height + base * 0.5;
-        let inner = self.blocks(blocks, x, top, width, env, out);
+        let inner = self.blocks(blocks, x + indent, top, (width - indent).max(1.0), env, out);
         Flow {
             height: top + inner.height - y,
             first_baseline: flow.first_baseline,
@@ -405,7 +402,7 @@ impl Cx<'_, '_> {
     ) {
         let base = self.base;
         let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-        let cx = content_x - base * 0.75;
+        let cx = content_x - base * 0.95;
         let color = self.colors.elements.list_marker.unwrap_or(env.color);
         let draw_dot = |out: &mut Vec<Item>, r: f32| {
             out.push(Item::Fill {

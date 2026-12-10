@@ -395,7 +395,7 @@ impl Cx<'_, '_> {
         }
 
         let base = self.base;
-        let indent = base * self.style.list_indent.unwrap_or(2.0);
+        let indent = base * self.style.list_indent.unwrap_or(1.5);
         let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
         let content_x = indent;
         let room = (width - indent).max(1.0);
@@ -442,7 +442,7 @@ impl Cx<'_, '_> {
                 let line_mid = baseline.map_or(item_top + base * 0.75, |b| b - base * 0.35);
                 item_out.items.push(Item::Check {
                     rect: Rect::new(
-                        content_x - size - base * 0.45,
+                        content_x - size - base * 0.55,
                         line_mid - size / 2.0,
                         size,
                         size,
