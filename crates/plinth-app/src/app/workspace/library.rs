@@ -15,6 +15,7 @@ use super::*;
 use crate::app::scroll::ScrollTarget;
 
 mod attachment;
+pub(crate) mod drag;
 mod motion;
 pub(crate) use attachment::{AttachmentKind, AttachmentPreview, JsonExcerpt};
 use motion::FolderMotion;
@@ -55,7 +56,7 @@ pub(crate) struct Grid {
 
 impl Grid {
     pub(crate) fn new(area: Rect, cards: &[Card]) -> Self {
-        Self::for_cards(area, cards.first().is_some_and(Card::is_folder))
+        Self::for_cards(area, cards.iter().any(Card::is_folder))
     }
 
     pub(crate) fn for_cards(area: Rect, has_folders: bool) -> Self {
@@ -188,10 +189,11 @@ struct Snapshot {
     attachments: Attachments,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct ListingOptions {
     show_hidden: bool,
     reverse: bool,
+    manual: Option<Vec<String>>,
 }
 
 struct CachedFolder {
@@ -226,6 +228,7 @@ pub(crate) struct Library {
     pub(crate) error: Option<String>,
     pub(crate) scroll: f32,
     folders: FolderMotion,
+    pub(crate) card_drag: Option<drag::LibraryCardDrag>,
     /// 进入、退出或切换文件夹时的双快照焦点缩放过渡；结束时立即释放快照内存。
     pub(crate) transition: Option<FolderTransition>,
     /// 鼠标按下文件夹卡片瞬间顺手保存的画面快照，松开进入时直接复用，免去首帧重绘 9-12 张文件夹卡片。
@@ -250,6 +253,7 @@ impl Default for Library {
             error: None,
             scroll: 0.0,
             folders: FolderMotion::default(),
+            card_drag: None,
             transition: None,
             press_shot: None,
             pressed: None,
@@ -284,7 +288,21 @@ impl Library {
     }
 
     pub(crate) fn folder_pose(&self, card: usize) -> FolderPose {
-        self.folders.pose(card)
+        self.cards
+            .get(card)
+            .map_or_else(FolderPose::default, |c| self.folders.pose(&c.path))
+    }
+
+    pub(crate) fn card_hover_unit(&self, card: usize) -> f32 {
+        self.cards
+            .get(card)
+            .map_or(0.0, |c| self.folders.card_hover_unit(&c.path))
+    }
+
+    pub(crate) fn card_offset(&self, card: usize) -> [f32; 2] {
+        self.cards
+            .get(card)
+            .map_or([0.0, 0.0], |c| self.folders.card_offset(&c.path))
     }
 
     pub(crate) fn attachment_preview(&self, path: &Path) -> Option<&AttachmentPreview> {
@@ -292,7 +310,9 @@ impl Library {
     }
 
     pub(in crate::app) fn animating(&self) -> bool {
-        self.folders.moving() || self.transition.is_some()
+        self.folders.moving()
+            || self.card_drag.as_ref().is_some_and(|d| d.started)
+            || self.transition.is_some()
     }
 
     pub(in crate::app) fn settle_animations(&mut self) {
@@ -347,11 +367,11 @@ impl Library {
         }
     }
 
-    fn take_cached(&mut self, path: &Path, options: ListingOptions) -> Option<Snapshot> {
+    fn take_cached(&mut self, path: &Path, options: &ListingOptions) -> Option<Snapshot> {
         let index = self
             .recent
             .iter()
-            .position(|entry| entry.path == path && entry.options == options)?;
+            .position(|entry| entry.path == path && &entry.options == options)?;
         self.recent.remove(index).map(|entry| entry.snapshot)
     }
 
@@ -362,7 +382,9 @@ impl Library {
 
     #[cfg(test)]
     pub(in crate::app) fn freeze_folder_motion(&mut self, card: usize, open: bool, millis: u64) {
-        self.folders.freeze(card, open, millis);
+        if let Some(c) = self.cards.get(card) {
+            self.folders.freeze(c.path.clone(), open, millis);
+        }
     }
 
     #[cfg(test)]
@@ -386,26 +408,46 @@ impl Library {
 }
 
 impl App {
-    /// 主页切换或鼠标离开时收回纸张；其他卡片不播放动画。
+    /// 主页切换或鼠标离开时推进文件夹与卡片弹簧。
     pub(crate) fn track_library_motion(&mut self) {
-        let hot = match self.pointer.hover {
+        let hot_folder = match self.pointer.hover {
             Hover::Library(
                 LibraryTarget::Card(index)
                 | LibraryTarget::NewInFolder(index)
                 | LibraryTarget::FolderMenu(index),
             ) if self.library_shown()
+                && !self.library.has_card_drag()
                 && self.library.cards.get(index).is_some_and(Card::is_folder) =>
             {
-                Some(index)
+                self.library.cards.get(index).map(|c| c.path.clone())
             }
             _ => None,
         };
+        let hot_card = match self.pointer.hover {
+            Hover::Library(LibraryTarget::Card(index))
+                if self.library_shown()
+                    && !self.library.has_card_drag()
+                    && self
+                        .library
+                        .cards
+                        .get(index)
+                        .is_some_and(|c| !c.is_folder()) =>
+            {
+                self.library.cards.get(index).map(|c| c.path.clone())
+            }
+            _ => None,
+        };
+        let over_folder = self.library.drop_over_folder().map(Path::to_path_buf);
+        let grid = Grid::new(self.layout.editor, &self.library.cards);
+        let card_size = (grid.width.max(1.0), grid.height.max(1.0));
         let animate = self.library_shown()
             && (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
             && self.animations_on();
+        let now = web_time::Instant::now();
+        self.sync_library_drag_motion(now, animate);
         self.library
             .folders
-            .update(hot, animate, web_time::Instant::now());
+            .update(hot_folder, hot_card, over_folder, card_size, animate, now);
     }
 
     pub(crate) fn library_root(&self) -> Option<&Path> {
@@ -541,11 +583,10 @@ impl App {
                 };
                 let path = card.path.clone();
                 if card.is_folder() {
-                    self.library.pressed = Some(path);
-                    self.library.folders.press(index);
-                } else {
-                    self.open_path(&path);
+                    self.library.pressed = Some(path.clone());
+                    self.library.folders.press(&path);
                 }
+                self.arm_library_card_drag(index, self.pointer.mouse);
             }
         }
         self.request_redraw();
@@ -620,6 +661,7 @@ impl App {
         self.library.error = None;
         self.library.scroll = 0.0;
         self.library.folders = FolderMotion::default();
+        self.library.card_drag = None;
         self.library.transition = None;
         self.library.press_shot = None;
         self.library.pressed = None;
@@ -640,7 +682,7 @@ impl App {
         let old_attachments = std::mem::take(&mut self.library.attachments);
         let old_error = self.library.error.take();
         let old_listing = self.library.listing.take();
-        if let (Some(path), Some(options)) = (old_folder.clone(), old_listing) {
+        if let (Some(path), Some(options)) = (old_folder.clone(), old_listing.clone()) {
             self.library
                 .cache_folder(path, options, &old_cards, &old_attachments);
         }
@@ -673,7 +715,10 @@ impl App {
                 {
                     OutgoingLayer::Captured(snap)
                 } else {
-                    let poses = (0..old_cards.len()).map(|i| old_folders.pose(i)).collect();
+                    let poses = old_cards
+                        .iter()
+                        .map(|c| old_folders.pose(&c.path))
+                        .collect();
                     OutgoingLayer::Pending(Box::new(OutgoingLibrary {
                         folder: old_folder.clone(),
                         cards: old_cards,
@@ -691,7 +736,7 @@ impl App {
 
         self.library.generation.fetch_add(1, Ordering::Relaxed);
         let options = self.library_listing_options();
-        if let Some(snapshot) = self.library.take_cached(&folder, options) {
+        if let Some(snapshot) = self.library.take_cached(&folder, &options) {
             self.library.cards = snapshot.cards;
             self.library.attachments = snapshot.attachments;
             self.library.listing = Some(options);
@@ -723,9 +768,19 @@ impl App {
     }
 
     fn library_listing_options(&self) -> ListingOptions {
+        let manual = if self.panels.sidebar.manual_sort {
+            self.library
+                .folder
+                .as_ref()
+                .and_then(|dir| self.panels.sidebar.manual_orders.get(dir))
+                .cloned()
+        } else {
+            None
+        };
         ListingOptions {
             show_hidden: self.panels.sidebar.show_hidden_files,
             reverse: self.panels.sidebar.reverse_name_order,
+            manual,
         }
     }
 
@@ -733,6 +788,38 @@ impl App {
         if self.library.folder.is_some() {
             self.library.queued = true;
             self.start_library_scan();
+        }
+    }
+
+    pub(in crate::app) fn reorder_library_cards_in_place(&mut self, dir: &Path, names: &[String]) {
+        self.library.recent.retain(|entry| entry.path != dir);
+        if self.library.folder.as_deref() != Some(dir) {
+            return;
+        }
+        let mut rank: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+        for (pos, name) in names.iter().enumerate() {
+            rank.entry(name.as_str()).or_insert(pos);
+        }
+        let old = std::mem::take(&mut self.library.cards);
+        let mut keyed: Vec<(usize, usize, Card)> = old
+            .into_iter()
+            .enumerate()
+            .map(|(i, card)| {
+                let entry_name = card
+                    .path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&card.name);
+                let pos = rank.get(entry_name).map_or((1, i), |&idx| (0, idx));
+                (pos.0, pos.1, card)
+            })
+            .collect();
+        keyed.sort_by_key(|&(grp, pos, _)| (grp, pos));
+        self.library.cards = keyed.into_iter().map(|(_, _, c)| c).collect();
+        self.library.listing = Some(self.library_listing_options());
+        self.hits.library.clear();
+        if let Some(transition) = self.library.transition.as_mut() {
+            transition.invalidate_incoming();
         }
     }
 
@@ -757,7 +844,6 @@ impl App {
             .map(|c| &c.path)
             .eq(snapshot.cards.iter().map(|c| &c.path))
         {
-            library.folders = FolderMotion::default();
             library.pressed = None;
             self.hits.library.clear();
         }
@@ -808,7 +894,7 @@ impl App {
         let proxy = self.link.proxy.clone();
         self.spawn_then(UserEvent::LibraryScanned, move || {
             let emit = |update: ScanUpdate| {
-                let _ = sender.send((version, options, update));
+                let _ = sender.send((version, options.clone(), update));
                 if let Some(proxy) = &proxy {
                     let _ = proxy.send_event(UserEvent::LibraryScanned);
                 }
@@ -819,8 +905,7 @@ impl App {
                         scan_library_progressive(
                             &root,
                             &folder,
-                            options.show_hidden,
-                            options.reverse,
+                            &options,
                             || generation.load(Ordering::Relaxed) != version,
                             &emit,
                         )
@@ -832,7 +917,7 @@ impl App {
                             }
                         })
                     } else {
-                        scan_library(&root, &folder, options.show_hidden, options.reverse, || {
+                        scan_library(&root, &folder, &options, || {
                             generation.load(Ordering::Relaxed) != version
                         })
                         .map(|snapshot| ScanUpdate::Complete(Ok(snapshot)))
@@ -897,9 +982,24 @@ impl App {
     }
 }
 
-fn sorted_entries(folder: &Path, show_hidden: bool, reverse: bool) -> io::Result<Vec<DirEntry>> {
-    let mut entries = visible_entries(folder, show_hidden)?;
-    if reverse {
+fn sorted_entries(folder: &Path, options: &ListingOptions) -> io::Result<Vec<DirEntry>> {
+    let mut entries = visible_entries(folder, options.show_hidden)?;
+    if let Some(order) = options.manual.as_deref() {
+        let mut rank: HashMap<&str, usize> = HashMap::with_capacity(order.len());
+        for (pos, name) in order.iter().enumerate() {
+            rank.entry(name.as_str()).or_insert(pos);
+        }
+        let mut keyed: Vec<(usize, usize, DirEntry)> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let k = rank.get(e.name.as_str()).map_or((1, i), |&pos| (0, pos));
+                (k.0, k.1, e)
+            })
+            .collect();
+        keyed.sort_by_key(|&(grp, pos, _)| (grp, pos));
+        entries = keyed.into_iter().map(|(_, _, e)| e).collect();
+    } else if options.reverse {
         let split = entries.partition_point(|entry| entry.kind == EntryKind::Dir);
         entries[..split].reverse();
         entries[split..].reverse();
@@ -972,12 +1072,11 @@ fn scan_entry(
 fn scan_library_progressive(
     root: &Path,
     folder: &Path,
-    show_hidden: bool,
-    reverse: bool,
+    options: &ListingOptions,
     canceled: impl Fn() -> bool,
     emit: &impl Fn(ScanUpdate),
 ) -> io::Result<bool> {
-    let entries = sorted_entries(folder, show_hidden, reverse)?;
+    let entries = sorted_entries(folder, options)?;
     if entries.is_empty() {
         return Ok(false);
     }
@@ -1006,7 +1105,12 @@ fn scan_library_progressive(
             flush(&mut cards, &mut attachments);
             files = true;
         }
-        cards.push(scan_entry(root, entry, show_hidden, &mut attachments));
+        cards.push(scan_entry(
+            root,
+            entry,
+            options.show_hidden,
+            &mut attachments,
+        ));
         if cards.len() == SCAN_BATCH_SIZE {
             flush(&mut cards, &mut attachments);
         }
@@ -1018,11 +1122,10 @@ fn scan_library_progressive(
 fn scan_library(
     root: &Path,
     folder: &Path,
-    show_hidden: bool,
-    reverse: bool,
+    options: &ListingOptions,
     canceled: impl Fn() -> bool,
 ) -> io::Result<Snapshot> {
-    let entries = sorted_entries(folder, show_hidden, reverse)?;
+    let entries = sorted_entries(folder, options)?;
     let mut snapshot = Snapshot {
         cards: Vec::with_capacity(entries.len()),
         attachments: HashMap::new(),
@@ -1031,7 +1134,7 @@ fn scan_library(
         if canceled() {
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
-        let card = scan_entry(root, entry, show_hidden, &mut snapshot.attachments);
+        let card = scan_entry(root, entry, options.show_hidden, &mut snapshot.attachments);
         snapshot.cards.push(card);
     }
     Ok(snapshot)

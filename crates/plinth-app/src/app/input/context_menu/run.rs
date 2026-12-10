@@ -452,14 +452,23 @@ impl App {
                 MenuCommand::NotebookOutline => self.show_outline(),
                 MenuCommand::NotebookNameOrder(_)
                 | MenuCommand::NotebookShowHidden
-                | MenuCommand::TreeModifiedOrder => {
+                | MenuCommand::TreeModifiedOrder
+                | MenuCommand::TreeManualOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
                             self.panels.sidebar.reverse_name_order = reverse;
                             self.panels.sidebar.sort_by_modified = false;
+                            self.panels.sidebar.manual_sort = false;
                         }
                         MenuCommand::TreeModifiedOrder => {
                             self.panels.sidebar.sort_by_modified = true;
+                            self.panels.sidebar.manual_sort = false;
+                            self.panels.sidebar.file_mode =
+                                crate::app::workspace::SidebarFileMode::Tree;
+                        }
+                        MenuCommand::TreeManualOrder => {
+                            self.panels.sidebar.manual_sort = true;
+                            self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }

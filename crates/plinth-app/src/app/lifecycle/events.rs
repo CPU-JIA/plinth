@@ -740,6 +740,8 @@ impl App {
 
         earliest(&mut wake, self.tree_drag_tick(now));
 
+        earliest(&mut wake, self.library_drag_tick(now));
+
         earliest(&mut wake, self.file_hover_tick(now));
 
         earliest(&mut wake, self.window_frame_tick(now));

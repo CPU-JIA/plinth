@@ -984,6 +984,7 @@ impl App {
                 Item(NotebookNameOrder(false), true),
                 Item(NotebookNameOrder(true), true),
                 Item(TreeModifiedOrder, true),
+                Item(TreeManualOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),
                 Separator,

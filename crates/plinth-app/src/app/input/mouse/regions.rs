@@ -338,6 +338,7 @@ impl App {
         let count = self.click_count(x, y);
         let sticky = self.tree_sticky_at(y).map(|s| s.level);
         let segment = self.tree_segment_at(index, x);
+        let row_rect = self.tree_row_geometry(index).0;
         let Some(ws) = &mut self.editor.workspace else {
             return;
         };
@@ -353,6 +354,7 @@ impl App {
             ws.select_segment(index, segment.as_deref());
         }
         let mut drag = TreeDrag::new(ws, index, (x, y));
+        drag.arm_row(row_rect, y);
         drag.sticky = sticky;
         drag.keep = count == 2;
         self.panels.tree.drag = Some(drag);
