@@ -35,7 +35,6 @@ ropey.workspace = true
 unicode-segmentation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-url = "2.5"
 roxmltree.workspace = true
 web-time.workspace = true
 
