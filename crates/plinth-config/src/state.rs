@@ -194,6 +194,10 @@ pub struct Session {
     pub text_scrolls: Vec<(PathBuf, (f64, f32))>,
     /// 侧栏是否收起；没有记录过的目录为 `false`，打开时显示文件树。
     pub sidebar_hidden: bool,
+    /// 是否启用文件树与文件夹卡片的手动排序。
+    pub manual_sort: bool,
+    /// 各目录的手动排序条目名列表（仅保存在系统应用数据目录，不污染工作区）。
+    pub manual_orders: Vec<(PathBuf, Vec<String>)>,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
     pub window: Option<WindowFrame>,
     /// 编辑区拆分成的窗格；没有拆分时为 `None`。
@@ -456,6 +460,21 @@ impl State {
                         .then(|| (PathBuf::from(path), (line, x)))
                 })
                 .collect();
+            let manual_orders = s
+                .get("manualOrders")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, value)| {
+                    let names: Vec<String> = value
+                        .as_array()?
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    (!names.is_empty()).then(|| (PathBuf::from(path), names))
+                })
+                .collect();
             Some(Session {
                 folder,
                 encodings,
@@ -473,6 +492,8 @@ impl State {
                 readonly_all: s.get("readOnlyAll").and_then(Json::as_bool) == Some(true),
                 name: s.get("name").and_then(Json::as_str).map(str::to_owned),
                 sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
+                manual_sort: s.get("manualSort").and_then(Json::as_bool) == Some(true),
+                manual_orders,
                 window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
                 panes: s.get("panes").and_then(read_panes),
             })
@@ -983,6 +1004,16 @@ impl State {
             // 展开是默认状态，不写。
             if session.sidebar_hidden {
                 items.push(("sidebarHidden", Json::Bool(true)));
+            }
+            if session.manual_sort {
+                items.push(("manualSort", Json::Bool(true)));
+            }
+            if !session.manual_orders.is_empty() {
+                let orders = session.manual_orders.iter().map(|(dir, names)| {
+                    let list = names.iter().cloned().map(Json::String).collect();
+                    (dir.to_string_lossy().into_owned(), Json::Array(list))
+                });
+                items.push(("manualOrders", Json::Object(orders.collect())));
             }
             if let Some(frame) = &session.window {
                 items.push(("window", window_json(frame)));

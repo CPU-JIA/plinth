@@ -438,6 +438,7 @@ impl App {
         self.panels.sidebar.motion.is_some()
             || self.panels.sidebar.footer_fade.is_some()
             || self.panels.tree.motion.is_some()
+            || self.panels.tree.fx.moving()
             || (self
                 .hits
                 .cloud_badges
@@ -631,6 +632,8 @@ pub(crate) struct Motions {
     /// 差异标签中未改动内容折叠、展开的过渡。
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
 }
+
+pub(crate) mod spring;
 
 #[cfg(test)]
 mod tests;

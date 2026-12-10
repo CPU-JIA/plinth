@@ -154,6 +154,8 @@ pub struct Workspace {
     excludes: Excludes,
     reverse_name_order: bool,
     sort_by_modified: bool,
+    manual_sort: bool,
+    manual_orders: HashMap<PathBuf, Vec<String>>,
     /// 已展开的目录（绝对路径）。
     expanded: HashSet<PathBuf>,
     /// 读过的目录内容，已排序。
@@ -285,6 +287,8 @@ impl Workspace {
             excludes: Excludes::default(),
             reverse_name_order: false,
             sort_by_modified: false,
+            manual_sort: false,
+            manual_orders: HashMap::new(),
             expanded: HashSet::from([root]),
             children: HashMap::new(),
             missing: Missing::default(),
@@ -323,6 +327,39 @@ impl Workspace {
             self.sort_by_modified = modified;
             self.rebuild();
         }
+    }
+
+    /// Enable or disable manual item ordering per folder.
+    pub fn set_manual_sort(&mut self, manual: bool) {
+        if self.manual_sort != manual {
+            self.manual_sort = manual;
+            self.rebuild();
+        }
+    }
+
+    /// Replace all persisted per-directory manual item orders.
+    pub fn set_manual_orders(&mut self, orders: HashMap<PathBuf, Vec<String>>) {
+        if self.manual_orders != orders {
+            self.manual_orders = orders;
+            if self.manual_sort {
+                self.rebuild();
+            }
+        }
+    }
+
+    /// Set the manual order for a single directory `dir` and rebuild if active.
+    pub fn set_dir_manual_order(&mut self, dir: PathBuf, order: Vec<String>) {
+        if self.manual_orders.get(&dir) != Some(&order) {
+            self.manual_orders.insert(dir, order);
+            if self.manual_sort {
+                self.rebuild();
+            }
+        }
+    }
+
+    /// Return the configured manual order for `dir` when present.
+    pub fn manual_order(&self, dir: &Path) -> Option<&[String]> {
+        self.manual_orders.get(dir).map(Vec::as_slice)
     }
 
     /// 返回文件树当前可见的行（按显示顺序）。
@@ -869,6 +906,10 @@ impl Workspace {
                 (children, self.compact)
             }
         };
+        let top_dir = top.0.first().and_then(|_| {
+            // Only apply root directory manual ordering when extra folders aren't wrapping root.
+            self.extra.is_empty().then_some(self.root.as_path())
+        });
         flatten(
             &mut self.children,
             &mut self.missing,
@@ -878,6 +919,7 @@ impl Workspace {
                 merge: top.1,
                 reverse: self.reverse_name_order,
                 modified: self.sort_by_modified,
+                manual: self.manual_sort.then_some(&self.manual_orders),
                 visible: &|entry| {
                     visible_entry(
                         entry,
@@ -888,6 +930,7 @@ impl Workspace {
                     )
                 },
             },
+            top_dir,
             top.0,
             None,
             &mut rows,
@@ -976,6 +1019,7 @@ struct TreeDisplay<'a> {
     merge: bool,
     reverse: bool,
     modified: bool,
+    manual: Option<&'a HashMap<PathBuf, Vec<String>>>,
     visible: &'a dyn Fn(&DirEntry) -> bool,
 }
 
@@ -984,11 +1028,13 @@ struct TreeDisplay<'a> {
 ///
 /// 展开的目录如果只有一项可见且也是目录，可以合并为一行。附加文件夹根目录不合并。
 /// 收起的目录不读取内容，因此不会访问磁盘去判断能否合并。
+#[allow(clippy::too_many_arguments)]
 fn flatten(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
     missing: &mut Missing,
     expanded: &HashSet<PathBuf>,
     display: TreeDisplay<'_>,
+    dir: Option<&Path>,
     children: Rc<[DirEntry]>,
     parent: Option<usize>,
     rows: &mut Vec<Entry>,
@@ -998,23 +1044,42 @@ fn flatten(
         merge,
         reverse,
         modified,
+        manual,
         visible,
     } = display;
     let depth = parent.map_or(0, |p| rows[p].depth + 1);
 
-    // Directories stay above files. Each group can be scanned backward without copying the cache.
-    let sorted = modified.then(|| {
-        let mut order: Vec<_> = (0..children.len()).collect();
-        order.sort_by_cached_key(|&index| {
-            let entry = &children[index];
-            let date = (entry.kind == EntryKind::File)
-                .then(|| entry.metadata().and_then(|info| info.modified))
-                .flatten();
-            (entry.kind == EntryKind::File, std::cmp::Reverse(date))
+    // Manual order overrides default/modified order when active for this directory.
+    let manual_sorted = manual.and_then(|orders| orders.get(dir?)).map(|order| {
+        let mut rank: HashMap<&str, usize> = HashMap::with_capacity(order.len());
+        for (pos, name) in order.iter().enumerate() {
+            rank.entry(name.as_str()).or_insert(pos);
+        }
+        let mut indices: Vec<usize> = (0..children.len()).collect();
+        indices.sort_by_key(|&i| {
+            let name = children[i].name.as_str();
+            rank.get(name).map_or((1usize, i), |&pos| (0usize, pos))
         });
-        order
+        indices
     });
-    let folders = if reverse && !modified {
+
+    // Directories stay above files. Each group can be scanned backward without copying the cache.
+    let sorted = if manual_sorted.is_some() {
+        manual_sorted
+    } else {
+        modified.then(|| {
+            let mut order: Vec<_> = (0..children.len()).collect();
+            order.sort_by_cached_key(|&index| {
+                let entry = &children[index];
+                let date = (entry.kind == EntryKind::File)
+                    .then(|| entry.metadata().and_then(|info| info.modified))
+                    .flatten();
+                (entry.kind == EntryKind::File, std::cmp::Reverse(date))
+            });
+            order
+        })
+    };
+    let folders = if reverse && !modified && sorted.is_none() {
         children.partition_point(|entry| entry.kind == EntryKind::Dir)
     } else {
         0
@@ -1067,7 +1132,16 @@ fn flatten(
                 merge: compact,
                 ..display
             };
-            flatten(cache, missing, expanded, display, inner, Some(row), rows);
+            flatten(
+                cache,
+                missing,
+                expanded,
+                display,
+                Some(&tail),
+                inner,
+                Some(row),
+                rows,
+            );
             rows[row].end = rows.len();
         }
     }

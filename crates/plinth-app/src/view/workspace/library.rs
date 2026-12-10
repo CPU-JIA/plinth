@@ -277,7 +277,36 @@ fn draw_live_grid(
         for index in grid.visible(app.library.cards.len(), scroll) {
             let c = &app.library.cards[index];
             let is_folder = matches!(c.content, CardContent::Folder(_));
-            let rect = grid.card(index, scroll, is_folder);
+            let base_rect = grid.card(index, scroll, is_folder);
+            if app.library.card_dragging(&c.path) {
+                let slot = if is_folder {
+                    Rect::new(
+                        base_rect.x,
+                        base_rect.y + base_rect.h * 0.06,
+                        base_rect.w,
+                        base_rect.h * 0.94,
+                    )
+                } else {
+                    base_rect
+                };
+                let slot_clip = slot.intersect(grid.body);
+                if slot_clip.w > 0.0 && slot_clip.h > 0.0 {
+                    frame.rect_clipped(slot, p.hover, 16.0, slot_clip);
+                }
+                continue;
+            }
+            let [ox, oy] = app.library.card_offset(index);
+            let hover_lift = if is_folder || !show_hover {
+                0.0
+            } else {
+                -2.5 * app.library.card_hover_unit(index)
+            };
+            let rect = Rect::new(
+                base_rect.x + ox,
+                base_rect.y + oy + hover_lift,
+                base_rect.w,
+                base_rect.h,
+            );
             let clip = rect.intersect(grid.body);
             if clip.w <= 0.0 || clip.h <= 0.0 {
                 continue;
@@ -294,6 +323,19 @@ fn draw_live_grid(
             } else {
                 clip
             };
+            if !is_folder && hover_lift.abs() > 0.05 {
+                let k = (-hover_lift / 2.5).clamp(0.0, 1.0);
+                frame.within(folder_clip, |frame| {
+                    frame.shadow(
+                        rect,
+                        16.0,
+                        12.0 * k,
+                        4.0 * k,
+                        Color::hex(0).alpha(if p.dark { 0.25 * k } else { 0.08 * k }),
+                        Some(frame.covered(rect, 16.0)),
+                    );
+                });
+            }
             let brush = CardBrush {
                 p,
                 clip: paint_clip,
@@ -318,7 +360,7 @@ fn draw_live_grid(
             );
             if is_folder && show_hover {
                 // Same footer controls as Quiet MD, drawn before the card hit so they win.
-                let reveal = pose.flap.clamp(0.0, 1.0);
+                let reveal = (pose.flap - pose.mouth).clamp(0.0, 1.0);
                 if reveal > 0.01 {
                     let size = 28.0;
                     let y = rect.bottom() - 14.0 + pose.lift() - size;
@@ -1086,14 +1128,19 @@ impl CardBrush<'_> {
             }
         }
 
-        let lean = rect.h * (0.03 * pose.flap + 0.05 * pose.dip);
+        if let Some([ax, ay, aw, ah]) = pose.arrival {
+            let arriving = Rect::new(rect.x + ax, rect.y + ay, aw, ah);
+            self.tilted_sheet(frame, arriving, 0.0, 42, true);
+        }
+
+        let lean = rect.h * (0.03 * pose.flap + 0.045 * pose.mouth + 0.05 * pose.dip);
         let left = 0.49 * rect.h + lean;
         let right = 0.54 * rect.h + lean;
         let front = folder_outline(
             base,
             left,
             right,
-            -3.0 * pose.flap,
+            -3.0 * pose.flap - 7.0 * pose.mouth,
             0.44 * rect.w,
             [-16.0, 6.0, 6.0, 26.0],
         );
@@ -1379,55 +1426,56 @@ pub(in crate::view) fn home_icon(
     );
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn image_filename_stays_at_the_bottom_when_preview_arrives() {
-        let p = Palette::for_dark(false);
-        let area = Rect::new(0.0, 0.0, 200.0, 240.0);
-        let capture = |preview| {
-            let mut renderer =
-                plinth_render::Renderer::offscreen(area.w, area.h, 1.0, p.editor_bg, None, None)
-                    .unwrap();
-            renderer.draw(|frame| {
-                frame.rect(area, p.editor_bg);
-                let brush = CardBrush {
-                    p,
-                    clip: area,
-                    shadow_clip: area,
-                    hot: false,
-                };
-                brush.attachment(
-                    frame,
-                    area,
-                    "01.webp",
-                    AttachmentKind::Raster,
-                    preview,
-                    false,
-                );
-            });
-            let image = renderer.image().unwrap();
-            let title_row = (image.width * 205) as usize;
-            (
-                image.pixels[..title_row].to_vec(),
-                image.pixels[title_row..].to_vec(),
-            )
-        };
-        let image = AttachmentPreview::Image(plinth_preview::image::Pixels {
-            width: 2,
-            height: 2,
-            rgba: [210, 20, 20, 255].repeat(4),
-        });
-        let (empty_preview, waiting_title) = capture(None);
-        let (loaded_preview, loaded_title) = capture(Some(&image));
-        assert!(empty_preview.iter().all(|pixel| *pixel == empty_preview[0]));
-        assert!(empty_preview != loaded_preview);
-        assert!(waiting_title.iter().any(|pixel| *pixel != empty_preview[0]));
-        assert!(
-            waiting_title == loaded_title,
-            "the preview must not move the filename"
+pub(in crate::view) fn draw_card_drag(app: &App, frame: &mut Frame<'_>) {
+    let Some(drag) = app.library.card_drag.as_ref().filter(|d| d.started) else {
+        return;
+    };
+    let p = &app.palette;
+    let [x, y, w, h] = drag.rect.p;
+    let rect = Rect::new(x, y, w, h);
+    let area = app.layout.window;
+    let radius = 10.0;
+    let covered = frame.covered(rect, radius);
+    frame.shadow(
+        rect,
+        radius,
+        14.0,
+        5.0,
+        Color::hex(0).alpha(if p.dark { 0.42 } else { 0.16 }),
+        Some(covered),
+    );
+    if drag.is_folder {
+        frame.rounded(rect, p.popup_bg, radius);
+        let outline = icons::rounded_outline(
+            rect.x + 0.5,
+            rect.y + 0.5,
+            rect.w - 1.0,
+            rect.h - 1.0,
+            radius,
         );
+        frame.stroke(&outline, 1.0, p.chrome_border(), area);
+        let cy = icon_center_y(app, rect, app.fonts.ui);
+        icons::folder(
+            frame,
+            (rect.x + 12.0, (cy - 6.0).round()),
+            false,
+            p.folder,
+            rect,
+        );
+        let text_x = rect.x + 34.0;
+        let text_w = (rect.right() - 12.0 - text_x).max(0.0);
+        let label = ellipsize(frame, &drag.name, app.fonts.ui, text_w);
+        ui_text(frame, app, text_x, rect, &label, p.text, rect);
+    } else {
+        let brush = CardBrush {
+            p,
+            clip: area,
+            shadow_clip: area,
+            hot: false,
+        };
+        brush.tilted_sheet(frame, rect, 0.0, drag.seed, true);
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1001,6 +1001,7 @@ impl App {
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
         self.cancel_tree_drag();
+        self.cancel_library_card_drag();
         self.cancel_tab_drag();
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;

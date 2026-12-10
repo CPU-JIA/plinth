@@ -164,6 +164,19 @@ impl App {
             return;
         };
         let session = self.state.session_for(&root).cloned();
+        self.panels.sidebar.manual_sort = session.as_ref().is_some_and(|s| s.manual_sort);
+        self.panels.sidebar.manual_orders = session
+            .as_ref()
+            .map(|s| s.manual_orders.iter().cloned().collect())
+            .unwrap_or_default();
+        if self.panels.sidebar.manual_sort {
+            self.panels.sidebar.sort_by_modified = false;
+        }
+        let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
+            ws.set_manual_sort(manual_sort);
+        }
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
         self.disk.solo = !self.notebook_sidebar()
@@ -299,6 +312,8 @@ impl App {
         self.panels.tree.motion = None;
         self.panels.tree.scroll = 0.0;
         self.panels.tree.scroll_x = 0.0;
+        self.panels.sidebar.manual_sort = false;
+        self.panels.sidebar.manual_orders.clear();
         self.panels.sidebar.flat_notes.scroll = 0.0;
         self.invalidate_flat_notes();
         self.history.closed.clear();
@@ -401,6 +416,14 @@ impl App {
             name = session.name.clone();
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
+        let manual_sort = self.panels.sidebar.manual_sort;
+        let manual_orders: Vec<(PathBuf, Vec<String>)> = self
+            .panels
+            .sidebar
+            .manual_orders
+            .iter()
+            .map(|(dir, names)| (dir.clone(), names.clone()))
+            .collect();
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
@@ -459,6 +482,8 @@ impl App {
                 encodings,
                 text_scrolls,
                 sidebar_hidden,
+                manual_sort,
+                manual_orders,
                 window,
                 panes,
             });

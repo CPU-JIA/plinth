@@ -826,10 +826,14 @@ impl App {
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
         if let MenuCommand::NotebookNameOrder(reverse) = command {
             return !self.panels.sidebar.sort_by_modified
+                && !self.panels.sidebar.manual_sort
                 && self.panels.sidebar.reverse_name_order == reverse;
         }
         if command == MenuCommand::TreeModifiedOrder {
-            return self.panels.sidebar.sort_by_modified;
+            return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_modified;
+        }
+        if command == MenuCommand::TreeManualOrder {
+            return self.panels.sidebar.manual_sort;
         }
         if command == MenuCommand::NotebookShowHidden {
             return self.panels.sidebar.show_hidden_files;

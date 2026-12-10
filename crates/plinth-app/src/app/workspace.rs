@@ -5,6 +5,8 @@
 //! （`loading`、`files`、`background_save`）、标签切换与拖动（`tab_drag`）、快速打开（`picker`）、
 //! 最近打开的目录（`recent`）、全局搜索（`global`）和拖入文件（`file_drop`）。
 
+use std::collections::HashMap;
+
 use super::*;
 
 pub(super) mod background_save;
@@ -69,6 +71,8 @@ pub struct Sidebar {
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
     pub(in crate::app) sort_by_modified: bool,
+    pub(in crate::app) manual_sort: bool,
+    pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
     pub(in crate::app) quick_open_outline: bool,
     /// Explicit compatibility mode for the original Plinth UI tests.
     #[cfg(test)]
@@ -94,6 +98,8 @@ impl Default for Sidebar {
             show_hidden_files: false,
             reverse_name_order: false,
             sort_by_modified: false,
+            manual_sort: false,
+            manual_orders: HashMap::new(),
             quick_open_outline: false,
             #[cfg(test)]
             legacy_chrome: false,

@@ -15,7 +15,10 @@ impl App {
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
-            _ if self.tree_dragging().is_some() || self.tab_dragging() => {
+            _ if self.tree_dragging().is_some()
+                || self.tab_dragging()
+                || self.library.card_drag.as_ref().is_some_and(|d| d.started) =>
+            {
                 return Hover::None;
             }
             _ => {}
@@ -262,13 +265,15 @@ impl App {
         {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
-            // 鼠标在文件树内但放置没有效果（目标在被拖项自身之内，或被拖项已在该目录中）时显示
-            // 禁止图标；在文件树之外松开则不移动，显示普通箭头。
-            if drag.target.is_none() && self.layout.tree.contains(x, y) {
+            // 鼠标在文件树内但既不是跨目录目标也不是同目录排序时显示禁止图标；
+            // 在文件树之外松开则不移动，显示普通箭头。
+            if drag.target.is_none() && drag.reorder.is_none() && self.layout.tree.contains(x, y) {
                 CursorIcon::NotAllowed
             } else {
                 CursorIcon::Default
             }
+        } else if self.library.card_drag.as_ref().is_some_and(|d| d.started) {
+            CursorIcon::Grabbing
         } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
             || self.pointer.hover == Hover::OutlineDivider
         {

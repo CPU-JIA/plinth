@@ -5,12 +5,13 @@ use super::*;
 use crate::app::scroll::set_scroll_line;
 
 impl App {
-    /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签或终端标签）。
+    /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签、终端标签或笔记库卡片）。
     pub(super) fn has_active_drag(&self) -> bool {
         self.pointer.drag != Drag::None
             || self.panels.tree.drag.is_some()
             || self.tabs.drag.is_some()
             || self.terminal.strip.dragging()
+            || self.library.has_card_drag()
     }
 
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，
@@ -140,6 +141,9 @@ impl App {
         self.track_tree_segment();
         if self.panels.tree.drag.is_some() {
             self.drag_tree_item(x, y);
+        }
+        if self.library.has_card_drag() {
+            self.drag_library_card(x, y);
         }
         if self.tabs.drag.is_some() {
             self.drag_tab((x, y));

@@ -91,6 +91,11 @@ impl App {
             self.cancel_tree_drag();
             return;
         }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.library.has_card_drag()
+        {
+            self.cancel_library_card_drag();
+            return;
+        }
         if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_block_drag() {
             return;
         }
