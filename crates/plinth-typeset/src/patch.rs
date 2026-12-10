@@ -13,7 +13,7 @@ use plinth_render::Rect;
 
 use super::block::{
     CodeBoxPatch, CodeLineSpan, ListPatch, PatchIndex, TablePatch, fenced_body, first_block_source,
-    list_item_content_hash, table_row_content_hash, table_row_images,
+    list_item_content_hash, raw_shows_list_marker, table_row_content_hash, table_row_images,
 };
 use super::{
     Cx, Env, Item, LIST_GAP, LaidBlock, Out, Para, Raw, RawKind, blanks, is_fence, rounded_frame,
@@ -431,9 +431,8 @@ impl Cx<'_, '_> {
         {
             return false;
         }
-        let raw_shows_marker = item.task.is_none()
-            && first_block_source(&item.blocks)
-                .is_some_and(|body_start| raw.leaf.start < body_start);
+        let raw_shows_marker =
+            item.task.is_none() && raw_shows_list_marker(raw, &item.blocks, start.is_some());
         let baseline = flow.marker_baseline();
         match (item.task, start) {
             _ if item.bare || raw_shows_marker => {}
