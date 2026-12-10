@@ -400,6 +400,7 @@ impl App {
         settle(&mut self.terminal.motion, |m| m.clock);
         settle(&mut self.terminal.grow, |c| *c);
         self.status.motion.settle();
+        self.preview.markdown.blocks.fx.settle();
     }
 
     /// 一帧绘制完成后，如果仍有动画在进行，则安排下一帧。
@@ -491,6 +492,7 @@ impl App {
             || self.motion.tool_fold.moving()
             || self.scrollbars_animating()
             || self.preview.markdown.motion.is_some()
+            || self.preview.markdown.blocks.fx.animating()
             || self.status.motion.moving()
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()

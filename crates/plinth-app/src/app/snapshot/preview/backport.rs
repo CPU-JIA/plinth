@@ -1066,6 +1066,11 @@ fn cancel_block_drag_dismisses_block_selection_overlay() {
     let sx = hit.handle.x + hit.handle.w * 0.5;
     let sy = hit.handle.y + hit.handle.h * 0.5;
     app.on_mouse_move(sx, sy);
+    if let Some(since) = app.preview.markdown.blocks.hover_since.as_mut() {
+        *since =
+            web_time::Instant::now() - crate::app::preview::markdown::block_ops::HANDLE_HOVER_DELAY;
+    }
+    let _ = app.block_handle_hover_tick(web_time::Instant::now());
     paint(&mut app);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(sx, hit.rect.y - 8.0);

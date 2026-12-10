@@ -24,6 +24,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
+pub(crate) mod block_drag_fx;
 pub(crate) mod block_ops;
 mod book;
 mod decorations;

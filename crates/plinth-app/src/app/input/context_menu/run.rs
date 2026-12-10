@@ -164,15 +164,6 @@ impl App {
                 MenuCommand::ToggleAttribution => self.toggle_attribution_display(),
                 _ => {}
             },
-            MenuTarget::BlockHandle {
-                doc,
-                revision,
-                unit,
-            } => {
-                if let MenuCommand::BlockConvert(target) = command {
-                    self.convert_live_block(doc, revision, &unit, target);
-                }
-            }
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::TableHandle {
                 doc,

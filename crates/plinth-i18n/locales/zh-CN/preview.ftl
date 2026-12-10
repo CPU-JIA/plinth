@@ -168,9 +168,4 @@ preview-tool-code = 行内代码
 preview-tool-highlight = 高亮
 preview-tool-link = 链接
 
-preview-convert-paragraph = 段落
-preview-convert-heading-4 = 四级标题
-preview-convert-heading-5 = 五级标题
-preview-convert-heading-6 = 六级标题
-
 preview-mermaid-unsupported = 无法绘制这张 Mermaid 图
