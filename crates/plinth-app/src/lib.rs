@@ -309,6 +309,9 @@ pub(crate) fn open_launch_targets(
         .flatten()
         .filter(|session| open_session_folder(editor, session));
     let restored = app::restore_at_launch(editor, session, backup_root);
+    if args.targets.is_empty() && editor.documents.is_empty() {
+        editor.new_untitled_note();
+    }
     (problems, restored)
 }
 

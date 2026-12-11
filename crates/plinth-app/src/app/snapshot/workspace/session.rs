@@ -5,6 +5,71 @@ use super::*;
 use plinth_config::Tab;
 
 #[test]
+fn cold_launch_without_targets_opens_a_blank_note_or_restores_documents() {
+    use plinth_config::{Session, State};
+    use plinth_editor::{Editor, PreviewMode};
+
+    let args = crate::cli::Args::default();
+    let mut editor = Editor::default();
+    let (problems, _) = crate::open_launch_targets(&mut editor, &args, &State::default(), None);
+    assert!(problems.is_empty());
+    assert_eq!(editor.documents.len(), 1);
+    let note = editor.active().unwrap();
+    assert!(note.path.is_none() && !note.is_dirty());
+    assert_eq!(note.preview_mode(), PreviewMode::Preview);
+
+    let mut app = blank_app(false);
+    app.editor = editor;
+    paint(&mut app);
+    assert!(app.markdown_live() && app.hits.start.is_empty());
+    app.run(plinth_editor::Command::Insert("Ready to write".into()));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "Ready to write"
+    );
+
+    let dir = sample_folder("cold-launch-blank-note");
+    let path = dir.join("short.rs");
+    let mut state = State::default();
+    state.last = Some(dir.clone());
+    state.set_session(Session {
+        folder: dir.clone(),
+        tabs: vec![Tab::File(path.clone())],
+        active: Some(0),
+        ..Session::default()
+    });
+    let mut editor = Editor::default();
+    let (problems, _) = crate::open_launch_targets(&mut editor, &args, &state, None);
+    assert!(problems.is_empty());
+    assert_eq!(editor.documents.len(), 1);
+    assert_eq!(
+        editor.active().unwrap().path.as_deref(),
+        Some(path.as_path())
+    );
+
+    // 显式打开目录和临时读取标准输入时不额外生成空白标签。
+    for args in [
+        crate::cli::parse([dir.clone().into_os_string()]).unwrap(),
+        crate::cli::Args {
+            stdin: true,
+            ..Default::default()
+        },
+    ] {
+        let mut editor = Editor::default();
+        let (problems, _) = crate::open_launch_targets(&mut editor, &args, &State::default(), None);
+        assert!(problems.is_empty());
+        assert!(editor.documents.is_empty());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn no_history_starts_on_the_start_page() {
     let mut app = blank_app(false);
     paint(&mut app);
