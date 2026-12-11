@@ -1170,6 +1170,26 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
         );
         assert_eq!(pixel(active.x - 2.0, active.bottom() - 6.0), strip_bg);
         assert_eq!(pixel(active.right() + 2.0, active.bottom() - 6.0), strip_bg);
+
+        // 首标签贴齐侧栏，左上角和左下角都沿分界线直连；其他标签仍保留圆角。
+        app.activate_tab(0);
+        app.tabs.slides.clear();
+        app.on_mouse_move(0.0, 0.0);
+        paint(&mut app);
+        if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+            shoot(&mut app, &format!("{shot_name}-first"));
+        }
+        let first = tab_rect(&app, 0);
+        assert_eq!(first.x, app.layout.sidebar.right());
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let image = renderer.image().unwrap();
+        let pixel = |x: f32, y: f32| {
+            let px = (x * scale) as usize;
+            let py = (y * scale) as usize;
+            image.pixels[py * image.width as usize + px]
+        };
+        assert_eq!(pixel(first.x + 1.0, first.y + 1.0), editor_bg);
+        assert_eq!(pixel(first.x + 1.0, first.bottom() - 1.0), editor_bg);
     }
 
     let _ = std::fs::remove_dir_all(&dir);

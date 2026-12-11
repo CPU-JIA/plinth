@@ -100,7 +100,7 @@ impl App {
             let l = &mut self.layout;
             l.sidebar_button.x = lights + 8.0;
             let right = l.tabs.right();
-            l.tabs.x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
+            l.tabs.x = l.top_bar.x.max(l.sidebar_button.right() + TAB_GAP);
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
         self.place_app_menu_button();
@@ -165,7 +165,7 @@ impl App {
             l.app_menu_button.right() + TAB_GAP
         };
         let right = l.tabs.right();
-        l.tabs.x = (l.top_bar.x + TAB_INSET).max(left_clear);
+        l.tabs.x = l.top_bar.x.max(left_clear);
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 

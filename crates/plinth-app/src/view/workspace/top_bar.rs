@@ -100,7 +100,7 @@ const TAB_TOP_INSET: f32 = 4.0;
 /// 连通型标签顶部的圆角半径（逻辑像素）。
 const TAB_TOP_RADIUS: f32 = 9.0;
 
-/// 连通型当前标签底部外翻反圆角半径（逻辑像素），与 `TAB_INSET` 对齐以避免首标签左侧溢出。
+/// 连通型当前标签底部外翻反圆角半径（逻辑像素）；贴着侧栏的左边缘不外翻。
 const TAB_FLARE_RADIUS: f32 = 7.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
@@ -333,6 +333,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                     p.chrome_border(),
                     clip,
                     flare_clip,
+                    full.x == app.layout.top_bar.x,
                 );
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
@@ -635,7 +636,15 @@ fn draw_tab(
     let behind = active && app.panes.drawing_background;
 
     if active {
-        draw_connected_tab_fill(frame, tab, p.editor_bg, p.chrome_border(), view, flare_clip);
+        draw_connected_tab_fill(
+            frame,
+            tab,
+            p.editor_bg,
+            p.chrome_border(),
+            view,
+            flare_clip,
+            tab.x == app.layout.top_bar.x,
+        );
     } else if marked {
         let pill = Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0));
         frame.rect_clipped(
@@ -724,12 +733,14 @@ fn draw_connected_tab_fill(
     border: Color,
     clip: Rect,
     flare_clip: Rect,
+    flush_left: bool,
 ) {
-    frame.rect_corners(tab, fill, [TAB_TOP_RADIUS, TAB_TOP_RADIUS, 0.0, 0.0], clip);
+    let left_r = if flush_left { 0.0 } else { TAB_TOP_RADIUS };
+    frame.rect_corners(tab, fill, [left_r, TAB_TOP_RADIUS, 0.0, 0.0], clip);
     let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
     if r > 0.5 {
         let left_clip = Rect::new(tab.x - r, tab.bottom() - r, r, r).intersect(flare_clip);
-        if left_clip.w > 0.0 && left_clip.h > 0.0 {
+        if !flush_left && left_clip.w > 0.0 && left_clip.h > 0.0 {
             let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
             frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));
             frame.stroke(
@@ -774,9 +785,23 @@ fn draw_connected_tab_fill(
             clip.h + 1.0,
         );
         let shapes = [
-            Stroke::Line(tab.x - 0.5, side_bottom, tab.x - 0.5, tab.y + top_r),
             Stroke::Arc(tab.x + top_r, tab.y + top_r, top_r + 0.5, -PI, -FRAC_PI_2),
-            Stroke::Line(tab.x + top_r, tab.y - 0.5, tab.right() - top_r, tab.y - 0.5),
+            Stroke::Line(
+                tab.x - 0.5,
+                if flush_left {
+                    tab.bottom()
+                } else {
+                    side_bottom
+                },
+                tab.x - 0.5,
+                if flush_left { tab.y } else { tab.y + top_r },
+            ),
+            Stroke::Line(
+                if flush_left { tab.x } else { tab.x + top_r },
+                tab.y - 0.5,
+                tab.right() - top_r,
+                tab.y - 0.5,
+            ),
             Stroke::Arc(
                 tab.right() - top_r,
                 tab.y + top_r,
@@ -791,7 +816,12 @@ fn draw_connected_tab_fill(
                 side_bottom,
             ),
         ];
-        frame.stroke(&shapes, 1.0, border, outline_clip);
+        frame.stroke(
+            &shapes[usize::from(flush_left)..],
+            1.0,
+            border,
+            outline_clip,
+        );
     }
 }
 

@@ -191,6 +191,7 @@ fn the_sidebar_toggle_stays_next_to_the_traffic_lights() {
     // 视图切换靠侧栏右端（底槽离右边 8），相邻两段隔一道缝，和开关垂直居中；收起时标签从
     // 开关右边开始。
     let (open, closed) = (layouts[0], layouts[3]);
+    assert_eq!(open.tabs.x, open.sidebar.right());
     let tabs = view_tabs(
         open.sidebar_button,
         open.sidebar,
@@ -267,7 +268,7 @@ fn sidebar_slides_during_animation() {
     assert_eq!(tiny.sidebar_button.x, closed.sidebar_button.x);
     for l in [open, half, tiny, closed] {
         assert!(l.tabs.x >= l.sidebar_button.right() + TAB_GAP);
-        assert!(l.tabs.x >= l.editor.x + TAB_INSET);
+        assert!(l.tabs.x >= l.editor.x);
     }
     assert!(open.tabs.x > half.tabs.x && half.tabs.x > closed.tabs.x);
 }
